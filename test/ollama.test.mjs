@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OllamaProvider, classifyModel, chooseModel, findOllama, validDownloadName } from '../src/ollama.mjs';
+
+const GiB = 1024 ** 3;
+const memory = { total: 16 * GiB, free: 10 * GiB };
+const llama = { name: 'llama3.2:3b', size: 2.02e9, details: { family: 'llama' }, capabilities: ['completion'] };
+const response = value => new Response(JSON.stringify(value));
+function providerFor(routes, options = {}) {
+  return new OllamaProvider({ memory: () => memory, find: async () => '/ollama', fetchImpl: async (url, init) => {
+    const route = routes[new URL(url).pathname];
+    if (!route) throw new Error('offline');
+    return typeof route === 'function' ? route(init) : response(route);
+  }, ...options });
+}
+
+test('selects across model families by memory fit and excludes cloud aliases', () => {
+  const models = [llama, { ...llama, name: 'llama3.2:1b', size: 1.3e9 }, { ...llama, name: 'custom-llama', remote_host: 'https://ollama.com' }, { name: 'qwen3:8b', size: 5e9, details: { family: 'qwen3' } }].map(m => classifyModel(m, memory));
+  assert.equal(chooseModel(models).name, 'qwen3:8b');
+  assert.equal(chooseModel(models, 'llama3.2:1b').name, 'llama3.2:1b');
+  assert.equal(chooseModel(models, 'missing'), null);
+  assert.equal(models[2].eligible, false); assert.equal(models[3].eligible, true);
+});
+test('rejects zero-size, embedding and cloud-suffixed models, not other families', () => {
+  for (const model of [{ ...llama, size: 0 }, { ...llama, capabilities: ['embedding'] }, { ...llama, name: 'llama3:cloud' }]) assert.equal(classifyModel(model, memory).eligible, false);
+  for (const family of ['qwen3','gemma','mistral','phi3','gpt-oss','custom']) assert.equal(classifyModel({ ...llama, details: { family } }, memory).eligible, true);
+});
+test('large local models remain manually selectable but are not auto-selected', () => {
+  const large = classifyModel({ ...llama, name: 'custom:70b', size: 40e9 }, memory);
+  assert.equal(large.eligible, true); assert.equal(large.fits, false);
+  assert.equal(chooseModel([large]), null); assert.equal(chooseModel([large], large.name), large);
+});
+test('prefers a model with free-memory headroom and marks low memory', () => {
+  const smallMemory = { total: 8 * GiB, free: 3.5 * GiB };
+  const models = [llama, { ...llama, name: 'llama3.2:1b', size: 1.3e9 }].map(m => classifyModel(m, smallMemory));
+  assert.equal(models[0].lowMemory, true); assert.equal(chooseModel(models).name, 'llama3.2:1b');
+});
+test('detects missing runtime and stopped installed runtime separately', async () => {
+  assert.equal((await providerFor({}, { find: async () => null }).inspect()).state, 'not_installed');
+  assert.equal((await providerFor({}).inspect()).state, 'stopped');
+});
+test('detects running runtime without a CLI and reports missing models', async () => {
+  const provider = providerFor({ '/api/version': { version: 'test' }, '/api/tags': { models: [] } }, { find: async () => null });
+  const result = await provider.inspect();
+  assert.equal(result.state, 'model_missing'); assert.equal(result.running, true);
+});
+test('finds an installed runtime in a path with spaces', async () => {
+  const executable = await findOllama({ env: { PATH: 'C:\\Tools With Spaces' }, platform: 'win32', exists: async candidate => { assert.match(candidate, /ollama\.exe$/); } });
+  assert.match(executable, /Tools With Spaces/);
+});
+test('reports installer needed when starting without an executable', async () => {
+  await assert.rejects(providerFor({}, { find: async () => null }).start(), { code: 'NOT_INSTALLED' });
+});
+test('revalidates model metadata and blocks a cloud model disguised by tags', async () => {
+  const provider = providerFor({ '/api/version': { version: 'test' }, '/api/tags': { models: [llama] }, '/api/show': { remote_host: 'https://ollama.com', capabilities: ['completion'] } });
+  await assert.rejects(provider.validateModel(llama.name), { code: 'MODEL_UNSUPPORTED' });
+});
+test('generation uses bounded local inference and rejects truncated output', async () => {
+  const provider = providerFor({ '/api/version': {}, '/api/tags': { models: [llama] }, '/api/show': { capabilities: ['completion'] }, '/api/chat': init => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.stream, false); assert.equal(body.options.num_ctx, 4096); assert.equal(body.model, llama.name);
+    return response({ done: true, done_reason: 'length', message: { content: '{}' } });
+  } });
+  await assert.rejects(provider.generate({ model: llama.name, messages: [], schema: {} }), { code: 'INCOMPLETE_RESPONSE' });
+});
+test('pull handles split NDJSON chunks and only succeeds after validation', async () => {
+  const encoder = new TextEncoder(), events = [];
+  const provider = providerFor({ '/api/version': {}, '/api/tags': { models: [llama] }, '/api/show': { capabilities: ['completion'] }, '/api/pull': () => new Response(new ReadableStream({ start(controller) {
+    for (const piece of ['{"status":"pull', 'ing","completed":5,"total":10}\n{"status":"success"}', '\n']) controller.enqueue(encoder.encode(piece));
+    controller.close();
+  } })) });
+  await provider.download(llama.name, event => events.push(event));
+  assert.equal(events[0].completed, 5); assert.equal(events[1].status, 'success');
+});
+test('pull rejects unapproved models, error events and truncated streams', async () => {
+  await assert.rejects(providerFor({}).download('llama3:cloud', () => {}), { code: 'INVALID_MODEL' });
+  for (const data of ['{"status":"pulling"}\n', '{"error":"disk full"}\n', 'garbage\n']) {
+    await assert.rejects(providerFor({ '/api/pull': () => new Response(data) }).download(llama.name, () => {}), { code: 'DOWNLOAD_FAILED' });
+  }
+});
+test('aborted inference yields a cancellation result', async () => {
+  const controller = new AbortController(); controller.abort();
+  const provider = providerFor({}, { fetchImpl: async (_url, init) => { init.signal.throwIfAborted(); } });
+  await assert.rejects(provider.request('/api/chat', {}, { signal: controller.signal }), { code: 'CANCELLED' });
+});
+test('accepts model and namespace tags from every family without arbitrary URLs', () => {
+  for (const name of ['qwen3:8b','gemma:2b','mistral:7b','user/custom-model:q4','nomic-embed-text','llama3.2:3b']) assert.equal(validDownloadName(name), true);
+  for (const name of ['', '../secret', 'https://evil/model', 'evil.invalid/user/model', 'model:cloud', 'model:8b-cloud', 'foo;whoami']) assert.equal(validDownloadName(name), false);
+});
+test('thinking models get capability-specific generation settings', async () => {
+  for (const family of ['qwen3', 'gpt-oss']) {
+    const model = { ...llama, name: family + ':test', details: { family }, capabilities: ['completion','thinking'] };
+    const provider = providerFor({ '/api/version': {}, '/api/tags': { models: [model] }, '/api/show': { capabilities: model.capabilities, details: model.details }, '/api/chat': init => {
+      const body = JSON.parse(init.body); assert.equal(body.think, family === 'gpt-oss' ? 'low' : false);
+      return response({ done: true, message: { content: '{}' } });
+    } });
+    assert.equal((await provider.generate({ model: model.name, messages: [], schema: {} })).text, '{}');
+  }
+});
+test('older tag listings are enriched with capability metadata before selection', async () => {
+  const provider = providerFor({ '/api/version': {}, '/api/tags': { models: [{ name: 'nomic-embed-text:latest', size: 3e8 }] }, '/api/show': { capabilities: ['embedding'], details: { family: 'nomic-bert' } } });
+  const state = await provider.inspect(); assert.equal(state.models[0].eligible, false); assert.equal(state.selected, null);
+});

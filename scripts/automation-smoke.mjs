@@ -1,0 +1,30 @@
+import { mkdir,writeFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { MemoryStore,initialState } from '../src/store.mjs';
+import { Automation } from '../src/automation.mjs';
+import { OllamaProvider } from '../src/ollama.mjs';
+import { hash } from '../src/mail.mjs';
+import { SCOPES } from '../src/google.mjs';
+import { automationApi } from '../src/automation-api.mjs';
+
+const state=initialState();state.profile={name:'Alex Example',email:'alex@example.invalid',identity:'STU001',persona:'student',skills:'Python, SQL',projects:'Built a reporting tool using Python and SQL.',interests:'Software internships and campus placements',confirmed:true};
+state.settings={...state.settings,model:process.env.MODEL||'qwen3:8b',enabled:true,calendar:true,notifications:true,resumeId:'resume1'};
+state.accounts=[{id:'synthetic',email:'alex@example.invalid',enabled:true,scopes:Object.values(SCOPES),tokens:{}}];
+const resume=Buffer.from('Alex Example\nEmail: alex@example.invalid\nStudent ID: STU001\nSkills: Python, SQL\nProject: Python and SQL reporting tool.');
+state.attachments=[{id:'resume1',name:'alex-resume.txt',mimeType:'text/plain',size:resume.length,data:resume.toString('base64'),text:resume.toString(),sha256:hash(resume),approved:true,tags:'Python'}];
+const tomorrow=new Date(Date.now()+86400000),start=tomorrow.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z'),end=new Date(+tomorrow+3600000).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
+const base={threadId:'t1',from:'recruiter@example.invalid',replyTo:'recruiter@example.invalid',messageId:'<sample@example.invalid>',receivedAt:new Date().toISOString(),attachments:[],calendars:[]};
+const messages=[{...base,id:'job1',subject:'Acme Labs Python internship',text:'Acme Labs is hiring a Python Intern. Required skills: Python and SQL. Apply by sending your resume to recruiter@example.invalid.'},{...base,id:'shortlist1',subject:'Campus placement test candidate list',text:'The attached list contains students invited to the campus test. Please check your student ID.',attachments:[{name:'candidates.csv',id:'list1',size:100,mimeType:'text/csv'}]},{...base,id:'interview1',subject:'Interview invitation for Alex',text:'Alex, you are invited to an interview. See the calendar invitation for the exact time. Join https://meet.google.com/abc-defg-hij',calendars:[`BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:synthetic-interview\nDTSTART:${start}\nDTEND:${end}\nSUMMARY:Acme interview\nEND:VEVENT\nEND:VCALENDAR`]},{...base,id:'newsletter1',subject:'Weekend store discounts',text:'Our store has weekend discounts on kitchen appliances. Browse our sale.'}];
+const calls={calendar:[],sent:[],notifications:[]};
+const google={listMessages:async()=>({messages:messages.map(message=>({id:message.id}))}),message:async(_account,id)=>messages.find(message=>message.id===id),attachment:async()=>Buffer.from('Name,Student ID\nAlex Example,STU001\nAnother Student,STU0010'),insertEvent:async(_account,event)=>{calls.calendar.push(event);return {id:event.id};},send:async(_account,raw)=>{calls.sent.push(raw);return {id:'synthetic-send'};},findSent:async()=>null,close(){}};
+const store=new MemoryStore(state),provider=new OllamaProvider(),engine=new Automation({store,google,provider,notify:async(title,body)=>calls.notifications.push({title,body})});
+const report={syntheticOnly:true,googleMocked:true,model:state.settings.model,startedAt:new Date().toISOString(),checks:[]};
+async function check(name,fn){try{await fn();report.checks.push({name,passed:true});console.log('PASS '+name);}catch(error){report.checks.push({name,passed:false,error:error.message});console.error('FAIL '+name+': '+error.message);process.exitCode=1;}}
+await check('scan four email categories through real Ollama',async()=>{const result=await engine.scan('synthetic');assert.equal(result.handled,4);assert.equal(store.read().alerts.length,4);});
+await check('find exact student ID in attached candidate CSV',()=>{const alert=store.read().alerts.find(item=>item.messageId==='shortlist1');assert.ok(alert.matches.some(match=>match.confidence==='exact-id'&&match.excerpt.includes('STU001')));});
+await check('prepare a recruiter application with an approved resume',()=>{const draft=store.read().drafts.find(item=>item.to==='recruiter@example.invalid');assert.ok(draft);assert.deepEqual(draft.attachmentIds,['resume1']);assert.equal(calls.sent.length,0);});
+await check('calendar event created once and repeated scan is deduplicated',async()=>{assert.equal(calls.calendar.length,1);await engine.scan('synthetic');assert.equal(calls.calendar.length,1);assert.equal(store.read().drafts.length,1);});
+await check('resume suggestion approval exports LaTeX without replacing the approved file',async()=>{const job=store.read().alerts.find(item=>item.category==='job');const suggestion=await automationApi('/api/resumes/suggest',{resumeId:'resume1',alertId:job.id},engine);const result=await automationApi('/api/resumes/suggestion',{id:suggestion.id,action:'approve'},engine);assert.match(result.latex,/Student ID: STU001/);assert.equal(store.read().attachments.length,1);assert.equal(store.read().settings.resumeId,'resume1');});
+report.alerts=store.read().alerts;report.notifications=calls.notifications;report.sentCount=calls.sent.length;
+await mkdir(new URL('../test-results/',import.meta.url),{recursive:true});await writeFile(new URL('../test-results/automation-live.json',import.meta.url),JSON.stringify(report,null,2));
+process.exit(process.exitCode||0);

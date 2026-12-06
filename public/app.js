@@ -1,0 +1,245 @@
+const $ = id => document.getElementById(id);
+let token = '', status = null, selected = '', activeController = null, lastResult = null;
+let preferred = '';
+try { preferred = localStorage.getItem('ollama-mail-model') || ''; } catch { /* Private browsing may disable storage. */ }
+const tasks = { summarize: 'Summarize email', extract: 'Extract job details', draft: 'Draft a reply' };
+const currentTask = () => document.querySelector('input[name=task]:checked').value;
+
+function notify(message, error = false) {
+  $('notification').textContent = message;
+  $('notification').classList.toggle('error', error);
+  $('notification').hidden = false;
+}
+async function api(endpoint, body, signal) {
+  const response = await fetch(endpoint, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-App-Token': token },
+    body: body === undefined ? undefined : JSON.stringify(body), signal,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error?.message || 'The local service could not complete the request.');
+  return result;
+}
+function friendlyError(error) {
+  if (error.name === 'AbortError') return 'Cancelled. Your source text is still here.';
+  if (error instanceof TypeError) return 'The local service is unavailable. Keep the launcher open, then refresh this page.';
+  return error.message;
+}
+function showView(view) {
+  for (const name of ['automation','profile','accounts','workspace', 'setup']) {
+    $(name+'-view').hidden=name!==view;
+    $(name + '-tab').classList.toggle('active', name === view);
+    if (name === view) $(name + '-tab').setAttribute('aria-current', 'page');
+    else $(name + '-tab').removeAttribute('aria-current');
+  }
+}
+function updateControls() {
+  const busy = !!activeController;
+  $('run').disabled = busy || !selected || !$('email').value.trim();
+  $('run').textContent = tasks[currentTask()];
+  $('check-model').disabled = busy || !selected;
+  $('download').disabled = busy || !status?.running;
+  for (const id of ['refresh', 'start-runtime', 'sample', 'clear', 'model-select', 'download-model', 'email', 'resume', 'instruction']) $(id).disabled = busy || (id === 'model-select' && !status?.models.some(model => model.eligible));
+  document.querySelectorAll('input[name=task]').forEach(input => { input.disabled = busy; });
+  $('resume-field').hidden = currentTask() !== 'draft';
+  $('email-count').textContent = `${$('email').value.length.toLocaleString()} / 6,500`;
+  $('model-caption').textContent = selected ? `Using ${selected}` : 'Set up a local model to begin';
+}
+function renderStatus() {
+  const available = status.models.filter(model => model.eligible);
+  selected = available.find(model => model.name === preferred)?.name || status.selected || '';
+  if (!preferred && selected) preferred = selected;
+  $('status-label').textContent = selected ? selected + ' · Local' : status.running ? 'Choose a text model' : status.installed ? 'Ollama is stopped' : 'Ollama setup needed';
+  $('status-button').classList.toggle('ready', !!selected);
+  $('setup-banner').hidden = !!selected;
+  $('banner-title').textContent = status.running ? 'Choose a local text model' : status.installed ? 'Start your local runtime' : 'One small setup before you begin';
+  $('banner-copy').textContent = status.running ? 'Open setup to select an installed model or download one through Ollama.' : status.installed ? 'Ollama is installed but isn’t responding. Open setup to start it.' : 'Install Ollama, then this app will detect your models automatically.';
+  $('runtime-detail').textContent = status.running ? `Ollama ${status.version} is running on this computer.` : status.installed ? 'Ollama is installed, but is not responding.' : 'Ollama was not found. Install it using the official installer, then select Check again.';
+  $('start-runtime').hidden = !status.installed || status.running;
+  $('install-runtime').hidden = status.installed;
+  $('memory-detail').textContent = `${status.hardware.totalGiB} GB system memory · ${status.hardware.freeGiB} GB currently available. Suitability is estimated; test your model before using it.`;
+  $('model-select').replaceChildren();
+  if (!selected) $('model-select').add(new Option(available.length ? 'Choose a model (check memory warning)' : 'No local text model found', ''));
+  for (const model of available) $('model-select').add(new Option(`${model.name}${!model.fits ? ' — high memory requirement' : model.lowMemory ? ' — low free memory' : ''}`, model.name));
+  $('model-select').value = selected;
+  const chosen = available.find(model => model.name === selected);
+  $('selection-detail').textContent = chosen ? `${chosen.family} · ${chosen.capabilities.join(', ')}${!chosen.fits ? '. Estimated memory exceeds this computer’s budget; generation may fail. Choose a smaller model if needed.' : chosen.lowMemory ? '. Free memory is low; close other apps if generation fails.' : '. Ready for a model check.'}` : 'Automatic selection uses memory headroom, not model family. You can choose a model manually.';
+  $('model-list').replaceChildren();
+  for (const model of status.models) {
+    const row = document.createElement('div'); row.className = 'model-row';
+    const name = document.createElement('strong'); name.textContent = model.name;
+    const detail = document.createElement('span'); detail.textContent = model.eligible ? `${(model.size / 1e9).toFixed(1)} GB · ${model.family}${!model.fits ? ' · High memory requirement' : model.lowMemory ? ' · Low free memory' : ' · Text generation'}` : model.reason;
+    row.append(name, detail); $('model-list').append(row);
+  }
+  updateControls();
+  document.dispatchEvent(new Event('models-ready'));
+}
+async function refresh(autoStart = false) {
+  try {
+    status = await api('/api/status');
+    if (autoStart && status.state === 'stopped') {
+      $('status-label').textContent = 'Starting Ollama…';
+      status = await api('/api/runtime/start', {});
+    }
+    renderStatus();
+  } catch (error) { notify(friendlyError(error), true); if (status) renderStatus(); }
+}
+function clearResult() {
+  lastResult = null;
+  $('result-content').replaceChildren();
+  $('result-content').hidden = true;
+  $('result-actions').hidden = true;
+  $('result-meta').textContent = '';
+  $('empty-result').hidden = false;
+}
+function paragraph(parent, text) { const p = document.createElement('p'); p.textContent = text; parent.append(p); }
+function heading(parent, text) { const h = document.createElement('h3'); h.textContent = text; parent.append(h); }
+function list(parent, values) {
+  if (!values.length) { paragraph(parent, 'None identified.'); return; }
+  const ul = document.createElement('ul');
+  for (const text of values) { const li = document.createElement('li'); li.textContent = text; ul.append(li); }
+  parent.append(ul);
+}
+function renderResult(value) {
+  lastResult = value;
+  const root = $('result-content'); root.replaceChildren();
+  $('empty-result').hidden = true; root.hidden = false; $('result-actions').hidden = false;
+  $('result-meta').textContent = `${value.model} · ${(value.durationMs / 1000).toFixed(1)}s`;
+  if (value.task === 'summarize') {
+    heading(root, 'Summary'); paragraph(root, value.result.summary);
+    heading(root, 'Key points'); list(root, value.result.keyPoints);
+    heading(root, 'Next steps'); list(root, value.result.nextSteps);
+  } else if (value.task === 'extract') {
+    const dl = document.createElement('dl');
+    for (const [key, label] of [['company', 'Company'], ['role', 'Role'], ['skills', 'Requested skills'], ['location', 'Location'], ['deadline', 'Deadline']]) {
+      const dt = document.createElement('dt'); dt.textContent = label;
+      const dd = document.createElement('dd'); dd.textContent = Array.isArray(value.result[key]) ? value.result[key].join(', ') || 'Not specified' : value.result[key];
+      dl.append(dt, dd);
+    }
+    root.append(dl); heading(root, 'From the email'); list(root, value.result.evidence);
+  } else {
+    const subjectLabel = document.createElement('label'); subjectLabel.htmlFor = 'draft-subject'; subjectLabel.textContent = 'Subject';
+    const subject = document.createElement('input'); subject.id = 'draft-subject'; subject.type = 'text'; subject.value = value.result.subject; subject.maxLength = 300;
+    const bodyLabel = document.createElement('label'); bodyLabel.htmlFor = 'draft-body'; bodyLabel.textContent = 'Your reply — edit before using';
+    const body = document.createElement('textarea'); body.id = 'draft-body'; body.value = value.result.body; body.maxLength = 12000;
+    subject.addEventListener('input', () => { lastResult.result.subject = subject.value; });
+    body.addEventListener('input', () => { lastResult.result.body = body.value; });
+    root.append(subjectLabel, subject, document.createElement('br'), document.createElement('br'), bodyLabel, body);
+    heading(root, 'Before you use this'); list(root, value.result.reviewNotes);
+  }
+}
+function textResult() {
+  if (!lastResult) return '';
+  const r = lastResult.result;
+  if (lastResult.task === 'draft') return `Subject: ${r.subject}\n\n${r.body}`;
+  return Object.entries(r).map(([key, value]) => `${key.replace(/([A-Z])/g, ' $1')}:\n${Array.isArray(value) ? value.map(item => '- ' + item).join('\n') : value}`).join('\n\n');
+}
+async function run() {
+  activeController = new AbortController(); updateControls();
+  $('notification').hidden = true; clearResult();
+  $('empty-result').hidden = true; $('working').hidden = false; $('cancel').hidden = false;
+  document.querySelector('.result-panel').setAttribute('aria-busy', 'true');
+  try {
+    renderResult(await api('/api/run', { task: currentTask(), model: selected, email: $('email').value, resume: $('resume').value, instruction: $('instruction').value }, activeController.signal));
+    notify('Ready to review. Your text was processed by the local model.');
+  } catch (error) { notify(friendlyError(error), error.name !== 'AbortError'); $('empty-result').hidden = false; }
+  finally {
+    activeController = null; $('working').hidden = true; $('cancel').hidden = true;
+    document.querySelector('.result-panel').setAttribute('aria-busy', 'false'); updateControls();
+  }
+}
+async function checkModel() {
+  activeController = new AbortController(); updateControls(); $('check-result').textContent = 'Testing a sample extraction…';
+  try {
+    const result = await api('/api/model/check', { model: selected }, activeController.signal);
+    $('check-result').textContent = `Passed · ${(result.durationMs / 1000).toFixed(1)} seconds`;
+    notify('The model passed the sample extraction check. You can use the workspace.');
+  } catch (error) { $('check-result').textContent = 'Check failed'; notify(friendlyError(error), true); }
+  finally { activeController = null; updateControls(); }
+}
+async function download() {
+  const model = $('download-model').value.trim();
+  if (!model) { notify('Enter an Ollama library model tag first.', true); return; }
+  const existing = status.models.find(item => item.name === model || (!model.includes(':') && item.name === model + ':latest'));
+  if (existing) {
+    if (existing.eligible) preferred = existing.name;
+    renderStatus(); notify(existing.eligible ? 'This model is already installed and has been selected.' : `This model is already installed: ${existing.reason}.`); return;
+  }
+  activeController = new AbortController(); updateControls();
+  $('download-progress').hidden = false; $('cancel-download').hidden = false;
+  $('progress').removeAttribute('value'); $('progress-label').textContent = 'Connecting to the model library…';
+  let completed = false;
+  try {
+    const response = await fetch('/api/download', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Token': token }, body: JSON.stringify({ model }), signal: activeController.signal });
+    if (!response.ok) { const error = await response.json(); throw new Error(error.error?.message || 'Download could not start.'); }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    const consume = line => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line);
+      if (event.type === 'error') throw new Error(event.message);
+      if (event.type === 'complete') { completed = true; return; }
+      $('progress-label').textContent = event.status + (event.total ? ` — ${Math.round(event.completed / event.total * 100)}%` : '');
+      if (event.total) $('progress').value = event.completed / event.total * 100;
+      else $('progress').removeAttribute('value');
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) { consume(buffer.slice(0, index)); buffer = buffer.slice(index + 1); }
+    }
+    buffer += decoder.decode(); consume(buffer);
+    if (!completed) throw new Error('Download interrupted. Select Download to resume.');
+    preferred = model; $('progress').value = 100; $('progress-label').textContent = 'Installed and ready to test.';
+    notify('Model downloaded. Text models can be selected and tested; embedding-only models are listed separately.');
+  } catch (error) {
+    const message = error.name === 'AbortError' ? 'Download cancelled. Partial model files may remain in Ollama; downloading again can resume.' : friendlyError(error);
+    $('progress-label').textContent = message; notify(message, error.name !== 'AbortError');
+  } finally { activeController = null; $('cancel-download').hidden = true; await refresh(); }
+}
+
+$('workspace-tab').onclick = () => showView('workspace');
+for (const id of ['setup-tab', 'status-button', 'banner-setup']) $(id).onclick = () => showView('setup');
+$('refresh').onclick = () => refresh(true);
+$('start-runtime').onclick = async () => {
+  $('start-runtime').disabled = true;
+  try { status = await api('/api/runtime/start', {}); renderStatus(); notify('Ollama is running.'); }
+  catch (error) { notify(friendlyError(error), true); }
+  finally { updateControls(); }
+};
+$('model-select').onchange = () => {
+  preferred = $('model-select').value;
+  try { localStorage.setItem('ollama-mail-model', preferred); } catch { /* Preference remains in this session. */ }
+  $('check-result').textContent = ''; renderStatus();
+};
+$('sample').onclick = () => {
+  $('email').value = 'Hello,\n\nAcme Labs is hiring a Junior Python Developer in Pune. We are looking for Python, SQL and REST API skills. Please reply with a short introduction and your resume if you are interested.\n\nThe team works in a hybrid setup. We can share interview details after reviewing your profile.\n\nBest,\nRecruiting team';
+  clearResult(); updateControls(); notify('Sample email loaded. Choose a task to try your local model.');
+};
+$('clear').onclick = () => {
+  for (const id of ['email', 'resume', 'instruction']) $(id).value = '';
+  clearResult(); updateControls(); notify('Workspace cleared. No email or resume text was saved by the app.'); $('email').focus();
+};
+for (const id of ['email', 'resume', 'instruction']) $(id).addEventListener('input', () => { clearResult(); updateControls(); });
+document.querySelectorAll('input[name=task]').forEach(input => input.addEventListener('change', () => { clearResult(); updateControls(); }));
+$('run').onclick = run;
+$('cancel').onclick = () => activeController?.abort();
+$('check-model').onclick = checkModel;
+$('download').onclick = download;
+$('cancel-download').onclick = () => activeController?.abort();
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(textResult()); notify('Copied to your clipboard.'); }
+  catch { notify('Clipboard access is unavailable. Use Export text instead.', true); }
+};
+$('export').onclick = () => {
+  const url = URL.createObjectURL(new Blob([textResult()], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = `inboxpilot-${lastResult.task}.txt`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Text export created. Check your browser downloads.');
+};
+async function init() {
+  try { token = (await api('/api/session')).token; document.dispatchEvent(new Event('session-ready')); await refresh(true); }
+  catch (error) { $('status-label').textContent = 'Local service unavailable'; notify(friendlyError(error), true); }
+}
+init();

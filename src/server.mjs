@@ -1,0 +1,160 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { OllamaProvider } from './ollama.mjs';
+import { runWorkflow } from './workflows.mjs';
+import { AppError } from './errors.mjs';
+import { EncryptedStore } from './store.mjs';
+import { GoogleClient } from './google.mjs';
+import { Automation } from './automation.mjs';
+import { automationApi } from './automation-api.mjs';
+import { notifyWindows } from './windows.mjs';
+import { join } from 'node:path';
+
+const publicDir = new URL('../public/', import.meta.url);
+const staticFiles = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/automation-ui.js', ['automation-ui.js', 'text/javascript; charset=utf-8']],
+  ['/automation.css', ['automation.css', 'text/css; charset=utf-8']],
+  ['/icon.svg', ['icon.svg', 'image/svg+xml']],
+  ['/logo.svg', ['logo.svg', 'image/svg+xml']],
+  ['/logo-dark.svg', ['logo-dark.svg', 'image/svg+xml']],
+]);
+
+async function readJson(req,limit=40000) {
+  if (!req.headers['content-type']?.startsWith('application/json')) throw new AppError('CONTENT_TYPE', 'Expected JSON.', 415);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AppError('BODY_TOO_LARGE', 'The request is too large.', 413);
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
+}
+
+export function createApp({ provider = new OllamaProvider(), automation = null } = {}) {
+  const token = randomBytes(32).toString('hex');
+  let busy = false;
+  const server = http.createServer(async (req, res) => {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const localhostOrigin = `http://localhost:${server.address().port}`;
+    const allowedOrigins = [origin, localhostOrigin];
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    const json = (status, value) => {
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(value));
+    };
+    try {
+      if (![new URL(origin).host, new URL(localhostOrigin).host].includes(req.headers.host)) throw new AppError('FORBIDDEN', 'Invalid local host.', 403);
+      if (req.headers.origin && !allowedOrigins.includes(req.headers.origin)) throw new AppError('FORBIDDEN', 'Only this local app can access the service.', 403);
+      if (req.headers['sec-fetch-site'] === 'cross-site') throw new AppError('FORBIDDEN', 'Cross-site access is blocked.', 403);
+      const url = new URL(req.url, origin);
+      if (req.method === 'GET' && staticFiles.has(url.pathname)) {
+        const [filename, contentType] = staticFiles.get(url.pathname);
+        const body = await readFile(new URL(filename, publicDir));
+        res.writeHead(200, { 'Content-Type': contentType }); res.end(body); return;
+      }
+      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { token, version: '0.2.1' });
+      if (url.pathname.startsWith('/api/')) {
+        const supplied = Buffer.from(req.headers['x-app-token'] || '');
+        const expected = Buffer.from(token);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new AppError('UNAUTHORIZED', 'Refresh the app to reconnect to this local session.', 401);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
+      if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,automation.publicState());
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts)(?:\/|$)/.test(url.pathname)) {
+        const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
+        if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw new AppError('BUSY','Another model operation is running.',409);
+        const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
+        try{return json(200,await automationApi(url.pathname,input,automation));}finally{if(usesModel){busy=false;automation.modelBusy=false;}}
+      }
+      if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
+      if (req.method === 'POST' && ['/api/run', '/api/download', '/api/model/check'].includes(url.pathname)) {
+        const input = await readJson(req);
+        if (busy||automation?.running) throw new AppError('BUSY', 'Another model task is running. Wait for it to finish or cancel it.', 409);
+        busy = true;
+        if(automation)automation.modelBusy=true;
+        const controller = new AbortController();
+        const onClose = () => controller.abort();
+        res.on('close', onClose);
+        try {
+          if (url.pathname === '/api/run') return json(200, await runWorkflow(provider, input, controller.signal));
+          if (url.pathname === '/api/model/check') {
+            const started = Date.now();
+            const result = await runWorkflow(provider, {
+              model: input.model, task: 'extract',
+              email: 'Acme Labs is hiring a Python Developer in Pune. Required skills: Python and SQL.',
+            }, controller.signal);
+            if (result.result.company !== 'Acme Labs' || result.result.role !== 'Python Developer' || !result.result.skills.includes('Python') || !result.result.skills.includes('SQL') || result.result.deadline.toLowerCase() !== 'not specified') {
+              throw new AppError('MODEL_CHECK_FAILED', 'The model responded but missed the sample’s facts. Try another installed text model.', 422);
+            }
+            return json(200, { passed: true, model: input.model, durationMs: Date.now() - started });
+          }
+          // Headers are sent before progress; subsequent failures are NDJSON error events.
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+          const event = value => { if (!res.destroyed) res.write(JSON.stringify(value) + '\n'); };
+          try {
+            await provider.download(input.model, progress => event({ type: 'progress', ...progress }), controller.signal);
+            event({ type: 'complete', model: input.model });
+          } catch (error) {
+            event({ type: 'error', code: error.code || 'DOWNLOAD_FAILED', message: error instanceof AppError ? error.message : 'Download interrupted. Check your connection and disk space, then retry.' });
+          }
+          res.end();
+        } finally {
+          busy = false;
+          if(automation)automation.modelBusy=false;
+          res.off('close', onClose);
+        }
+        return;
+      }
+      json(404, { error: { code: 'NOT_FOUND', message: 'This page does not exist.' } });
+    } catch (error) {
+      json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message: error instanceof AppError ? error.message : 'The local service encountered a problem. Try again.' } });
+    }
+  });
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.on('close', () => {automation?.stop();automation?.google.close();provider.stopOwnedRuntime?.();});
+  return server;
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  // Keep the existing vault location so upgrades preserve profiles, resumes and pending sends.
+  const dataDirectory=process.env.INBOXPILOT_DATA_DIR||process.env.OLLAMA_MAIL_DATA_DIR||join(process.env.APPDATA||process.cwd(),'OllamaMail');
+  const store=await EncryptedStore.open(dataDirectory);
+  const provider=new OllamaProvider(),google=new GoogleClient(store),automation=new Automation({store,provider,google,notify:notifyWindows});
+  const server = createApp({provider,automation});
+  const port = Number(process.env.PORT || 3210);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
+  server.on('error', error => {
+    console.error(error.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close the other app or set PORT to another number.` : `Could not start the local service: ${error.code || 'unknown error'}`);
+    process.exitCode = 1;
+  });
+  server.listen(port, '127.0.0.1', async () => {
+    await automation.initialize();
+    const url = `http://127.0.0.1:${port}`;
+    console.log(`InboxPilot is running at ${url}\nKeep this window open or enable Start with Windows. Press Ctrl+C to stop.\nAutomation data is stored encrypted for this Windows account.`);
+    automation.start();
+    if (process.argv.includes('--open')) {
+      const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const child = spawn(command, [url], { stdio: 'ignore', windowsHide: true });
+      child.on('error', () => console.log(`Open ${url} in your browser.`));
+      child.unref();
+    }
+  });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+    server.closeAllConnections();
+    server.close();
+  });
+}

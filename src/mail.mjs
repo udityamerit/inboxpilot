@@ -1,0 +1,82 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { AppError } from './errors.mjs';
+
+export const hash = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest('hex');
+export function address(text) {
+  if (typeof text !== 'string' || /[\r\n]/.test(text)) return '';
+  const match = text.trim().match(/^(?:[^<>]*<)?([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,})(?:>)?$/i);
+  return match ? match[1].toLowerCase() : '';
+}
+const decode = value => Buffer.from(value || '', 'base64url').toString('utf8');
+const stripHtml = html => html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/[ \t]+/g, ' ');
+export function parseMessage(message) {
+  const headers = Object.fromEntries((message.payload?.headers || []).map(h => [h.name.toLowerCase(), h.value]));
+  const plain = [], html = [], calendars = [], attachments = [];
+  function walk(part) {
+    if (part.filename) attachments.push({ name: part.filename, mimeType: part.mimeType, id: part.body?.attachmentId, size: part.body?.size || 0 });
+    if (part.mimeType === 'text/calendar' && part.body?.data) calendars.push(decode(part.body.data));
+    if (!part.filename && part.mimeType === 'text/plain' && part.body?.data) plain.push(decode(part.body.data));
+    if (!part.filename && part.mimeType === 'text/html' && part.body?.data) html.push(stripHtml(decode(part.body.data)));
+    for (const child of part.parts || []) walk(child);
+  }
+  walk(message.payload || {});
+  const from = address(headers.from), replyTo = address(headers['reply-to']) || from;
+  return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (plain.join('\n') || html.join('\n') || message.snippet || '').slice(0, 16000), calendars, attachments };
+}
+
+export function calendarEvent(ics, now = Date.now()) {
+  if (typeof ics !== 'string' || ics.length > 200000 || /METHOD:CANCEL/i.test(ics)) return null;
+  const events = [...ics.replace(/\r?\n[ \t]/g, '').matchAll(/BEGIN:VEVENT\r?\n([\s\S]*?)END:VEVENT/g)];
+  if (events.length !== 1 || /(?:RRULE|RECURRENCE-ID):/.test(events[0][1])) return null;
+  const lines = events[0][1].split(/\r?\n/), fields = {};
+  for (const line of lines) { const split = line.indexOf(':'); if (split > 0) fields[line.slice(0,split)] = line.slice(split+1); }
+  // Only explicit UTC timestamps are auto-added. Floating/TZID/relative times need review.
+  function utc(value) {
+    const m = value?.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+    if (!m) return null;
+    const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`;
+    const date = new Date(iso);
+    return Number.isFinite(+date) && date.toISOString().slice(0,19) === iso.slice(0,19) ? date.toISOString() : null;
+  }
+  const start = utc(fields.DTSTART), end = utc(fields.DTEND);
+  if (!start || !end || +new Date(start) <= now || +new Date(end) <= +new Date(start) || +new Date(end) - +new Date(start) > 86400000) return null;
+  return { start, end, uid: fields.UID || '', title: (fields.SUMMARY || 'Interview').replace(/\\[,;nN]/g, ' ').slice(0,200), source: 'calendar invitation' };
+}
+
+export function explicitTextEvent(text, now = Date.now()) {
+  // Conservative deterministic fallback: exactly two explicit ISO timestamps with offsets.
+  const times = [...text.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})\b/g)].map(m => m[0]);
+  if (times.length !== 2 || !/interview|meeting|call/i.test(text)) return null;
+  const start = new Date(times[0]), end = new Date(times[1]);
+  if (!Number.isFinite(+start) || !Number.isFinite(+end) || +start <= now || +end <= +start || +end - +start > 86400000) return null;
+  return { start: start.toISOString(), end: end.toISOString(), uid: '', title: 'Interview / meeting', source: 'explicit timestamps in email' };
+}
+
+export function safeLinks(text) {
+  return [...new Set((text.match(/https:\/\/[^\s<>"']+/g) || []).map(link => link.replace(/[).,;]+$/, '')))].filter(link => {
+    try { const url = new URL(link); return !url.username && !url.password && /^(?:meet\.google\.com|(?:[a-z0-9-]+\.)?zoom\.us|teams\.microsoft\.com|teams\.live\.com)$/.test(url.hostname); } catch { return false; }
+  }).slice(0,5);
+}
+
+export function approvalHash(draft, attachments) {
+  return hash({ accountId: draft.accountId, to: draft.to, subject: draft.subject, body: draft.body, threadId: draft.threadId, messageId: draft.messageId, attachments: draft.attachmentIds.map(id => {
+    const file = attachments.find(file => file.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'An approved attachment is missing.');
+    return { id, hash: file.sha256, name: file.name };
+  }) });
+}
+
+export function mimeMessage(draft, from, attachments) {
+  if (!address(from) || !address(draft.to) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'The sender, recipient or subject is invalid.');
+  const boundary = 'om_' + randomBytes(18).toString('hex');
+  const encoded = value => `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`;
+  const wrap = bytes => bytes.toString('base64').match(/.{1,76}/g)?.join('\r\n') || '';
+  const lines = [`From: ${from}`, `To: ${draft.to}`, `Subject: ${encoded(draft.subject)}`, `Message-ID: <${draft.id}@ollama-mail.local>`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`];
+  if (/^<[^<>\s]+@[^<>\s]+>$/.test(draft.messageId || '')) lines.push(`In-Reply-To: ${draft.messageId}`, `References: ${draft.messageId}`);
+  lines.push('', `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(draft.body)));
+  for (const id of draft.attachmentIds) {
+    const file = attachments.find(item => item.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'Selected resume is unavailable.');
+    const bytes = Buffer.from(file.data, 'base64'); if (hash(bytes) !== file.sha256) throw new AppError('ATTACHMENT_CHANGED', 'Attachment bytes failed integrity validation.');
+    lines.push(`--${boundary}`, `Content-Type: ${file.mimeType}`, `Content-Disposition: attachment; filename="${file.name.replace(/[^a-zA-Z0-9._ -]/g,'_')}"`, 'Content-Transfer-Encoding: base64', '', wrap(bytes));
+  }
+  lines.push(`--${boundary}--`, ''); return Buffer.from(lines.join('\r\n')).toString('base64url');
+}
