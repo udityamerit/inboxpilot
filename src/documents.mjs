@@ -15,6 +15,17 @@ export function readDocument(name, data) {
     worker.stdin.on('error',()=>{});worker.stdin.end(JSON.stringify({name,data}));
   });
 }
+// Version 2 keeps PDF and DOCX hyperlinks; older resumes are re-read once at startup.
+export const TEXT_VERSION = 2;
+export async function refreshResumeText(store) {
+  for (const file of store.read().attachments.filter(item => (item.textVersion || 1) < TEXT_VERSION && [MIME.pdf, MIME.docx].includes(item.mimeType))) {
+    try {
+      const parsed = await readDocument(file.name, file.data);
+      if (!parsed.text?.trim()) continue;
+      await store.update(data => { const current = data.attachments.find(item => item.id === file.id); if (current) Object.assign(current, { text: parsed.text.slice(0, 30000), textVersion: TEXT_VERSION }); });
+    } catch {}
+  }
+}
 export async function importResume(input, store) {
   const extension = String(input.name || '').split('.').pop().toLowerCase();
   if (!['pdf','docx','txt','tex'].includes(extension)) throw new AppError('FILE_TYPE', 'Upload a PDF, DOCX, TXT or LaTeX resume.');
@@ -25,7 +36,7 @@ export async function importResume(input, store) {
   if (state.attachments.reduce((total,file)=>total+file.size,0) + bytes.length > 100 * 1024 ** 2) throw new AppError('QUOTA','The 100 MB local resume library is full. Remove unused versions first.');
   const parsed = await readDocument(input.name, input.data);
   if (!parsed.text.trim()) throw new AppError('NO_TEXT','No readable text was found. Upload a text-based PDF, DOCX, TXT or LaTeX file.');
-  const file = { id: randomUUID(), name: String(input.name).replace(/[\\/\r\n]/g,'_').slice(0,150), mimeType: MIME[extension], data: input.data, size: bytes.length, sha256: hash(bytes), text: parsed.text.slice(0,30000), tags: String(input.tags || '').slice(0,500), approved: false, parentId: input.parentId || null, createdAt: new Date().toISOString() };
+  const file = { id: randomUUID(), name: String(input.name).replace(/[\\/\r\n]/g,'_').slice(0,150), mimeType: MIME[extension], data: input.data, size: bytes.length, sha256: hash(bytes), text: parsed.text.slice(0,30000), textVersion: TEXT_VERSION, tags: String(input.tags || '').slice(0,500), approved: false, parentId: input.parentId || null, createdAt: new Date().toISOString() };
   await store.update(data => {
     if(data.attachments.reduce((total,item)=>total+item.size,0)+bytes.length>100*1024**2)throw new AppError('QUOTA','The 100 MB local resume library is full. Remove unused versions first.');
     data.attachments.push(file);

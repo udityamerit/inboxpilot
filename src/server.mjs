@@ -12,6 +12,7 @@ import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
 import { notifyWindows } from './windows.mjs';
 import { join } from 'node:path';
+import { CloudProvider, ModelRouter } from './cloud.mjs';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
@@ -57,8 +58,10 @@ export function createApp({ provider = new OllamaProvider(), automation = null }
     try {
       if (![new URL(origin).host, new URL(localhostOrigin).host].includes(req.headers.host)) throw new AppError('FORBIDDEN', 'Invalid local host.', 403);
       if (req.headers.origin && !allowedOrigins.includes(req.headers.origin)) throw new AppError('FORBIDDEN', 'Only this local app can access the service.', 403);
-      if (req.headers['sec-fetch-site'] === 'cross-site') throw new AppError('FORBIDDEN', 'Cross-site access is blocked.', 403);
       const url = new URL(req.url, origin);
+      // A top-level visit to the app page from a link elsewhere is harmless; the API stays same-site only and token-protected.
+      const pageVisit = req.method === 'GET' && url.pathname === '/' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
+      if (req.headers['sec-fetch-site'] === 'cross-site' && !pageVisit) throw new AppError('FORBIDDEN', 'Cross-site access is blocked.', 403);
       if (req.method === 'GET' && staticFiles.has(url.pathname)) {
         const [filename, contentType] = staticFiles.get(url.pathname);
         const body = await readFile(new URL(filename, publicDir));
@@ -72,10 +75,10 @@ export function createApp({ provider = new OllamaProvider(), automation = null }
       }
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,automation.publicState());
-      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts)(?:\/|$)/.test(url.pathname)) {
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|cloud|style)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
-        if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw new AppError('BUSY','Another model operation is running.',409);
-        const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
+        if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw new AppError('BUSY','Another model operation is running.',409);
+        const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
         try{return json(200,await automationApi(url.pathname,input,automation));}finally{if(usesModel){busy=false;automation.modelBusy=false;}}
       }
       if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
@@ -133,7 +136,7 @@ if (isMain) {
   // Keep the existing vault location so upgrades preserve profiles, resumes and pending sends.
   const dataDirectory=process.env.INBOXPILOT_DATA_DIR||process.env.OLLAMA_MAIL_DATA_DIR||join(process.env.APPDATA||process.cwd(),'OllamaMail');
   const store=await EncryptedStore.open(dataDirectory);
-  const provider=new OllamaProvider(),google=new GoogleClient(store),automation=new Automation({store,provider,google,notify:notifyWindows});
+  const cloud=new CloudProvider({store}),provider=new ModelRouter({local:new OllamaProvider(),cloud}),google=new GoogleClient(store),automation=new Automation({store,provider,google,cloud,notify:notifyWindows});
   const server = createApp({provider,automation});
   const port = Number(process.env.PORT || 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');

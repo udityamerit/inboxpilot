@@ -31,3 +31,13 @@ test('calendar conflict reconciles by deterministic event ID instead of creating
   const google=new GoogleClient(store,{fetchImpl:async(url,options)=>{calls.push({url,options});return options.method==='POST'?new Response('{}',{status:409}):json({id:'abc123'});}});
   assert.equal((await google.insertEvent('account',{id:'abc123'})).id,'abc123');assert.equal(calls.length,2);assert.match(calls[1].url,/abc123$/);
 });
+test('failed connection reports Google\'s reason instead of a generic failure',async t=>{
+  const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'sample.apps.googleusercontent.com',clientSecret:'secret'};});
+  const google=new GoogleClient(store,{fetchImpl:async url=>url.includes('/token')?json({access_token:'access',refresh_token:'refresh',expires_in:3600,scope:SCOPES.read}):new Response(JSON.stringify({error:{code:403,message:'Gmail API has not been used in project 123 before or it is disabled.'}}),{status:403})});t.after(()=>google.close());
+  const auth=new URL((await google.beginAuth()).url);const original=console.error;console.error=()=>{};t.after(()=>{console.error=original;});
+  const result=await fetch(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:'code'}));
+  assert.equal(result.status,400);assert.match(await result.text(),/HTTP 403: Gmail API has not been used/);
+  assert.match(google.lastAuthError,/Gmail API is enabled/);assert.equal(store.read().accounts.length,0);
+  const failing=new GoogleClient(store,{fetchImpl:async()=>new Response(JSON.stringify({error:'invalid_client',error_description:'Unauthorized'}),{status:401})});
+  await assert.rejects(failing.tokenRequest({}),{code:'GOOGLE_AUTH',message:/invalid_client: Unauthorized/});
+});

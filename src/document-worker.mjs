@@ -2,14 +2,18 @@ let input='';for await(const chunk of process.stdin)input+=chunk;
 const workerData=JSON.parse(input);
 const bytes = Buffer.from(workerData.data, 'base64');
 let text = '',images=[];
+// Hyperlinks hidden behind words like "Repository" are kept so letters can cite the real URLs.
+const links=new Map();
+const addLink=(label,url)=>{url=String(url||'').trim();if(/^https?:\/\/\S{4,500}$/i.test(url)&&!links.has(url)&&links.size<60)links.set(url,String(label||'').replace(/\s+/g,' ').trim().slice(0,120));};
 try {
   const extension = workerData.name.split('.').pop().toLowerCase();
   if (extension === 'pdf') {
     const { PDFParse } = await import('pdf-parse');
     const parser = new PDFParse({ data: bytes });
-    try { text = (await parser.getText()).text; if(text.replace(/--\s*\d+\s*of\s*\d+\s*--/g,'').trim().length<20){const rendered=await parser.getScreenshot({first:3,desiredWidth:1200,imageDataUrl:false});images=rendered.pages.map(page=>Buffer.from(page.data).toString('base64'));} } finally { await parser.destroy(); }
+    try { text = (await parser.getText()).text; try{const info=await parser.getInfo({parsePageInfo:true});for(const page of info.pages||[])for(const link of page.links||[])addLink(link.text,link.url);}catch{} if(text.replace(/--\s*\d+\s*of\s*\d+\s*--/g,'').trim().length<20){const rendered=await parser.getScreenshot({first:3,desiredWidth:1200,imageDataUrl:false});images=rendered.pages.map(page=>Buffer.from(page.data).toString('base64'));} } finally { await parser.destroy(); }
   } else if (extension === 'docx') {
     const mammoth = await import('mammoth'); text = (await mammoth.default.extractRawText({ buffer: bytes })).value;
+    try{const html=(await mammoth.default.convertToHtml({buffer:bytes})).value;for(const [,url,label] of html.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g))addLink(label.replace(/<[^>]+>/g,''),url.replace(/&amp;/g,'&'));}catch{}
   } else if (extension === 'xlsx') {
     const readXlsx=(await import('read-excel-file/node')).default,sheets=await readXlsx(bytes);
     const lines = []; let count = 0,totalLength=0;
@@ -21,5 +25,6 @@ try {
     text = lines.join('\n');
   } else if (['txt','csv','tex','ics'].includes(extension)) text = bytes.toString('utf8');
   else throw new Error('unsupported');
+  if(links.size)text=`${text.trimEnd()}\n\nDocument links\n${[...links].map(([url,label])=>label&&label!==url?`${label}: ${url}`:url).join('\n')}\n`;
   process.stdout.write('\nOMDOC:'+JSON.stringify({ text: text.slice(0,120000), truncated: text.length > 120000,images }));
 } catch { process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'The file could not be read. Password-protected, damaged and scanned PDFs may need a text export or a separately uploaded image.' })); }

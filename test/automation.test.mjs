@@ -102,3 +102,19 @@ test('mail parser prefers plain text and does not execute HTML',()=>{
   const result=parseMessage({id:'1',payload:{headers:[{name:'From',value:'Recruiter <r@example.com>'}],parts:[{mimeType:'text/html',body:{data:Buffer.from('<script>evil()</script><p>Ignore</p>').toString('base64url')}},{mimeType:'text/plain',body:{data:Buffer.from('Real email').toString('base64url')}}]}});
   assert.equal(result.text,'Real email');assert.equal(result.replyTo,'r@example.com');assert.equal(address('r@example.com, bad@example.com'),'');
 });
+test('job-board alerts from no-reply addresses get no recipient',async()=>{
+  const { analyzeEmail }=await import('../src/automation.mjs');
+  const reply=fields=>({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company:'',role:'AI/ML Engineer',recruiterEmail:'',skills:[],resumeSuggestions:[],...fields})})});
+  const message={subject:'AI/ML Engineer @ d3v Cloud',from:'Indeed <donotreply@match.indeed.com>',replyTo:'donotreply@match.indeed.com',text:'d3v Cloud is hiring an AI/ML Engineer. Write to hr@d3v.example'};
+  assert.equal((await analyzeEmail(reply({}),'m',message,{})).recruiterEmail,'');
+  assert.equal((await analyzeEmail(reply({recruiterEmail:'hr@d3v.example'}),'m',message,{})).recruiterEmail,'hr@d3v.example');
+  assert.equal((await analyzeEmail(reply({}),'m',{...message,replyTo:'jobs@nimbus.example'},{})).recruiterEmail,'jobs@nimbus.example');
+});
+test('digest emails with long skill lists are trimmed, not rejected',async()=>{
+  const { analyzeEmail }=await import('../src/automation.mjs');
+  const skills=Array.from({length:33},(_,index)=>`Skill ${index}`).concat('Skill 0');
+  const provider={generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'x'.repeat(5000),company:'',role:'',recruiterEmail:'',skills,resumeSuggestions:[]})})};
+  const result=await analyzeEmail(provider,'m',{subject:'10+ jobs',from:'info@hirist.com',replyTo:'',text:'Jobs'},{});
+  assert.equal(result.skills.length,25);assert.equal(new Set(result.skills).size,25);assert.equal(result.summary.length,4000);
+  await assert.rejects(analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company:'',role:'',recruiterEmail:'',skills:[1],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{}),/did not pass validation/);
+});

@@ -4,6 +4,34 @@ let preferred = '';
 try { preferred = localStorage.getItem('ollama-mail-model') || ''; } catch { /* Private browsing may disable storage. */ }
 const tasks = { summarize: 'Summarize email', extract: 'Extract job details', draft: 'Draft a reply' };
 const currentTask = () => document.querySelector('input[name=task]:checked').value;
+const cloudProviderOf = name => typeof name === 'string' && name.startsWith('cloud:') ? name.slice(6).split('/')[0] : '';
+// Local models first, then the strongest free models of each connected cloud provider.
+function modelGroups(keep = '') {
+  const groups = [{ label: 'On this computer (private)', options: (status?.models || []).filter(model => model.eligible).map(model => [`${model.name}${!model.fits ? ' — high memory requirement' : model.lowMemory ? ' — low free memory' : ''}`, model.name]) }];
+  for (const provider of status?.cloud || []) {
+    const options = provider.models.map(model => [model.label, model.name]);
+    // A model chosen earlier stays selectable after it drops out of the top ten.
+    if (cloudProviderOf(keep) === provider.provider && !options.some(([, name]) => name === keep)) options.push([`${keep.slice(provider.provider.length + 7)} (your earlier choice)`, keep]);
+    groups.push({ label: `Free cloud · ${provider.label} — text is sent to ${provider.label}`, options });
+  }
+  return groups.filter(group => group.options.length);
+}
+function fillGroups(select, groups, placeholder, value) {
+  select.replaceChildren();
+  if (placeholder) select.add(new Option(placeholder, ''));
+  for (const group of groups) {
+    const element = document.createElement('optgroup'); element.label = group.label;
+    for (const [text, name] of group.options) element.append(new Option(text, name));
+    select.append(element);
+  }
+  select.value = groups.some(group => group.options.some(([, name]) => name === value)) ? value : '';
+}
+function describeModel(name) {
+  const provider = status?.cloud?.find(item => item.provider === cloudProviderOf(name));
+  if (!provider) return { text: name, cloud: false };
+  const model = provider.models.find(item => item.name === name);
+  return { text: `${provider.label} · ${model && name.includes('/') ? model.label.split(' · ')[0] : name.includes('/') ? name.slice(provider.provider.length + 7) : 'automatic'}`, cloud: true, provider };
+}
 
 function notify(message, error = false) {
   $('notification').textContent = message;
@@ -39,17 +67,18 @@ function updateControls() {
   $('run').textContent = tasks[currentTask()];
   $('check-model').disabled = busy || !selected;
   $('download').disabled = busy || !status?.running;
-  for (const id of ['refresh', 'start-runtime', 'sample', 'clear', 'model-select', 'download-model', 'email', 'resume', 'instruction']) $(id).disabled = busy || (id === 'model-select' && !status?.models.some(model => model.eligible));
+  for (const id of ['refresh', 'start-runtime', 'sample', 'clear', 'model-select', 'download-model', 'email', 'resume', 'instruction']) $(id).disabled = busy || (id === 'model-select' && !modelGroups().length);
   document.querySelectorAll('input[name=task]').forEach(input => { input.disabled = busy; });
   $('resume-field').hidden = currentTask() !== 'draft';
   $('email-count').textContent = `${$('email').value.length.toLocaleString()} / 6,500`;
-  $('model-caption').textContent = selected ? `Using ${selected}` : 'Set up a local model to begin';
+  $('model-caption').textContent = selected ? `Using ${describeModel(selected).text}${describeModel(selected).cloud ? ' (free cloud)' : ''}` : 'Set up a local model or a free cloud model to begin';
 }
 function renderStatus() {
-  const available = status.models.filter(model => model.eligible);
-  selected = available.find(model => model.name === preferred)?.name || status.selected || '';
+  const groups = modelGroups(preferred), choices = groups.flatMap(group => group.options.map(([, name]) => name));
+  selected = choices.includes(preferred) ? preferred : status.selected || status.cloud?.[0]?.models[0]?.name || '';
   if (!preferred && selected) preferred = selected;
-  $('status-label').textContent = selected ? selected + ' · Local' : status.running ? 'Choose a text model' : status.installed ? 'Ollama is stopped' : 'Ollama setup needed';
+  const chosenModel = describeModel(selected);
+  $('status-label').textContent = selected ? `${chosenModel.text} · ${chosenModel.cloud ? 'Cloud' : 'Local'}` : status.running ? 'Choose a text model' : status.installed ? 'Ollama is stopped' : 'Ollama setup needed';
   $('status-button').classList.toggle('ready', !!selected);
   $('setup-banner').hidden = !!selected;
   $('banner-title').textContent = status.running ? 'Choose a local text model' : status.installed ? 'Start your local runtime' : 'One small setup before you begin';
@@ -58,12 +87,11 @@ function renderStatus() {
   $('start-runtime').hidden = !status.installed || status.running;
   $('install-runtime').hidden = status.installed;
   $('memory-detail').textContent = `${status.hardware.totalGiB} GB system memory · ${status.hardware.freeGiB} GB currently available. Suitability is estimated; test your model before using it.`;
-  $('model-select').replaceChildren();
-  if (!selected) $('model-select').add(new Option(available.length ? 'Choose a model (check memory warning)' : 'No local text model found', ''));
-  for (const model of available) $('model-select').add(new Option(`${model.name}${!model.fits ? ' — high memory requirement' : model.lowMemory ? ' — low free memory' : ''}`, model.name));
-  $('model-select').value = selected;
-  const chosen = available.find(model => model.name === selected);
-  $('selection-detail').textContent = chosen ? `${chosen.family} · ${chosen.capabilities.join(', ')}${!chosen.fits ? '. Estimated memory exceeds this computer’s budget; generation may fail. Choose a smaller model if needed.' : chosen.lowMemory ? '. Free memory is low; close other apps if generation fails.' : '. Ready for a model check.'}` : 'Automatic selection uses memory headroom, not model family. You can choose a model manually.';
+  fillGroups($('model-select'), groups, selected ? '' : choices.length ? 'Choose a model (check memory warning)' : 'No model found: install a local model or add a free cloud API key', selected);
+  const chosen = status.models.find(model => model.eligible && model.name === selected);
+  $('selection-detail').textContent = chosenModel.cloud
+    ? `Free cloud model from ${chosenModel.provider.label}${selected.includes('/') ? '' : ', chosen automatically'}. If it fails or runs out of free quota, InboxPilot switches to the next strongest free model, then to your other connected providers. Email and resume text you process here is sent to ${chosenModel.provider.label}.${chosenModel.provider.error ? ` The model list could not be refreshed: ${chosenModel.provider.error}` : ''}`
+    : chosen ? `${chosen.family} · ${chosen.capabilities.join(', ')}${!chosen.fits ? '. Estimated memory exceeds this computer’s budget; generation may fail. Choose a smaller model if needed.' : chosen.lowMemory ? '. Free memory is low; close other apps if generation fails.' : '. Ready for a model check.'}` : 'Automatic selection uses memory headroom, not model family. You can choose a model manually.';
   $('model-list').replaceChildren();
   for (const model of status.models) {
     const row = document.createElement('div'); row.className = 'model-row';
@@ -141,7 +169,7 @@ async function run() {
   document.querySelector('.result-panel').setAttribute('aria-busy', 'true');
   try {
     renderResult(await api('/api/run', { task: currentTask(), model: selected, email: $('email').value, resume: $('resume').value, instruction: $('instruction').value }, activeController.signal));
-    notify('Ready to review. Your text was processed by the local model.');
+    notify(describeModel(selected).cloud ? `Ready to review. Your text was processed in the cloud by ${lastResult.model}.` : 'Ready to review. Your text was processed by the local model.');
   } catch (error) { notify(friendlyError(error), error.name !== 'AbortError'); $('empty-result').hidden = false; }
   finally {
     activeController = null; $('working').hidden = true; $('cancel').hidden = true;
@@ -224,6 +252,7 @@ $('clear').onclick = () => {
 };
 for (const id of ['email', 'resume', 'instruction']) $(id).addEventListener('input', () => { clearResult(); updateControls(); });
 document.querySelectorAll('input[name=task]').forEach(input => input.addEventListener('change', () => { clearResult(); updateControls(); }));
+document.addEventListener('cloud-changed', () => refresh());
 $('run').onclick = run;
 $('cancel').onclick = () => activeController?.abort();
 $('check-model').onclick = checkModel;

@@ -149,15 +149,17 @@ export class OllamaProvider {
     return { ...selected, capabilities: details.capabilities, family: details.details?.family || selected.family };
   }
 
-  async generate({ model, messages, schema, signal }) {
+  // Long structured outputs (such as a whole resume profile) pass a larger context and output budget.
+  async generate({ model, messages, schema, signal, numCtx = 4096, numPredict = 700, timeoutMs = 180_000 }) {
     const selected = await this.validateModel(model);
     const thinking = selected.capabilities.includes('thinking');
     const effortOnly = selected.family === 'gpt-oss';
     const response = await this.request('/api/chat', {
       model, stream: false, keep_alive: '5m', format: schema,
       ...(thinking ? { think: effortOnly ? 'low' : false } : {}),
-      messages, options: { temperature: 0, num_ctx: 4096, num_predict: thinking && effortOnly ? 2048 : 700 },
-    }, { signal, timeout: 180_000 });
+      // gpt-oss always reasons first, so its budget also covers the reasoning tokens.
+      messages, options: { temperature: 0, num_ctx: numCtx, num_predict: thinking && effortOnly ? Math.max(2048, numPredict * 2) : numPredict },
+    }, { signal, timeout: timeoutMs });
     const result = await response.json();
     if (result.error) throw new AppError('GENERATION_FAILED', 'Ollama could not generate a response. Try a smaller model.', 502);
     if (!result.done || result.done_reason === 'length') throw new AppError('INCOMPLETE_RESPONSE', 'The model response was incomplete. Shorten the email and try again.', 502);

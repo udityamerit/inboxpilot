@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync,strToU8 } from 'fflate';
-import { PDFDocument,StandardFonts } from 'pdf-lib';
-import { readDocument,importResume } from '../src/documents.mjs';
+import { PDFDocument,StandardFonts,PDFName,PDFString } from 'pdf-lib';
+import { readDocument,importResume,refreshResumeText,TEXT_VERSION,MIME } from '../src/documents.mjs';
 import { MemoryStore } from '../src/store.mjs';
 
 test('reads text PDFs using the packaged parser',async()=>{
@@ -20,4 +20,19 @@ test('reads candidate IDs and source rows from Excel sheets',async()=>{
 test('resume import starts unapproved and blocks unsupported files',async()=>{
   const store=new MemoryStore();await importResume({name:'resume.txt',data:Buffer.from('Alex Example Python').toString('base64')},store);assert.equal(store.read().attachments[0].approved,false);
   await assert.rejects(importResume({name:'run.exe',data:'aGVsbG8='},store),{code:'FILE_TYPE'});
+});
+test('PDF hyperlinks are kept, and older resumes are re-read once to gain them',async()=>{
+  const doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),page=doc.addPage([400,400]);
+  page.drawText('Tracker Repository',{x:50,y:300,font,size:14});
+  const link=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Link',Rect:[110,295,200,315],Border:[0,0,0],A:{Type:'Action',S:'URI',URI:PDFString.of('https://github.com/alex/tracker')}}));
+  const mail=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Link',Rect:[50,295,105,315],Border:[0,0,0],A:{Type:'Action',S:'URI',URI:PDFString.of('mailto:alex@example.com')}}));
+  page.node.set(PDFName.of('Annots'),doc.context.obj([link,mail]));
+  const data=Buffer.from(await doc.save()).toString('base64');
+  const parsed=await readDocument('resume.pdf',data);
+  assert.match(parsed.text,/Tracker Repository[\s\S]*\n\nDocument links\n.*https:\/\/github\.com\/alex\/tracker\n$/);
+  assert.doesNotMatch(parsed.text,/mailto:/,'only web links are listed');
+  const store=new MemoryStore({attachments:[{id:'old',name:'resume.pdf',mimeType:MIME.pdf,data,text:'Tracker Repository',size:1},{id:'txt',name:'r.txt',mimeType:MIME.txt,data:'',text:'plain',size:1}]});
+  await refreshResumeText(store);
+  const [old,txt]=store.read().attachments;
+  assert.match(old.text,/github\.com\/alex\/tracker/);assert.equal(old.textVersion,TEXT_VERSION);assert.equal(txt.text,'plain');
 });

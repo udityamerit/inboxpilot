@@ -29,6 +29,12 @@ test('blocks unauthenticated APIs, foreign origins and DNS rebinding hosts', asy
   });
   assert.equal(reboundStatus, 403);
   assert.equal((await fetch(base + '/api/session', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  // fetch() rewrites Sec-Fetch-Mode, so send raw browser-style headers.
+  const rawStatus = (path, headers) => new Promise((resolve, reject) => { http.get(base + path, { headers }, response => { response.resume(); resolve(response.statusCode); }).on('error', reject); });
+  const navigation = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+  assert.equal(await rawStatus('/', navigation), 200, 'opening the app from a link elsewhere works');
+  assert.equal(await rawStatus('/api/session', navigation), 403, 'the API is never exempt');
+  assert.equal(await rawStatus('/app.js', { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'script' }), 403);
   assert.equal((await fetch(base + '/api/status', { headers })).status, 200);
 });
 test('full HTTP workflow returns structured result and invalid bodies are rejected', async t => {

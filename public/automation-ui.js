@@ -21,7 +21,7 @@ function renderAutomation() {
   $('automation-status').textContent=s.running?'Scanning your mail…':s.settings.enabled?`Automatic scans: ${s.settings.times.join(', ')} (${s.settings.timezone})`:'Automatic scanning is paused. Set up your accounts and schedule.';
   const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(new Option('Choose a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=selectedAccount||s.accounts[0]?.id||'';
   $('scan-now').disabled=s.running||!s.accounts.length;
-  renderAlerts();renderDrafts();renderResumes();renderAccounts();renderSuggestions();
+  renderAlerts();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used · encrypted local storage · 8 MB per file`;
 }
@@ -32,11 +32,9 @@ function fillAutomationForms() {
   $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('reminder-minutes').value=s.settings.reminderMinutes;
   for(const [id,key] of [['schedule-enabled','enabled'],['schedule-notifications','notifications'],['schedule-calendar','calendar'],['auto-draft','autoDraft'],['auto-send','autoSend']])$(id).checked=s.settings[key];
-  $('application-template').value=s.settings.template;$('allowed-recruiters').value=s.settings.allowedRecruiters.join(', ');
+  $('application-template').value=s.settings.template;$('application-signature').value=s.settings.signature||'';$('auto-send-tailored').checked=!!s.settings.autoSendTailored;$('allowed-recruiters').value=s.settings.allowedRecruiters.join(', ');
   populateResumes($('default-resume'),s.settings.resumeId);
-  $('schedule-model').replaceChildren(new Option('Choose a local model',''));
-  for(const model of status?.models.filter(model=>model.eligible)||[])$('schedule-model').add(new Option(model.name,model.name));
-  $('schedule-model').value=s.settings.model||selected;
+  fillModelSelect($('schedule-model'),s.settings.model||selected);
 }
 function renderAlerts() {
   const root=$('alerts-list'),filter=$('alert-filter').value;root.replaceChildren();
@@ -52,6 +50,7 @@ function renderAlerts() {
     const account=automationState.accounts.find(item=>item.id===alert.accountId);
     const link=make('a','Open original email','button secondary');link.href=`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account?.email||'')}#search/${encodeURIComponent(alert.subject)}`;link.target='_blank';link.rel='noreferrer';actions.append(link);
     if(alert.event&&alert.calendarStatus!=='added')actions.append(action('Add to Calendar',async()=>{await api('/api/calendar/add',{id:alert.id});notify('Calendar event created.');}));
+    if(alert.category==='job'&&!automationState.drafts.some(draft=>draft.alertId===alert.id))actions.append(action('Draft application',async()=>{notify('Writing an application for this job in your style. This can take a minute or two.');const draft=await api('/api/drafts/create',{alertId:alert.id});notify(draft.reviewNotes?.length?`Draft ready with ${draft.reviewNotes.length} item(s) to check.`:'Draft ready for your review.');}));
     if(alert.category==='job')actions.append(action('Suggest resume changes',async()=>{const resume=automationState.settings.resumeId||automationState.attachments.find(file=>file.approved)?.id;if(!resume)throw new Error('Upload and approve a resume first.');await api('/api/resumes/suggest',{resumeId:resume,alertId:alert.id});showView('profile');notify('Suggestions are ready for review. Your approved resume has not changed.');}));
     if(alert.attachmentNotes?.length)actions.append(action('Queue another scan',async()=>{await api('/api/alerts/retry',{id:alert.id});notify('Queued for reprocessing on the next scan.');}));
     actions.append(action(alert.read?'Reviewed':'Mark reviewed',()=>api('/api/alerts/read',{id:alert.id})));card.append(actions);root.append(card);
@@ -63,6 +62,8 @@ function renderDrafts() {
   for(const draft of automationState.drafts.slice().reverse().slice(0,100)) {
     const card=make('article',undefined,`record ${draft.status}`);card.append(make('span',draft.status,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to}`,'meta'));
     card.append(make('p','Resume: '+draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name||'Missing file').join(', ')));
+    if(draft.writer)card.append(make('p',`Written for this job in your style by ${draft.writer}`,'meta'));
+    for(const note of draft.reviewNotes||[])card.append(make('p',note,'review-warning'));
     if(draft.error)card.append(make('p',draft.error,'review-warning'));
     const actions=make('div',undefined,'actions');
     if(draft.status==='review'){const review=make('button','Review application','secondary');review.onclick=()=>renderDraftEditor(card,draft);actions.append(review);}
@@ -88,12 +89,48 @@ function renderResumes() {
     const actions=make('div',undefined,'actions');
     actions.append(action('Download / review',async()=>{const result=await api('/api/resumes/file',{id:file.id});const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));downloadData(result.name,bytes,result.mimeType);}));
     if(!file.approved)actions.append(action('Approve this resume',async()=>{await api('/api/resumes/approve',{id:file.id,sha256:file.sha256,makeDefault:!automationState.settings.resumeId});notify('Resume approved. It can now be attached to applications.');await loadAutomation(true);}));
-    actions.append(action('Extract profile',async()=>{const result=await api('/api/profile/extract',{id:file.id,model:selected});for(const [key,value]of Object.entries(result.profile))if($('profile-'+key))$('profile-'+key).value=value;$('profile-confirmed').checked=false;notify('Review the extracted details, then confirm and save.');}));
+    actions.append(action('Extract profile',async()=>{notify(`Reading the resume with ${describeModel(selected).text}. This can take a minute or two.`);const result=await api('/api/profile/extract',{id:file.id,model:selected});for(const [key,value]of Object.entries(result.profile))if($('profile-'+key))$('profile-'+key).value=value;$('profile-confirmed').checked=false;notify([`Filled from the resume with ${result.model}.`,...result.notes,'Review every field, then confirm and save.'].join(' '));}));
     actions.append(action('Remove',async()=>{await api('/api/resumes/remove',{id:file.id});notify('Resume removed from the local library.');}));card.append(actions);root.append(card);
+  }
+}
+// Local models plus the top free models of every cloud provider the person has connected and allowed.
+function fillModelSelect(select,value) {fillGroups(select,modelGroups(value),'Choose a model',value);}
+function renderStyle() {
+  const style=automationState.style||{examples:[]};
+  $('style-status').textContent=style.examples.length?`Learned from ${style.examples.length} of your sent applications (${style.accountEmail||'Gmail'}, ${dateText(style.learnedAt)}). New drafts follow their structure and tone, using only facts from your resume.`:'Not learned yet. InboxPilot reads your Sent mail (read-only) and keeps a few of your own application letters on this computer as style references.';
+  $('style-examples').hidden=!style.examples.length;$('style-list').replaceChildren(...style.examples.map(example=>{
+    const item=make('article',undefined,'record');item.append(make('h3',example.subject),make('p',dateText(example.sentAt),'meta'),make('p',example.body,'resume-preview'));
+    if(example.id){const remove=make('button','Don’t use this letter','secondary');remove.type='button';remove.onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Removing it and reading your Sent mail (read-only) for a replacement…');const result=await updateSignatureFrom(await api('/api/style/exclude',{accountId,id:example.id}));notify(`Removed. Your style now comes from ${result.learned} other applications.`);});};item.append(remove);}
+    return item;}));
+}
+// Follow a newly learned signature unless the person has typed their own.
+function updateSignatureFrom(result){const field=$('application-signature'),before=[automationState.settings?.signature||'',automationState.style?.signature||''];if(result.signature&&(!field.value||before.includes(field.value)))field.value=result.signature;return result;}
+function renderCloud() {
+  // Never wipe a key the person is still typing.
+  const root=$('cloud-providers');if([...root.querySelectorAll('input[type=password]')].some(input=>input.value))return;root.replaceChildren();
+  for(const provider of automationState.cloud) {
+    const card=make('article',undefined,'record');card.append(make('h3',provider.label+(provider.configured?' · connected':'')),make('p',provider.note,'meta'));
+    if(provider.configured){
+      card.append(make('p',`Key ${provider.keyHint} · ${provider.freeModels?`${provider.freeModels} free models · strongest now: ${provider.best.slice(0,3).join(', ')}`:'Free models load on first use'}`,'meta'));
+      if(provider.lastModel)card.append(make('p',`Last answered by ${provider.lastModel} (${dateText(provider.at)})${provider.switched?`. It took over because ${provider.switched}`:''}`,'meta'));
+      if(provider.coolingUntil)card.append(make('p',`Free quota used up; InboxPilot will use another provider until ${dateText(provider.coolingUntil)}.`,'review-warning'));
+      else if(provider.lastError)card.append(make('p',`Last problem: ${provider.lastError}`,'review-warning'));
+    }
+    const link=make('a','Get a free API key');link.href=provider.keyUrl;link.target='_blank';link.rel='noopener noreferrer';card.append(link);
+    const key=make('input');key.type='password';key.autocomplete='off';key.placeholder=provider.configured?'Paste a new key to replace it':'Paste your API key';key.setAttribute('aria-label',`${provider.label} API key`);
+    const consent=make('label',undefined,'check-label'),box=make('input');box.type='checkbox';consent.append(box,` Send email, resume and profile text to ${provider.label} when this model is selected`);
+    const actions=make('div',undefined,'actions');
+    actions.append(action(provider.configured?'Replace key':'Save & test key',async()=>{const result=await api('/api/cloud/save',{provider:provider.id,apiKey:key.value,consent:box.checked});key.value='';notify(`${provider.label} key works: ${result.freeModels} free models found${result.best.length?`, strongest ${result.best[0]}`:''}. The top ${Math.min(10,result.freeModels)} are now in the Active model list above and under Scan schedule in Accounts & schedules.`);document.dispatchEvent(new Event('cloud-changed'));},''));
+    if(provider.configured)actions.append(
+      action('Use for scanning',async()=>{await api('/api/settings',{model:provider.model});await loadAutomation(false);$('schedule-model').value=provider.model;notify(`${provider.label} will be used for scanning, drafts and resume reading, starting with its strongest free model. To pick one model, use the list under Scan schedule.`);}),
+      action('Refresh models',async()=>{const result=await api('/api/cloud/refresh',{provider:provider.id});document.dispatchEvent(new Event('cloud-changed'));notify(`${result.freeModels} free models; strongest: ${result.best.slice(0,5).join(', ')||'none'}.`);}),
+      action('Remove key',async()=>{await api('/api/cloud/remove',{provider:provider.id});document.dispatchEvent(new Event('cloud-changed'));notify(`${provider.label} key removed from this computer.`);}));
+    card.append(key,consent,actions);root.append(card);
   }
 }
 function renderAccounts() {
   const root=$('accounts-list');root.replaceChildren();
+  if(automationState.authError)root.append(make('p',`Last connection attempt failed: ${automationState.authError}`,'review-warning'));
   for(const account of automationState.accounts) {
     const card=make('article',undefined,'record');card.append(make('h3',account.email),make('p',`Last complete scan: ${dateText(account.lastScan)}`,'meta'));
     if(account.scanCursor)card.append(make('p','More messages are queued for the next scan.'));
@@ -122,14 +159,13 @@ $('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resum
 $('save-profile').onclick=function(){perform(this,async()=>{const profile=Object.fromEntries(['name','email','identity','skills','projects','interests','persona'].map(key=>[key,$('profile-'+key).value]));await api('/api/profile',{...profile,confirmed:$('profile-confirmed').checked});notify('Confirmed profile saved.');});};
 $('save-oauth').onclick=function(){perform(this,async()=>{await api('/api/oauth/config',{clientId:$('oauth-client').value.trim(),clientSecret:$('oauth-secret').value.trim()});$('oauth-secret').value='';notify('Google app settings saved securely. Connect an account next.');});};
 $('connect-google').onclick=function(){perform(this,async()=>{const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Complete consent in your browser, then select Refresh accounts.');});};
-$('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value});notify('Schedule and permissions saved.');});};
+$('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};
+$('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
+$('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};
 $('enable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:true});notify('InboxPilot will start after you sign in to Windows.');});};
 $('disable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:false});notify('Windows startup disabled.');});};
 $('open-overleaf').onclick=function(){perform(this,async()=>{const result=await api('/api/overleaf/project',{url:$('overleaf-url').value.trim(),authorized:$('overleaf-authorized').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Open the authorized project and import your approved LaTeX changes.');});};
 document.addEventListener('session-ready',()=>loadAutomation(true));
 document.addEventListener('models-ready',()=>{
-  const select=$('schedule-model'),value=select.value||automationState?.settings.model||selected;
-  select.replaceChildren(new Option('Choose a local model',''));
-  for(const model of status?.models.filter(model=>model.eligible)||[])select.add(new Option(model.name,model.name));
-  select.value=value;
+  const select=$('schedule-model');fillModelSelect(select,select.value||automationState?.settings.model||selected);
 });
