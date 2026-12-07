@@ -4,6 +4,10 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- **Google app setup** lists each step to create your own Google app, with links to the Google Cloud pages. The panel also explains Google's "hasn't verified this app" warning and the weekly reconnect while your Google app is in Testing. The website, README and release notes show the same steps.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

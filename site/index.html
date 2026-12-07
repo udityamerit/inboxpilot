@@ -23,6 +23,7 @@
       <nav aria-label="Site">
         <a href="#features">Features</a>
         <a href="#start">Get started</a>
+        <a href="#connect">Connect Gmail</a>
         <a href="#privacy">Privacy</a>
         <a href="#author">About</a>
         <a href="https://github.com/udityamerit/inboxpilot">GitHub</a>
@@ -108,7 +109,7 @@
           </li>
           <li>
             <h3>Connect Gmail</h3>
-            <p>Google's sign-in opens in your browser, then sends you back to InboxPilot. Gmail access is read-only unless you allow sending.</p>
+            <p>Set up your own Google app once, as <a href="#connect">shown below</a>. Google's sign-in then opens in your browser and sends you back to InboxPilot.</p>
           </li>
           <li>
             <h3>Pick your scan times</h3>
@@ -118,7 +119,40 @@
       </div>
     </section>
 
-    <section id="privacy" class="section">
+    <section id="connect" class="section">
+      <div class="wrap">
+        <h2>Connect your Gmail</h2>
+        <p class="section-lead">During the developer preview, InboxPilot signs in to Gmail through a Google app of your own. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
+        <div class="guide-grid">
+          <article class="guide">
+            <h3>Once: create your Google app</h3>
+            <ol class="guide-steps">
+              <li><a href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a>, for example “InboxPilot”.</li>
+              <li>Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
+              <li>Open <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a> and choose <strong>Get started</strong>. Enter an app name and your email, choose <strong>External</strong>, and finish.</li>
+              <li>Under <a href="https://console.cloud.google.com/auth/audience">Audience</a>, leave the app in <strong>Testing</strong> and add every Gmail address you will connect as a <strong>test user</strong>.</li>
+              <li>Under <a href="https://console.cloud.google.com/auth/clients">Clients</a>, choose <strong>Create client</strong> with the application type <strong>Desktop app</strong>. Copy the client ID and secret straight away: Google shows the secret only when you create the client.</li>
+            </ol>
+          </article>
+          <article class="guide">
+            <h3>In InboxPilot: connect an account</h3>
+            <ol class="guide-steps">
+              <li>Open <strong>Accounts &amp; schedules</strong>, then <strong>Google app setup</strong>. Paste the client ID and secret and choose <strong>Save Google app settings</strong>.</li>
+              <li>Tick <strong>Allow creating Calendar events</strong> or <strong>Allow sending approved applications</strong> if you want them. Without them, InboxPilot only reads your mail.</li>
+              <li>Choose <strong>Connect a Gmail account</strong>. Google's sign-in opens in your browser.</li>
+              <li>If Google says it <strong>hasn't verified this app</strong>, choose <strong>Continue</strong>: it is your own Google app. Tick every permission Google lists.</li>
+              <li>Choose <strong>Open InboxPilot</strong> when the browser offers it. Your account appears in the app.</li>
+            </ol>
+          </article>
+        </div>
+        <div class="guide-notes">
+          <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue.</p>
+          <p><strong>Reconnect weekly while testing.</strong> While your Google app is in Testing, Google ends each sign-in after 7 days. When InboxPilot reports that Google authorization failed, connect the account again.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="section band">
       <div class="wrap">
         <h2>Private by default</h2>
         <div class="cards two">
@@ -142,14 +176,14 @@
       </div>
     </section>
 
-    <section id="install" class="section band">
+    <section id="install" class="section">
       <div class="wrap install-grid">
         <div>
           <h2>Before you install</h2>
           <ul class="checklist">
             <li>Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime, which Windows 11 already includes.</li>
             <li><a href="https://ollama.com/download">Ollama</a> with at least one text model, or a free cloud API key.</li>
-            <li>A Google account. During the developer preview you also create your own Google Cloud sign-in client, as described in the <a href="https://github.com/udityamerit/inboxpilot#connect-gmail">setup guide</a>.</li>
+            <li>A Google account. During the developer preview you also create your own Google app once, as described in <a href="#connect">Connect your Gmail</a>.</li>
           </ul>
         </div>
         <div>
@@ -162,7 +196,7 @@
       </div>
     </section>
 
-    <section id="author" class="section">
+    <section id="author" class="section band">
       <div class="wrap">
         <h2>About the author</h2>
         <div class="author">

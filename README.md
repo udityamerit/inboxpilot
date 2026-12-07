@@ -117,12 +117,25 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 
 ## Connect Gmail
 
-This developer preview uses your own Google Cloud project:
+During the developer preview, InboxPilot signs in to Gmail through a Google app of your own. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click. The same steps are in the app's **Google app setup** panel and on the [website](https://udityamerit.github.io/inboxpilot/#connect).
 
-1. Enable the **Gmail API** and, if you want calendar events, the **Google Calendar API**.
-2. Configure the OAuth consent screen. In testing mode, add your account as a test user.
-3. Create an OAuth client of type **Desktop app** and enter its client ID and secret in the app's **Google app setup** panel.
-4. Choose whether to grant Calendar creation and email sending, and choose **Connect a Gmail account**. Google's sign-in opens in your default browser. When it finishes, the browser offers to open InboxPilot again, and the new account appears in the app by itself.
+**Once: create your Google app**
+
+1. [Create a Google Cloud project](https://console.cloud.google.com/projectcreate), for example "InboxPilot".
+2. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
+3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Enter an app name and your email, choose **External**, and finish.
+4. Under [Audience](https://console.cloud.google.com/auth/audience), leave the app in **Testing** and add every Gmail address you will connect as a **test user**.
+5. Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client** with the application type **Desktop app**. Copy the client ID and secret straight away: Google shows the secret only when you create the client.
+
+**In InboxPilot: connect an account**
+
+1. Open **Accounts & schedules**, then **Google app setup**. Paste the client ID and secret and choose **Save Google app settings**.
+2. Tick **Allow creating Calendar events** or **Allow sending approved applications** if you want them. Without them, InboxPilot only reads your mail.
+3. Choose **Connect a Gmail account**. Google's sign-in opens in your default browser.
+4. If Google says it **hasn't verified this app**, choose **Continue**: it is your own Google app. Tick every permission Google lists.
+5. Choose **Open InboxPilot** when the browser offers it. The new account appears in the app by itself.
+
+While your Google app is in Testing, Google ends each sign-in after 7 days. When InboxPilot reports that Google authorization failed, connect the account again.
 
 The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
 
