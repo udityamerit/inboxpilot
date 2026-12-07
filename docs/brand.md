@@ -12,7 +12,7 @@ Use the horizontal logo on light backgrounds and the white-wordmark version on d
 
 Tagline: **Your inbox. A clear next step.**
 
-`public/logo.svg`, `public/logo-dark.svg` and `public/icon.svg` are production assets. `scripts/build-brand.mjs` recreates vector masters and transparent PNG exports in `output/branding/inboxpilot` beside the source project. The original master references Segoe UI Semibold; the distributed SVGs contain paths. The design extends the app's native vector system; no generated raster artwork or external network assets are required.
+`public/logo.svg`, `public/logo-dark.svg` and `public/icon.svg` are production assets. Vector masters and transparent PNG exports are kept outside the repository in `output/branding/inboxpilot`. The original master references Segoe UI Semibold; the distributed SVGs contain paths. The design extends the app's native vector system; no generated raster artwork or external network assets are required.
 
 ## Compatibility during the rename
 

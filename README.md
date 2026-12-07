@@ -1,6 +1,6 @@
 # InboxPilot — Windows automation preview 0.2.1
 
-A local Gmail assistant for students, employees and job seekers. Ollama is the runtime; Llama is one model family. The app discovers installed local text models across families, including Qwen, Gemma, Llama and Mistral. No cloud model fallback is used.
+A local Gmail assistant for students, employees and job seekers. Ollama is the runtime; Llama is one model family. The app discovers installed local text models across families, including Qwen, Gemma, Llama and Mistral. Optionally, save a free API key in **Model & setup** to choose from the ten strongest free cloud models; if one fails, the app switches to the next free model.
 
 ## Start on Windows
 
@@ -53,7 +53,7 @@ Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity remain
 
 The InboxPilot logo, favicon and brand guidelines are included in `public/` and `docs/brand.md`. If you previously enabled Windows startup, disable it in the old app before switching installation folders, then enable it in InboxPilot. The new startup registration replaces the legacy task.
 
-The server binds only to loopback with Host/origin checks, an API token, no-store responses and a content security policy. This does not protect against malware running as your Windows user. Google receives authorized Gmail/Calendar operations; analysis uses local Ollama. Exports, browser/OS storage and Ollama have their own storage behavior.
+The server binds only to loopback with Host/origin checks, an API token, no-store responses and a content security policy. This does not protect against malware running as your Windows user. Google receives authorized Gmail/Calendar operations; analysis uses local Ollama unless you choose a free cloud model, in which case that provider receives the text being analyzed. Exports, browser/OS storage and Ollama have their own storage behavior.
 
 Attachment processing is bounded to six files per message, 8 MB per file, 120,000 extracted characters and spreadsheet row/column limits. Failed/truncated parsing is shown for review. Parser processes have a timeout and bounded JavaScript heap; they are not an operating-system sandbox. Password-protected or unsupported files need a supported text export. Do not treat the assistant as proof every row/page was examined.
 
@@ -71,8 +71,36 @@ npm run check
 npm run test:automation
 ```
 
-`test:automation` uses synthetic mail, real local Ollama and a simulated Google adapter; it sends no real emails. `test:live` checks the manual workspace against a running app. Set `MODEL` to select a model. See `docs/verification.md` for observed results and untested areas.
+`test:automation` uses synthetic mail, real local Ollama and a simulated Google adapter; it sends no real emails. `test:live` checks the manual workspace against a running app. Set `MODEL` to select a model.
 
-The UI is buildless. `ollama.mjs` handles models; `automation.mjs` handles scans/rules; `google.mjs` handles OAuth/Gmail/Calendar; `store.mjs` encrypts persistence; `documents.mjs` runs parser subprocesses. The provider contract is `generate({model,messages,schema,signal})`; a future explicit Bedrock adapter can implement it. Bedrock is not connected.
+In VS Code, open this folder (**File → Open Folder**). The Run and Debug panel has **Start InboxPilot** (runs the server at `http://127.0.0.1:3210`) and **Run tests**.
+
+## Code map
+
+The UI is buildless: the browser loads `public/` as-is, and the server is plain Node.js modules in `src/`.
+
+| File | What it does |
+| --- | --- |
+| `src/server.mjs` | Entry point. Local HTTP server (loopback only), API routes, security headers, static UI. |
+| `src/automation-api.mjs` | API routes for accounts, schedules, drafts, rules and cloud API keys. |
+| `src/automation.mjs` | Scheduled Gmail scans, classification, reminders, drafts and sending rules. |
+| `src/workflows.mjs` | Manual workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
+| `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
+| `src/cloud.mjs` | Free cloud providers: lists the ten strongest free models and falls back to the next one on failure. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
+| `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored, professional application letters. |
+| `src/profile-extract.mjs` | Extracts profile facts (name, skills, projects) from an uploaded resume. |
+| `src/google.mjs` | Google OAuth (PKCE), Gmail and Calendar calls. |
+| `src/mail.mjs` | Email parsing, MIME building, calendar-event and link extraction. |
+| `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing (PDF, DOCX, XLSX, CSV) in a bounded subprocess. |
+| `src/store.mjs` | Encrypted local storage (AES-GCM, key protected by Windows DPAPI). |
+| `src/windows.mjs` | Windows notifications and the Start with Windows task. |
+| `src/errors.mjs` | `AppError`, the error type returned to the UI. |
+| `public/index.html`, `public/style.css`, `public/automation.css` | Page layout and styles. |
+| `public/app.js` | Workspace UI: model picker, setup, profile and resumes. |
+| `public/automation-ui.js` | Accounts & schedules, drafts and free cloud model cards. |
+| `test/*.test.mjs` | Unit tests (`npm test`), one file per module. |
+| `scripts/` | Smoke tests against a running app and the Windows packaging script. |
+
+Every model, local or cloud, implements `generate({model,messages,schema,signal})`.
 
 Package with `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node, code and parser dependencies, but excludes user data, test fixtures and model weights. Third-party licenses accompany the runtime/dependencies.
