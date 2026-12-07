@@ -201,3 +201,41 @@ test('a removed letter stays out of the learned style, and a learned signature f
   assert.equal(store.read().settings.signature, 'Warm regards,\nAlex', 'a signature the person edited is kept');
   await assert.rejects(engine.excludeStyleLetter('a1', '../x'), /Choose a learned letter/);
 });
+
+test('joining and work-location lines never count as acceptable letter content',async()=>{
+  const { LOGISTICS }=await import('../src/application-writer.mjs');
+  assert.ok(LOGISTICS.test('I am an immediate joiner.'));assert.ok(LOGISTICS.test('I can join immediately.'));assert.ok(!LOGISTICS.test('I built an immediate-mode renderer.'));
+});
+
+test('an email that failed processing (no company, role or recipient) can still be drafted by hand', async () => {
+  const { engine, store, sent, message } = fixture({ letter: clean, tailoredSend: false });
+  // The shape stored when a scan could not analyse an email.
+  const failed = { id: 'failed1', accountId: 'a1', messageId: 'm1', subject: 'Hiring', category: 'general', importance: 'high', matches: [], skills: [], resumeSuggestions: [], attachmentNotes: ['Processing failed.'], links: [] };
+  const draft = await engine.prepareDraft(failed, { ...message, replyTo: '' }, { manual: true });
+  assert.equal(draft.status, 'review'); assert.equal(draft.to, ''); assert.equal(sent.length, 0);
+  assert.match(draft.reviewNotes.join(' '), /No recruiter address/);
+  assert.equal(store.read().drafts.length, 1);
+});
+
+test('a date followed by a new sentence is not taken for a detail from an earlier letter', () => {
+  const examples = [{ body: 'Dear Hiring Team,\n\nI am applying for the Analyst role shared by Placement Office on 2 December. My SQL work fits the role.\n\nBest regards,\nAlex Example' }];
+  const letter = { subject: 'Application for Support Engineer - Alex Example', body: 'Dear Evertz Hiring Team,\n\nI am writing about the Support Engineer role shared on 6 December. My Linux work fits the role.\n\nBest regards,\nAlex Example' };
+  const notes = checkLetter(letter, { sources: 'Alex Example Linux', examples, jobText: 'Evertz hires a Support Engineer. Linux skills needed.' }).join(' ');
+  assert.doesNotMatch(notes, /earlier application/);
+  const copied = { ...letter, body: letter.body.replace('shared on', 'shared by Placement Office on') };
+  assert.match(checkLetter(copied, { sources: 'Alex Example Linux', examples, jobText: 'Evertz hires a Support Engineer. Linux skills needed.' }).join(' '), /earlier application.*Placement Office/);
+});
+
+test('technologies taken from the job email but missing from the resume are flagged', () => {
+  const jobText = 'Evertz hires a Technical Support Engineer. Needs Linux/Unix, TCP/IP networking, SQL, Python, Tomcat and strong problem-solving.';
+  const jobSkills = ['Linux', 'SQL', 'Python', 'Tomcat', 'Problem Solving', 'customer communication'];
+  const candidate = 'Alex Example. Skills: Python, SQL, PostgreSQL, REST APIs, Docker. Diagnosed retrieval failures.';
+  const letterWith = middle => ({ subject: 'Application for Technical Support Engineer - Alex Example', body: `Dear Evertz Hiring Team,\n\n${middle}\n\nBest regards,\nAlex Example` });
+  const check = middle => checkLetter(letterWith(middle), { sources: `${candidate}\n${jobText}`, examples: [], jobText, candidate, jobSkills }).join(' ');
+  const invented = check('My experience with Linux systems, Python and SQL fits this role. I also handled Tomcat servers and strong problem solving.');
+  assert.match(invented, /from the job email, not your resume or profile: Linux, Tomcat\./);
+  // Skills the resume names, soft skills and an honest learning sentence are fine.
+  assert.doesNotMatch(check('My experience with Python, SQL and PostgreSQL fits this role, and I enjoy problem solving. Linux administration is something I would be learning.'), /from the job email/);
+  // Without the candidate's own material (older callers), the check is skipped.
+  assert.doesNotMatch(checkLetter(letterWith('My Linux work fits this role.'), { sources: jobText, examples: [], jobText }).join(' '), /from the job email/);
+});

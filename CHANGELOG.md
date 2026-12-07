@@ -2,10 +2,34 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.3] - 2026-12-07
+
+### Added
+
+- **Windows installer.** `InboxPilot-<version>-windows-x64-setup.exe` installs InboxPilot for your Windows account without administrator rights, adds Start menu and desktop shortcuts and an entry in **Installed apps** with an uninstaller. Running a newer installer closes InboxPilot, replaces the app and keeps your data and the **Start with Windows** setting. The uninstaller keeps your data unless you choose to delete it.
+- The update banner offers the installer when a release has one, and the portable ZIP otherwise.
+- A review note when a letter claims a technology or language the job email asks for (such as Linux) that your resume and profile do not name.
+- **Discard draft** removes an unsent application you do not want; the email can be drafted again later.
+
+### Changed
+
+- Each checksum file is named after the file it verifies, such as `InboxPilot-0.2.3-windows-x64-setup.exe.sha256`.
+
+### Fixed
+
+- Drafting an application from an email that failed processing no longer fails with "The local service encountered a problem".
+- A date followed by a new sentence ("6 December. My …") is no longer reported as a detail copied from an earlier application.
+- Adding the missing recipient or resume to a draft clears the matching review warning.
+- A job board that sends a digest (such as hirist.com) is no longer taken as the hiring company.
+- Unexpected errors are printed in the launcher window so they can be reported.
+
 ## [0.2.2] - 2026-12-07
 
 ### Added
 
+- **Update notice.** InboxPilot checks the public releases page after it starts and twice a day. A **Download update** banner and one Windows notification appear when a newer version exists; **Check for updates** checks now. When GitHub's API limit for a shared network is reached, the plain releases page is used instead.
 - **Free cloud models.** Save a free OpenRouter, Groq or Google Gemini key in **Model & setup** to choose from the ten strongest free models of each provider. A failing model falls back to the next free model, then to other providers.
 - **Applications in your own voice.** Letters are written for each job in the style learned from your Sent applications. Full-length letters are preferred, and chosen letters can be excluded from learning.
 - **Profile extraction.** Your name, skills and projects are extracted from an uploaded resume, and resume hyperlinks are read from PDF and DOCX link annotations.
@@ -24,6 +48,7 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ### Fixed
 
+- The Windows ZIP uses standard forward-slash paths, so every extractor unpacks it correctly.
 - Job boards and alert services are never used as the application recipient.
 - Letters no longer mention joining dates, pay, duration, location or availability.
 - A greeting, mailing-list footer or tracking link naming you no longer counts as an identity match.
@@ -51,5 +76,7 @@ First version in this repository.
 - Start with Windows task and a packaging script for the Windows x64 ZIP.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
-[0.2.2]: https://github.com/udityamerit/inboxpilot/compare/b1e9448...main
+[Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.2.3]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.3
+[0.2.2]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.2
 [0.2.1]: https://github.com/udityamerit/inboxpilot/tree/b1e9448

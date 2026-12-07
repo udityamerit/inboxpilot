@@ -1,0 +1,868 @@
+// InboxPilot setup and uninstaller for Windows.
+//
+// One source file builds both programs with the C# compiler that ships with Windows (.NET Framework 4.x),
+// so no build tools need to be installed. The setup carries the portable app package (payload.zip) and the
+// uninstaller (uninstall.exe) as resources; the uninstaller is the same program built without them.
+// Everything installs for the current Windows account only, so no administrator rights are needed.
+// Personal data (profile, resumes, drafts, settings) lives in %APPDATA%\OllamaMail: setup never touches it,
+// and the uninstaller deletes it only when the person ticks the box and confirms.
+//
+// Command line, for scripted installs and tests:
+//   setup         /S  silent    /D=<folder>  install folder    /NODESKTOP  no desktop shortcut    /LAUNCH  open after a silent install
+//   uninstaller   /S  silent (personal data is kept)
+// Exit codes: 0 done, 1 failed, 2 closed before finishing, 3 another setup is already running.
+// Steps and errors are written to %TEMP%\InboxPilot-setup.log.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Management;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace InboxPilotSetup
+{
+    sealed class UserError : Exception
+    {
+        public UserError(string message) : base(message) { }
+    }
+
+    sealed class Options
+    {
+        public bool Silent, NoDesktop, Launch;
+        public string Folder;
+
+        public static Options Parse(string[] args)
+        {
+            var options = new Options();
+            foreach (var raw in args)
+            {
+                var arg = raw.Trim();
+                var upper = arg.ToUpperInvariant();
+                if (upper == "/S" || upper == "/SILENT") options.Silent = true;
+                else if (upper == "/NODESKTOP") options.NoDesktop = true;
+                else if (upper == "/LAUNCH") options.Launch = true;
+                else if (upper.StartsWith("/D=")) options.Folder = arg.Substring(3).Trim('"');
+            }
+            return options;
+        }
+    }
+
+    static class Log
+    {
+        public static readonly string FilePath = Path.Combine(Path.GetTempPath(), "InboxPilot-setup.log");
+        static readonly object Gate = new object();
+
+        public static void Write(string message)
+        {
+            try { lock (Gate) File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine); }
+            catch { }
+        }
+    }
+
+    static class App
+    {
+        public const string Name = "InboxPilot";
+        public const string LauncherName = "Start InboxPilot.cmd";
+        public const string UninstallerName = "Uninstall InboxPilot.exe";
+        public const string IconName = "InboxPilot.ico";
+        public const string MarkerName = ".inboxpilot-install";
+        public const string TaskName = "InboxPilot";
+        public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\InboxPilot";
+        static readonly Regex PackageName = new Regex("\"name\"\\s*:\\s*\"(inboxpilot-local|ollama-mail-local)\"");
+        static readonly Regex PackageVersion = new Regex("\"version\"\\s*:\\s*\"([^\"]+)\"");
+
+        public static string Version
+        {
+            get
+            {
+                var attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
+                return attributes.Length > 0 ? ((AssemblyInformationalVersionAttribute)attributes[0]).InformationalVersion : "";
+            }
+        }
+
+        public static string DefaultFolder
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name); }
+        }
+
+        public static string DataFolder
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OllamaMail"); }
+        }
+
+        // Any copy of the app, including a portable ZIP folder: used only to find running copies to close.
+        public static bool IsPackageFolder(string folder)
+        {
+            try
+            {
+                var package = Path.Combine(folder, "package.json");
+                return File.Exists(package) && PackageName.IsMatch(File.ReadAllText(package));
+            }
+            catch { return false; }
+        }
+
+        // A copy this setup installed. Only such a folder is ever replaced or deleted, so a portable copy,
+        // a source checkout or an unrelated folder is never removed by mistake.
+        public static bool IsInstalledCopy(string folder)
+        {
+            return IsPackageFolder(folder)
+                && File.Exists(Path.Combine(folder, LauncherName))
+                && File.Exists(Path.Combine(folder, MarkerName))
+                && !Directory.Exists(Path.Combine(folder, ".git"));
+        }
+
+        public static string InstalledVersion(string folder)
+        {
+            try
+            {
+                var match = PackageVersion.Match(File.ReadAllText(Path.Combine(folder, "package.json")));
+                return match.Success ? match.Groups[1].Value : "";
+            }
+            catch { return ""; }
+        }
+
+        public static bool IsEmptyOrMissing(string folder)
+        {
+            return !Directory.Exists(folder) || !Directory.EnumerateFileSystemEntries(folder).Any();
+        }
+
+        public static string Normalize(string path)
+        {
+            return Path.GetFullPath(path).TrimEnd('\\');
+        }
+
+        public static bool SamePath(string a, string b)
+        {
+            return string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsInside(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            try { return Normalize(path).StartsWith(Normalize(folder) + "\\", StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        public static Icon LoadIcon(int size)
+        {
+            try
+            {
+                using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.ico"))
+                    return stream == null ? null : new Icon(stream, size, size);
+            }
+            catch { return null; }
+        }
+
+        public static void Launch(string folder)
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(folder, LauncherName)) { WorkingDirectory = folder, UseShellExecute = true });
+        }
+
+        public static bool TryDelete(string path)
+        {
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); File.Delete(path); }
+                    else if (Directory.Exists(path))
+                    {
+                        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                        {
+                            var attributes = File.GetAttributes(file);
+                            if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                        }
+                        Directory.Delete(path, true);
+                    }
+                    return true;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                Thread.Sleep(400);
+            }
+            return false;
+        }
+    }
+
+    // InboxPilot runs as the bundled runtime\node.exe. When opened from its launcher, a cmd.exe window is its parent.
+    static class RunningCopies
+    {
+        public static List<int[]> Find(string onlyFolder)
+        {
+            var found = new List<int[]>();
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process WHERE Name = 'node.exe'"))
+                using (var results = searcher.Get())
+                {
+                    foreach (ManagementObject process in results)
+                    {
+                        var executable = process["ExecutablePath"] as string;
+                        if (string.IsNullOrEmpty(executable)) continue;
+                        var runtime = Path.GetDirectoryName(executable);
+                        if (!string.Equals(Path.GetFileName(runtime), "runtime", StringComparison.OrdinalIgnoreCase)) continue;
+                        var folder = Path.GetDirectoryName(runtime);
+                        if (!App.IsPackageFolder(folder)) continue;
+                        if (onlyFolder != null && !App.SamePath(folder, onlyFolder)) continue;
+                        found.Add(new[] { Convert.ToInt32(process["ProcessId"]), Convert.ToInt32(process["ParentProcessId"]) });
+                    }
+                }
+            }
+            catch (Exception error) { Log.Write("Could not list running programs: " + error.Message); }
+            return found;
+        }
+
+        public static void Stop(List<int[]> copies)
+        {
+            foreach (var copy in copies)
+            {
+                // Close the launcher window first, so it does not stop at "Press any key" when the app exits.
+                if (IsLauncher(copy[1])) Kill(copy[1]);
+                Kill(copy[0]);
+            }
+        }
+
+        static bool IsLauncher(int processId)
+        {
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher("SELECT Name, CommandLine FROM Win32_Process WHERE ProcessId = " + processId))
+                using (var results = searcher.Get())
+                {
+                    foreach (ManagementObject process in results)
+                    {
+                        var name = process["Name"] as string;
+                        var command = (process["CommandLine"] as string) ?? "";
+                        if (string.Equals(name, "cmd.exe", StringComparison.OrdinalIgnoreCase)
+                            && (command.IndexOf("Start InboxPilot.cmd", StringComparison.OrdinalIgnoreCase) >= 0
+                                || command.IndexOf("Start Ollama Mail.cmd", StringComparison.OrdinalIgnoreCase) >= 0)) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static void Kill(int processId)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(processId))
+                {
+                    process.Kill();
+                    process.WaitForExit(5000);
+                }
+                Log.Write("Closed process " + processId);
+            }
+            catch (Exception error) { Log.Write("Could not close process " + processId + ": " + error.Message); }
+        }
+    }
+
+    static class Shortcuts
+    {
+        public static string StartMenu
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), App.Name + ".lnk"); }
+        }
+
+        public static string Desktop
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), App.Name + ".lnk"); }
+        }
+
+        public static void Create(string path, string folder)
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            try
+            {
+                dynamic link = shell.CreateShortcut(path);
+                link.TargetPath = Path.Combine(folder, App.LauncherName);
+                link.WorkingDirectory = folder;
+                link.IconLocation = Path.Combine(folder, App.IconName) + ",0";
+                link.Description = "Open InboxPilot";
+                link.Save();
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+        }
+
+        // Removes a shortcut only when it opens something inside the given folder.
+        public static void RemoveIfInside(string path, string folder)
+        {
+            if (!File.Exists(path)) return;
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            try
+            {
+                string target = shell.CreateShortcut(path).TargetPath;
+                if (App.IsInside(target, folder)) { File.Delete(path); Log.Write("Removed shortcut " + path); }
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+        }
+    }
+
+    // The "Start with Windows" setting is a Task Scheduler task that runs the app's node.exe after sign-in.
+    static class StartupTask
+    {
+        static dynamic RootFolder()
+        {
+            dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+            service.Connect();
+            return service.GetFolder("\\");
+        }
+
+        static dynamic Find(dynamic folder)
+        {
+            try { return folder.GetTask(App.TaskName); }
+            catch (Exception) { return null; }
+        }
+
+        // Points an existing task at this copy, so the setting keeps working after an update or a move.
+        public static bool Retarget(string installFolder)
+        {
+            dynamic folder = RootFolder();
+            dynamic task = Find(folder);
+            if (task == null) return false;
+            dynamic definition = task.Definition;
+            foreach (dynamic action in definition.Actions)
+            {
+                if ((int)action.Type != 0) continue;
+                action.Path = Path.Combine(installFolder, "runtime", "node.exe");
+                action.Arguments = "\"" + Path.Combine(installFolder, "src", "server.mjs") + "\"";
+                action.WorkingDirectory = installFolder;
+            }
+            folder.RegisterTaskDefinition(App.TaskName, definition, 6, WindowsIdentity.GetCurrent().Name, null, 3);
+            return true;
+        }
+
+        public static void RemoveIfInside(string installFolder)
+        {
+            dynamic folder = RootFolder();
+            dynamic task = Find(folder);
+            if (task == null) return;
+            foreach (dynamic action in task.Definition.Actions)
+            {
+                if ((int)action.Type == 0 && App.IsInside((string)action.Path, installFolder))
+                {
+                    folder.DeleteTask(App.TaskName, 0);
+                    Log.Write("Removed the Start with Windows task");
+                    return;
+                }
+            }
+        }
+    }
+
+    // The entry in Settings > Apps > Installed apps.
+    static class Registration
+    {
+        public static void Write(string folder, long sizeKb)
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(App.UninstallKey))
+            {
+                var uninstaller = Path.Combine(folder, App.UninstallerName);
+                key.SetValue("DisplayName", App.Name);
+                key.SetValue("DisplayVersion", App.Version);
+                key.SetValue("Publisher", App.Name);
+                key.SetValue("DisplayIcon", Path.Combine(folder, App.IconName));
+                key.SetValue("InstallLocation", folder);
+                key.SetValue("UninstallString", "\"" + uninstaller + "\"");
+                key.SetValue("QuietUninstallString", "\"" + uninstaller + "\" /S");
+                key.SetValue("URLInfoAbout", "https://github.com/udityamerit/inboxpilot-releases");
+                key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+                key.SetValue("EstimatedSize", (int)Math.Min(int.MaxValue, sizeKb), RegistryValueKind.DWord);
+                key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+        }
+
+        public static void RemoveIfFor(string folder)
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(App.UninstallKey))
+            {
+                if (key == null) return;
+                var location = key.GetValue("InstallLocation") as string;
+                if (string.IsNullOrEmpty(location) || !App.SamePath(location, folder)) return;
+            }
+            Registry.CurrentUser.DeleteSubKeyTree(App.UninstallKey, false);
+        }
+    }
+
+    sealed class Installer
+    {
+        public string Folder;
+        public bool DesktopShortcut = true;
+        public Action<int, string> Progress = delegate { };
+        public readonly List<string> Notes = new List<string>();
+
+        public void Run()
+        {
+            var folder = App.Normalize(Folder);
+            Log.Write("Installing InboxPilot " + App.Version + " to " + folder);
+            var parent = Path.GetDirectoryName(folder);
+            if (string.IsNullOrEmpty(parent)) throw new UserError("Choose a folder for InboxPilot, not the top of a drive.");
+            if (!App.IsEmptyOrMissing(folder) && !App.IsInstalledCopy(folder))
+                throw new UserError("The folder " + folder + " already contains other files. Choose an empty folder or the folder InboxPilot was installed in.");
+            Directory.CreateDirectory(parent);
+
+            Progress(2, "Closing InboxPilot...");
+            RunningCopies.Stop(RunningCopies.Find(null));
+
+            var suffix = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var staging = folder + ".installing-" + suffix;
+            try
+            {
+                Extract(staging);
+                using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("uninstall.exe"))
+                using (var target = File.Create(Path.Combine(staging, App.UninstallerName)))
+                    source.CopyTo(target);
+                File.WriteAllText(Path.Combine(staging, App.MarkerName), "InboxPilot " + App.Version + " installed by setup on " + DateTime.Now.ToString("yyyy-MM-dd") + Environment.NewLine);
+                Progress(88, "Replacing the previous version...");
+                Swap(staging, folder, suffix);
+            }
+            finally
+            {
+                if (Directory.Exists(staging)) App.TryDelete(staging);
+            }
+
+            Progress(92, "Creating shortcuts...");
+            Shortcuts.Create(Shortcuts.StartMenu, folder);
+            if (DesktopShortcut) Shortcuts.Create(Shortcuts.Desktop, folder);
+            long bytes = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
+            Registration.Write(folder, bytes / 1024);
+            try
+            {
+                if (StartupTask.Retarget(folder)) Log.Write("Start with Windows now opens " + folder);
+            }
+            catch (Exception error)
+            {
+                Log.Write("Could not update the Start with Windows task: " + error.Message);
+                Notes.Add("Turn Start with Windows off and on again in InboxPilot's settings to keep it working.");
+            }
+            Progress(100, "InboxPilot " + App.Version + " is installed.");
+            Log.Write("Installed " + App.Version);
+        }
+
+        void Extract(string staging)
+        {
+            var root = App.Normalize(staging) + "\\";
+            Directory.CreateDirectory(root);
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
+            {
+                int total = zip.Entries.Count, done = 0;
+                foreach (var entry in zip.Entries)
+                {
+                    done++;
+                    // Every file sits under the package's top folder (InboxPilot-<version>-windows-<arch>/), which is dropped.
+                    var name = entry.FullName.Replace('\\', '/');
+                    var slash = name.IndexOf('/');
+                    if (slash < 0 || slash == name.Length - 1) continue;
+                    var target = Path.GetFullPath(Path.Combine(root, name.Substring(slash + 1).Replace('/', '\\')));
+                    if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The package contains an unsafe path: " + entry.FullName);
+                    if (name.EndsWith("/")) Directory.CreateDirectory(target);
+                    else
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        entry.ExtractToFile(target, true);
+                    }
+                    if (done % 40 == 0 || done == total) Progress(5 + (int)(80L * done / total), "Copying files... " + done + " of " + total);
+                }
+            }
+            if (!App.IsPackageFolder(staging) || !File.Exists(Path.Combine(staging, "runtime", "node.exe"))) throw new InvalidDataException("The setup package is incomplete. Download it again.");
+        }
+
+        static void Swap(string staging, string folder, string suffix)
+        {
+            string previous = null;
+            if (Directory.Exists(folder))
+            {
+                if (App.IsEmptyOrMissing(folder)) Directory.Delete(folder);
+                else
+                {
+                    previous = folder + ".old-" + suffix;
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        try { Directory.Move(folder, previous); break; }
+                        catch (Exception error)
+                        {
+                            if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                            if (attempt >= 12) throw new UserError("Windows is still using files in " + folder + ". Close InboxPilot and any window open in that folder, then try again.");
+                            Thread.Sleep(500);
+                        }
+                    }
+                }
+            }
+            try { Directory.Move(staging, folder); }
+            catch
+            {
+                if (previous != null) { try { Directory.Move(previous, folder); } catch { } }
+                throw;
+            }
+            if (previous != null && !App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+        }
+    }
+
+    sealed class Uninstaller
+    {
+        public string Folder;
+        public bool DeleteData;
+        public Action<int, string> Progress = delegate { };
+        public readonly List<string> Notes = new List<string>();
+
+        public void Run()
+        {
+            var folder = App.Normalize(Folder);
+            if (!App.IsInstalledCopy(folder)) throw new UserError("This uninstaller is not inside an installed copy of InboxPilot, so nothing was removed.");
+            Log.Write("Uninstalling InboxPilot from " + folder + (DeleteData ? " and deleting personal data" : ""));
+
+            Progress(5, "Closing InboxPilot...");
+            RunningCopies.Stop(RunningCopies.Find(folder));
+
+            Progress(15, "Removing shortcuts...");
+            Shortcuts.RemoveIfInside(Shortcuts.StartMenu, folder);
+            Shortcuts.RemoveIfInside(Shortcuts.Desktop, folder);
+            try { StartupTask.RemoveIfInside(folder); }
+            catch (Exception error)
+            {
+                Log.Write("Could not remove the Start with Windows task: " + error.Message);
+                Notes.Add("Remove the InboxPilot task in Task Scheduler if it is still listed.");
+            }
+            Registration.RemoveIfFor(folder);
+
+            Progress(25, "Removing files...");
+            var self = Assembly.GetExecutingAssembly().Location;
+            var entries = Directory.EnumerateFileSystemEntries(folder).Where(entry => !App.SamePath(entry, self)).ToList();
+            var failed = 0;
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (!App.TryDelete(entries[index])) { failed++; Log.Write("Could not remove " + entries[index]); }
+                Progress(25 + 65 * (index + 1) / Math.Max(1, entries.Count), "Removing files...");
+            }
+            if (failed > 0) Notes.Add("Some files are in use and were left in " + folder + ". Delete that folder after restarting Windows.");
+
+            if (DeleteData)
+            {
+                Progress(94, "Deleting your InboxPilot data...");
+                var data = App.DataFolder;
+                // Only the app's own data folder, recognised by its encrypted vault files.
+                if (Directory.Exists(data) && (File.Exists(Path.Combine(data, "state.enc")) || File.Exists(Path.Combine(data, "key.dpapi"))))
+                {
+                    if (!App.TryDelete(data)) Notes.Add("Your data could not be deleted completely. It is in " + data + ".");
+                    else Log.Write("Deleted personal data in " + data);
+                }
+            }
+            Progress(100, "InboxPilot was removed.");
+            Log.Write("Uninstalled");
+        }
+
+        // A running program cannot delete its own file, so a hidden command removes the uninstaller and the then-empty
+        // folder once this process has exited. rmdir without /s only removes an empty folder.
+        public static void RemoveSelfLater(string folder)
+        {
+            var self = Assembly.GetExecutingAssembly().Location;
+            var command = "/d /c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + self + "\" & rmdir /q \"" + App.Normalize(folder) + "\"";
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), command)
+            {
+                CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetTempPath(),
+            });
+        }
+    }
+
+    sealed class SetupForm : Form
+    {
+        readonly bool uninstall;
+        string folder;
+        readonly PictureBox picture;
+        readonly TextBox folderBox;
+        readonly Button changeButton, primary, secondary;
+        readonly CheckBox desktopBox, launchBox, dataBox;
+        readonly Label notice, status, pathLabel;
+        readonly ProgressBar bar;
+        bool working, finished;
+        public int ExitCode = 2;
+
+        public SetupForm(bool uninstall, string folder)
+        {
+            this.uninstall = uninstall;
+            this.folder = App.Normalize(folder);
+            SuspendLayout();
+            Font = new Font("Segoe UI", 9F);
+            Text = uninstall ? "Uninstall InboxPilot" : "InboxPilot " + App.Version + " Setup";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            var windowIcon = App.LoadIcon(32);
+            if (windowIcon != null) Icon = windowIcon;
+
+            var header = new Panel { BackColor = Color.White, Location = new Point(0, 0), Size = new Size(540, 72) };
+            picture = new PictureBox { Location = new Point(20, 12), Size = new Size(48, 48), SizeMode = PictureBoxSizeMode.Zoom };
+            var title = new Label
+            {
+                AutoSize = true, Location = new Point(80, 12), Font = new Font("Segoe UI Semibold", 12F),
+                Text = (uninstall ? "Uninstall InboxPilot " : "Install InboxPilot ") + App.Version,
+            };
+            var subtitle = new Label
+            {
+                AutoSize = true, Location = new Point(82, 40), ForeColor = Color.FromArgb(85, 85, 85),
+                Text = uninstall ? "Removes the app from this Windows account." : "Installs for your Windows account. No administrator rights needed.",
+            };
+            header.Controls.AddRange(new Control[] { picture, title, subtitle });
+            var rule = new Label { BorderStyle = BorderStyle.Fixed3D, Location = new Point(0, 72), Size = new Size(540, 2) };
+            Controls.AddRange(new Control[] { header, rule });
+
+            if (uninstall)
+            {
+                Controls.Add(new Label { AutoSize = true, Location = new Point(20, 86), Text = "Removes the app, its shortcuts and its Start with Windows task from:" });
+                pathLabel = new Label { Location = new Point(20, 108), Size = new Size(500, 20), Font = new Font("Segoe UI Semibold", 9F), Text = this.folder };
+                Controls.Add(pathLabel);
+                dataBox = new CheckBox { Location = new Point(20, 140), Size = new Size(500, 22), Text = "Also delete my InboxPilot data from this computer" };
+                Controls.Add(dataBox);
+                Controls.Add(new Label
+                {
+                    Location = new Point(38, 164), Size = new Size(482, 62), ForeColor = Color.FromArgb(85, 85, 85),
+                    Text = "Your profile, resumes, drafts, settings and saved Gmail sign-in. Leave this unticked to keep them for a later install. "
+                         + "To also remove InboxPilot's access in your Google Account, disconnect Gmail in InboxPilot first.",
+                });
+            }
+            else
+            {
+                Controls.Add(new Label { AutoSize = true, Location = new Point(20, 86), Text = "Install folder" });
+                folderBox = new TextBox { Location = new Point(20, 106), Size = new Size(402, 23), ReadOnly = true, Text = this.folder };
+                changeButton = new Button { Location = new Point(430, 105), Size = new Size(90, 26), Text = "Change..." };
+                changeButton.Click += delegate { ChooseFolder(); };
+                desktopBox = new CheckBox { Location = new Point(20, 140), Size = new Size(500, 22), Text = "Create a desktop shortcut", Checked = true };
+                launchBox = new CheckBox { Location = new Point(20, 164), Size = new Size(500, 22), Text = "Open InboxPilot when setup finishes", Checked = true };
+                notice = new Label { Location = new Point(20, 192), Size = new Size(500, 36), ForeColor = Color.FromArgb(85, 85, 85) };
+                Controls.AddRange(new Control[] { folderBox, changeButton, desktopBox, launchBox, notice });
+            }
+
+            bar = new ProgressBar { Location = new Point(20, 236), Size = new Size(500, 16), Minimum = 0, Maximum = 100 };
+            status = new Label { Location = new Point(20, 258), Size = new Size(500, 34) };
+            primary = new Button { Location = new Point(334, 298), Size = new Size(90, 28), Text = uninstall ? "Uninstall" : "Install" };
+            secondary = new Button { Location = new Point(430, 298), Size = new Size(90, 28), Text = "Cancel", DialogResult = DialogResult.Cancel };
+            primary.Click += delegate { OnPrimary(); };
+            Controls.AddRange(new Control[] { bar, status, primary, secondary });
+            AcceptButton = primary;
+            CancelButton = secondary;
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(540, 340);
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            // Pick the icon frame that matches the scaled picture size, so it stays sharp at any display scale.
+            var icon = App.LoadIcon(picture.Width);
+            if (icon != null) picture.Image = icon.ToBitmap();
+            if (!uninstall) UpdateNotice();
+            if (pathLabel != null) pathLabel.Text = Compact(folder, pathLabel.Font, pathLabel.Width);
+            // Start on the main button rather than in the read-only folder box, which would show its text selected.
+            ActiveControl = primary;
+        }
+
+        // Shortens a long path in the middle (C:\Users\...\Programs\InboxPilot) so its start and end stay visible on one line.
+        static string Compact(string path, Font font, int width)
+        {
+            if (TextRenderer.MeasureText(path, font).Width <= width) return path;
+            var parts = path.Split('\\');
+            for (int drop = 1; drop < parts.Length - 1; drop++)
+            {
+                var candidate = parts[0] + "\\...\\" + string.Join("\\", parts, 1 + drop, parts.Length - 1 - drop);
+                if (TextRenderer.MeasureText(candidate, font).Width <= width) return candidate;
+            }
+            return "...\\" + parts[parts.Length - 1];
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (working) e.Cancel = true;
+            base.OnFormClosing(e);
+        }
+
+        void UpdateNotice()
+        {
+            var parts = new List<string>();
+            if (App.IsInstalledCopy(folder))
+            {
+                var current = App.InstalledVersion(folder);
+                parts.Add("InboxPilot " + current + " in this folder will be " + (current == App.Version ? "reinstalled." : "updated."));
+            }
+            if (RunningCopies.Find(null).Count > 0) parts.Add("InboxPilot is open; setup will close it first.");
+            parts.Add("Your profile, resumes, drafts and settings are kept.");
+            notice.Text = string.Join(" ", parts);
+        }
+
+        void ChooseFolder()
+        {
+            using (var dialog = new FolderBrowserDialog { Description = "Choose where to install InboxPilot.", ShowNewFolderButton = true })
+            {
+                var parent = Path.GetDirectoryName(folder);
+                if (Directory.Exists(parent)) dialog.SelectedPath = parent;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var chosen = App.Normalize(dialog.SelectedPath);
+                // A folder that already holds other files gets an InboxPilot folder inside it.
+                if (!string.Equals(Path.GetFileName(chosen), App.Name, StringComparison.OrdinalIgnoreCase) && !App.IsEmptyOrMissing(chosen) && !App.IsInstalledCopy(chosen))
+                    chosen = Path.Combine(chosen, App.Name);
+                folder = chosen;
+                folderBox.Text = folder;
+                UpdateNotice();
+            }
+        }
+
+        void OnPrimary()
+        {
+            if (finished)
+            {
+                if (!uninstall && launchBox.Checked)
+                {
+                    try { App.Launch(folder); }
+                    catch (Exception error) { MessageBox.Show(this, "InboxPilot is installed but could not be opened: " + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                }
+                Close();
+                return;
+            }
+            var deleteData = dataBox != null && dataBox.Checked;
+            if (deleteData && MessageBox.Show(this,
+                    "Your InboxPilot profile, resumes, drafts, settings and saved Gmail sign-in will be deleted from this computer. This cannot be undone.\n\nDelete them?",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            var target = folder;
+            var desktop = desktopBox != null && desktopBox.Checked;
+            working = true;
+            SetInputs(false);
+            status.ForeColor = SystemColors.ControlText;
+            Action<int, string> report = (percent, text) => BeginInvoke(new Action(() => { bar.Value = Math.Max(0, Math.Min(100, percent)); status.Text = text; }));
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    List<string> notes;
+                    if (uninstall) { var job = new Uninstaller { Folder = target, DeleteData = deleteData, Progress = report }; job.Run(); notes = job.Notes; }
+                    else { var job = new Installer { Folder = target, DesktopShortcut = desktop, Progress = report }; job.Run(); notes = job.Notes; }
+                    BeginInvoke(new Action(() => Done(null, notes)));
+                }
+                catch (Exception error)
+                {
+                    Log.Write("Failed: " + error);
+                    BeginInvoke(new Action(() => Done(error, null)));
+                }
+            });
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+
+        void SetInputs(bool enabled)
+        {
+            primary.Enabled = enabled;
+            secondary.Enabled = enabled;
+            foreach (Control control in new Control[] { changeButton, desktopBox, launchBox, dataBox })
+                if (control != null) control.Enabled = enabled;
+        }
+
+        void Done(Exception error, List<string> notes)
+        {
+            working = false;
+            if (error == null)
+            {
+                finished = true;
+                ExitCode = 0;
+                bar.Value = 100;
+                status.Text = (uninstall ? "InboxPilot was removed." : "InboxPilot " + App.Version + " is installed.") + (notes.Count > 0 ? " " + string.Join(" ", notes) : "");
+                primary.Text = uninstall ? "Close" : "Finish";
+                primary.Enabled = true;
+                secondary.Visible = false;
+                CancelButton = primary;
+                primary.Focus();
+                return;
+            }
+            ExitCode = 1;
+            var message = error is UserError ? error.Message : (uninstall ? "Uninstall" : "Setup") + " could not finish: " + error.Message;
+            status.ForeColor = Color.Firebrick;
+            status.Text = message;
+            SetInputs(true);
+            primary.Text = "Try again";
+            MessageBox.Show(this, message + "\n\nDetails were saved to " + Log.FilePath + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            var options = Options.Parse(args);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            bool created;
+            using (var mutex = new Mutex(true, "Local\\InboxPilotSetup", out created))
+            {
+                if (!created)
+                {
+                    if (!options.Silent) MessageBox.Show("InboxPilot setup is already running.", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return 3;
+                }
+                var isSetup = Assembly.GetExecutingAssembly().GetManifestResourceInfo("payload.zip") != null;
+                try
+                {
+                    if (isSetup)
+                    {
+                        var target = string.IsNullOrEmpty(options.Folder) ? App.DefaultFolder : options.Folder;
+                        if (!Path.IsPathRooted(target)) throw new UserError("The install folder must be a full path, such as C:\\Apps\\InboxPilot.");
+                        if (options.Silent)
+                        {
+                            new Installer { Folder = target, DesktopShortcut = !options.NoDesktop }.Run();
+                            if (options.Launch) App.Launch(App.Normalize(target));
+                            return 0;
+                        }
+                        using (var form = new SetupForm(false, target))
+                        {
+                            Application.Run(form);
+                            return form.ExitCode;
+                        }
+                    }
+
+                    var installed = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                    int code;
+                    if (options.Silent)
+                    {
+                        new Uninstaller { Folder = installed }.Run();
+                        code = 0;
+                    }
+                    else
+                    {
+                        if (!App.IsInstalledCopy(installed)) throw new UserError("This uninstaller is not inside an installed copy of InboxPilot, so nothing was removed.");
+                        using (var form = new SetupForm(true, installed))
+                        {
+                            Application.Run(form);
+                            code = form.ExitCode;
+                        }
+                    }
+                    if (code == 0) Uninstaller.RemoveSelfLater(installed);
+                    return code;
+                }
+                catch (Exception error)
+                {
+                    Log.Write("Failed: " + error);
+                    if (!options.Silent)
+                    {
+                        var message = error is UserError ? error.Message : "InboxPilot setup could not finish: " + error.Message;
+                        MessageBox.Show(message + "\n\nDetails were saved to " + Log.FilePath + ".", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+}

@@ -8,7 +8,32 @@ export function address(text) {
   return match ? match[1].toLowerCase() : '';
 }
 const decode = value => Buffer.from(value || '', 'base64url').toString('utf8');
-const stripHtml = html => html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/[ \t]+/g, ' ');
+const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '', zwj: '', shy: '', lrm: '', rlm: '', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', hellip: '…', bull: '•', middot: '·', copy: '©', reg: '®', trade: '™', rarr: '→', larr: '←', raquo: '»', laquo: '«', euro: '€', pound: '£', times: '×', ensp: ' ', emsp: ' ', thinsp: ' ' };
+// Newsletters pad their preview line with HTML entities and zero-width characters; decode them so they don't fill the model's budget.
+export const decodeEntities = text => String(text).replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z][a-z0-9]{1,8});/gi, (match, name) => {
+  if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? match;
+  const code = name[1].toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+  return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : match;
+});
+// Style sheets that some senders put in the plain-text part ("@media … { … }", ".class { color: … }").
+const stripCss = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{}\n]{0,200}\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gi, '').replace(/^[ \t]*[.#a-z][^{}\n]{0,200}\{([^{}]*)\}/gim, (block, inner) => /[a-z-]+\s*:\s*[^;]+;/i.test(inner) ? '' : block);
+const tidy = text => stripCss(decodeEntities(text)).replace(/[​-‍⁠﻿­͏]/g, '').replace(/\r/g, '').replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+const MEETING_LINK = /^https:\/\/(?:meet\.google\.com|(?:[a-z0-9-]+\.)?zoom\.us|teams\.microsoft\.com|teams\.live\.com)\//i;
+export const stripHtml = html => tidy(String(html)
+  .replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/<(script|style|head|title|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+  // Meeting links often sit behind a "Join" button; keep the address so reminders can show it.
+  .replace(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi, (tag, href) => MEETING_LINK.test(decodeEntities(href)) ? ` ${decodeEntities(href)} ` : ' ')
+  .replace(/<(?:br|hr)\b[^>]*>/gi, '\n')
+  .replace(/<\/(?:p|div|tr|li|h[1-6]|table|section|article|header|footer|blockquote|ul|ol|td)\s*>/gi, '\n')
+  .replace(/<[^>]+>/g, ' '));
+// Many senders put only "Please enable HTML" or "View this email in your browser" in the plain-text part.
+export function bestText(plain, html) {
+  const text = tidy(plain), rich = stripHtml(html);
+  if (!rich) return text;
+  const stub = text.length < 300 && /enable html|html (?:version|email)|view (?:this|it|the)? ?(?:e-?mail|message)? ?(?:in|on) (?:your|a|the)? ?(?:web )?browser|does not support html|can(?:no|')t (?:see|view|display)/i.test(text);
+  return !text || stub || text.length * 3 < rich.length && text.length < 400 ? rich : text;
+}
 export function parseMessage(message) {
   const headers = Object.fromEntries((message.payload?.headers || []).map(h => [h.name.toLowerCase(), h.value]));
   const plain = [], html = [], calendars = [], attachments = [];
@@ -16,12 +41,12 @@ export function parseMessage(message) {
     if (part.filename) attachments.push({ name: part.filename, mimeType: part.mimeType, id: part.body?.attachmentId, size: part.body?.size || 0 });
     if (part.mimeType === 'text/calendar' && part.body?.data) calendars.push(decode(part.body.data));
     if (!part.filename && part.mimeType === 'text/plain' && part.body?.data) plain.push(decode(part.body.data));
-    if (!part.filename && part.mimeType === 'text/html' && part.body?.data) html.push(stripHtml(decode(part.body.data)));
+    if (!part.filename && part.mimeType === 'text/html' && part.body?.data) html.push(decode(part.body.data));
     for (const child of part.parts || []) walk(child);
   }
   walk(message.payload || {});
   const from = address(headers.from), replyTo = address(headers['reply-to']) || from;
-  return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (plain.join('\n') || html.join('\n') || message.snippet || '').slice(0, 16000), calendars, attachments };
+  return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (bestText(plain.join('\n'), html.join('\n')) || decodeEntities(message.snippet || '')).slice(0, 16000), calendars, attachments };
 }
 
 export function calendarEvent(ics, now = Date.now()) {

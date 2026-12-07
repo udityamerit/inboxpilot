@@ -67,6 +67,12 @@ test('a used-up daily quota switches to another connected provider', async () =>
   assert.ok(cloud.publicState().find(item => item.id === 'openrouter').coolingUntil);
 });
 
+test('when the only provider is out of daily quota the error says when it returns', async () => {
+  const { fetchImpl } = fakeFetch(url => url.endsWith('/models') ? { status: 200, json: openrouterModels } : { status: 429, json: { error: { message: 'Rate limit exceeded: free-models-per-day' } } });
+  const cloud = new CloudProvider({ store: storeWith({ openrouter: { apiKey: KEY, consent: true } }), fetchImpl });
+  await assert.rejects(cloud.generate({ model: 'cloud:openrouter', messages: [{ role: 'user', content: 'x' }], schema: { type: 'object' } }), { code: 'CLOUD_EXHAUSTED', message: /free daily limit of OpenRouter is used up until .+Choose a local model/ });
+});
+
 test('when every free model fails the error says so', async () => {
   const { fetchImpl } = fakeFetch(url => url.endsWith('/models') ? { status: 200, json: openrouterModels } : answer('not json at all'));
   const cloud = new CloudProvider({ store: storeWith({ openrouter: { apiKey: KEY, consent: true } }), fetchImpl });

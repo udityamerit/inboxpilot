@@ -4,7 +4,7 @@ import { mkdtemp,readFile,rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryStore,EncryptedStore,initialState } from '../src/store.mjs';
-import { Automation,localClock,validateSettings } from '../src/automation.mjs';
+import { Automation,localClock,validateSettings,personalizedSender } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash,approvalHash,mimeMessage,calendarEvent,parseMessage,address } from '../src/mail.mjs';
@@ -41,6 +41,8 @@ test('validates schedule, timezone and unattended send permissions',()=>{
   const settings=initialState().settings;
   for(const input of [{times:['25:00']},{times:[]},{timezone:'Mars/Test'},{autoSend:true},{lookbackDays:999}])assert.throws(()=>validateSettings(input,settings));
   assert.deepEqual(validateSettings({times:['09:00','07:00','09:00']},settings).times,['07:00','09:00']);
+  assert.deepEqual(validateSettings({times:['7:00',' 13:30']},settings).times,['07:00','13:30']);
+  assert.throws(()=>validateSettings({lookbackDays:0},settings),/whole number of days from 1 to 90/);
 });
 test('the same message ID is isolated across connected accounts',async()=>{
   const {engine,store}=fixture();await store.update(state=>state.accounts.push({...state.accounts[0],id:'a2',email:'other@example.com'}));
@@ -69,7 +71,7 @@ test('interrupted sending is marked uncertain on startup',async()=>{
   const {engine,store}=fixture();await store.update(state=>state.drafts.push({id:'interrupted',status:'sending'}));await engine.initialize();assert.equal(store.read().drafts[0].status,'uncertain');
 });
 test('one invalid analysis becomes a review alert without blocking subsequent messages',async()=>{
-  const {engine,store,google,provider}=fixture();google.listMessages=async()=>({messages:[{id:'bad'},{id:'good'}]});google.message=async(_account,id)=>({...message,id});let count=0;provider.generate=async request=>({text:JSON.stringify(++count===1?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  const {engine,store,google,provider}=fixture();google.listMessages=async()=>({messages:[{id:'bad'},{id:'good'}]});google.message=async(_account,id)=>({...message,id});let count=0;provider.generate=async request=>({text:JSON.stringify(++count<=2?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
   await engine.scan('a1');assert.equal(store.read().alerts.length,2);assert.match(store.read().alerts[0].summary,/could not/);assert.ok(store.read().processed['a1:good']);
 });
 test('only explicit UTC calendar invites are accepted automatically',()=>{
@@ -110,11 +112,129 @@ test('job-board alerts from no-reply addresses get no recipient',async()=>{
   assert.equal((await analyzeEmail(reply({recruiterEmail:'hr@d3v.example'}),'m',message,{})).recruiterEmail,'hr@d3v.example');
   assert.equal((await analyzeEmail(reply({}),'m',{...message,replyTo:'jobs@nimbus.example'},{})).recruiterEmail,'jobs@nimbus.example');
 });
+test('the job board that sent a digest is never kept as the hiring company',async()=>{
+  const { analyzeEmail, namesSendingBoard }=await import('../src/automation.mjs');
+  const reply=company=>({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company,role:'AI Engineer',recruiterEmail:'',skills:[],resumeSuggestions:[]})})});
+  const digest={subject:'10+ Jobs Matching Your Profile',from:'hirist.com <info@hirist.com>',replyTo:'info@hirist.com',text:'AI Engineer at Highbury Consulting. Apply on hirist.com.'};
+  assert.equal((await analyzeEmail(reply('hirist.com'),'m',digest,{})).company,'');
+  assert.equal((await analyzeEmail(reply('Highbury Consulting'),'m',digest,{})).company,'Highbury Consulting');
+  assert.equal(namesSendingBoard('Naukri India','Naukri <jobalerts@naukri.com>'),true);
+  assert.equal(namesSendingBoard('Indeed','donotreply@match.indeed.com'),true);
+  // The same name from an employer's own address, or a company that merely starts like a board, is kept.
+  assert.equal(namesSendingBoard('Indeed','careers@indeed-partner.example'),false);
+  assert.equal(namesSendingBoard('Hiristech Labs','info@hirist.com'),false);
+});
 test('digest emails with long skill lists are trimmed, not rejected',async()=>{
   const { analyzeEmail }=await import('../src/automation.mjs');
   const skills=Array.from({length:33},(_,index)=>`Skill ${index}`).concat('Skill 0');
   const provider={generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'x'.repeat(5000),company:'',role:'',recruiterEmail:'',skills,resumeSuggestions:[]})})};
   const result=await analyzeEmail(provider,'m',{subject:'10+ jobs',from:'info@hirist.com',replyTo:'',text:'Jobs'},{});
   assert.equal(result.skills.length,25);assert.equal(new Set(result.skills).size,25);assert.equal(result.summary.length,4000);
-  await assert.rejects(analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company:'',role:'',recruiterEmail:'',skills:[1],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{}),/did not pass validation/);
+  // Numbers in a list are kept as text; an empty summary twice in a row still fails visibly.
+  const coerced=await analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company:'',role:'',recruiterEmail:'',skills:[1],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{});
+  assert.deepEqual(coerced.skills,['1']);
+  await assert.rejects(analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'',company:'',role:'',recruiterEmail:'',skills:[],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{}),/did not pass validation/);
+});
+
+test('weak-model answers with null, missing or oddly named fields are normalized instead of discarded',async()=>{
+  const { analyzeEmail }=await import('../src/automation.mjs');
+  const provider={generate:async()=>({text:JSON.stringify({result:{category:'Job Opportunity',importance:'Medium',summary:'A posting for you.',company:null,role:null,skills:'Python, SQL',resumeSuggestions:null}})})};
+  const result=await analyzeEmail(provider,'m',{subject:'Hiring',from:'hr@acme.com',replyTo:'hr@acme.com',text:'Acme hiring'},{});
+  assert.equal(result.category,'job');assert.equal(result.importance,'normal');assert.deepEqual(result.skills,['Python','SQL']);assert.deepEqual(result.resumeSuggestions,[]);assert.equal(result.company,'');assert.equal(result.recruiterEmail,'hr@acme.com');
+});
+test('one repair attempt rescues an invalid first answer, and local models get a larger context',async()=>{
+  const { analyzeEmail }=await import('../src/automation.mjs');
+  const requests=[];let count=0;
+  const provider={generate:async request=>{requests.push(request);return {text:++count===1?'not json':JSON.stringify(analysis)};}};
+  const result=await analyzeEmail(provider,'m',message,{});
+  assert.equal(result.summary,analysis.summary);assert.equal(requests.length,2);assert.equal(requests[0].numCtx,8192);assert.ok(requests[1].messages.length>requests[0].messages.length-1);
+});
+test('job boards and platforms are never used as the application recipient',async()=>{
+  const { analyzeEmail }=await import('../src/automation.mjs');
+  for(const sender of ['info@hirist.com','amit@weekday.team','jobs@naukri.com','student@internshala.com']){
+    const provider={generate:async()=>({text:JSON.stringify({...analysis,company:'',role:'',recruiterEmail:''})})};
+    const result=await analyzeEmail(provider,'m',{subject:'Hiring',from:sender,replyTo:sender,text:'Hiring now'},{});
+    assert.equal(result.recruiterEmail,'',sender);
+  }
+  const direct=await analyzeEmail({generate:async()=>({text:JSON.stringify({...analysis,recruiterEmail:''})})},'m',message,{});
+  assert.equal(direct.recruiterEmail,'recruiter@example.com');
+});
+test('a greeting or footer naming you does not mark marketing mail as an identity match',async()=>{
+  const profile={identity:'STU001',email:'alex@example.com',name:'Alex Example'};
+  assert.equal(identityMatches('Hi Alex Example\nCheck out our platform.\nThis email was sent to alex@example.com',profile,{email:true}).length,0);
+  assert.equal(identityMatches('Dear Alex Example, you have been shortlisted.',profile,{email:true}).length,1);
+  assert.equal(identityMatches('Hi Alex Example',profile).length,1);
+  // Job boards and account notices address every message to you; only an exact ID still counts there. Links carrying your address never count.
+  assert.equal(identityMatches('Hi Alex Example, we have curated jobs for you.\nAlex Example',profile,{email:true,personalized:true}).length,0);
+  assert.equal(identityMatches('Selected: STU001',profile,{email:true,personalized:true}).length,1);
+  assert.equal(identityMatches('<https://accounts.example.com/chooser?Email=alex@example.com&continue=x>',profile,{email:true}).length,0);
+  assert.equal(personalizedSender('Indeed <donotreply@match.indeed.com>'),true);assert.equal(personalizedSender('Google <no-reply@accounts.google.com>'),true);assert.equal(personalizedSender('CDC <noreply.cdcinfo@university.ac.in>'),false);
+  const {engine,store,provider}=fixture();
+  provider.generate=async()=>({text:JSON.stringify({...analysis,category:'general',importance:'low'})});
+  engine.google.message=async()=>({...structuredClone(message),text:'Hello Alex Example,\nHere are new features. Regards, Alex Example fan club'});
+  await engine.scan('a1');assert.equal(store.read().alerts[0].importance,'low');
+});
+test('an exhausted cloud quota stops the scan instead of marking every email failed',async()=>{
+  const {AppError}=await import('../src/errors.mjs');
+  const {engine,store,google,provider}=fixture();google.listMessages=async()=>({messages:[{id:'one'},{id:'two'}]});google.message=async(_account,id)=>({...structuredClone(message),id});
+  provider.generate=async()=>{throw new AppError('CLOUD_EXHAUSTED','No free cloud model could answer right now.');};
+  await assert.rejects(engine.scan('a1'),/No free cloud model/);
+  assert.equal(store.read().alerts.length,0);assert.deepEqual(store.read().processed,{});
+});
+test('queued retries are processed even when the email is older than the scan window',async()=>{
+  const {engine,store,google,provider}=fixture();
+  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  await engine.scan('a1');const failed=store.read().alerts[0];assert.match(failed.summary,/could not/);
+  await automationApi('/api/alerts/retry',{id:failed.id},engine);assert.deepEqual(store.read().accounts[0].retry,['m1']);
+  failing=false;google.listMessages=async()=>({messages:[]});
+  await engine.scan('a1');
+  assert.equal(store.read().alerts.length,1);assert.equal(store.read().alerts[0].summary,analysis.summary);assert.deepEqual(store.read().accounts[0].retry,[]);
+});
+test('low-importance job emails are summarized but not drafted automatically',async()=>{
+  const {engine,store,provider}=fixture();
+  provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,importance:'low'}:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  await engine.scan('a1');
+  assert.equal(store.read().alerts[0].category,'job');assert.equal(store.read().drafts.length,0);
+});
+test('a queued email that is also in the scan window leaves the queue once read',async()=>{
+  const {engine,store,provider}=fixture();
+  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  await engine.scan('a1');const failed=store.read().alerts[0];
+  await automationApi('/api/alerts/retry',{id:failed.id},engine);assert.deepEqual(store.read().accounts[0].retry,['m1']);
+  failing=false;await engine.scan('a1');
+  assert.deepEqual(store.read().accounts[0].retry,[]);assert.equal(store.read().alerts[0].summary,analysis.summary);
+  assert.equal(engine.publicState().progress,null);assert.equal(engine.publicState().running,false);
+});
+test('HTML-only senders, entity padding, style sheets and meeting buttons are read correctly',()=>{
+  const part=(mimeType,text)=>({mimeType,body:{data:Buffer.from(text).toString('base64url')}});
+  const html='<html><head><title>x</title><style>.a{color:red}</style></head><body><!-- hidden --><p>Evertz is hiring a Technical Support Engineer.</p><div>Skills:&nbsp;Linux&amp;networking &#8211; &rsquo;24</div><a href="https://zoom.us/j/123?pwd=a&amp;b=c">Join</a><br>Apply by 10 Dec</body></html>';
+  const parsed=parseMessage({id:'x',payload:{mimeType:'multipart/alternative',headers:[{name:'Subject',value:'Hiring'}],parts:[part('text/plain','Please Enable HTML'),part('text/html',html)]}});
+  assert.match(parsed.text,/Evertz is hiring a Technical Support Engineer\.\nSkills: Linux&networking – ’24/);assert.match(parsed.text,/https:\/\/zoom\.us\/j\/123\?pwd=a&b=c/);assert.doesNotMatch(parsed.text,/color|hidden|<|&nbsp;/);
+  const plain=parseMessage({id:'y',payload:{mimeType:'multipart/alternative',headers:[],parts:[part('text/plain','Vercel\n.ip-email .ip-cta { color:#ffffff; }\n@media (prefers-color-scheme: dark) {\n.ip-cta { background:#000 !important; }\n}\nHello,&nbsp;&zwnj;&nbsp;&zwnj; a new project is ready to import into your account today.\u200b\n\n\n\nThanks'),part('text/html','<p>Hello</p>')]}});
+  assert.equal(plain.text,'Vercel\n\nHello, a new project is ready to import into your account today.\n\nThanks');
+});
+test('resume suggestions put the skills a job asks for first, matching near names but not single letters',async()=>{
+  const { orderSkills } = await import('../src/automation-api.mjs');
+  assert.deepEqual(orderSkills(['Python','SQL','LLMs','agentic RAG','Docker','C','R'],['LLM','RAG','Docker']),['LLMs','Docker','agentic RAG','Python','SQL','C','R']);
+  assert.deepEqual(orderSkills(['C','R','Go'],['CI/CD','React']),['C','R','Go']);
+});
+
+test('unsent drafts can be discarded and drafted again; sent drafts stay as a record',async()=>{
+  const {engine,store}=fixture();await engine.scan('a1');
+  const draft=store.read().drafts[0];assert.equal(draft.status,'review');
+  await automationApi('/api/drafts/discard',{id:draft.id},engine);assert.equal(store.read().drafts.length,0);
+  const again=await automationApi('/api/drafts/create',{alertId:store.read().alerts[0].id},engine);assert.equal(again.status,'review');assert.equal(store.read().drafts.length,1);
+  await store.update(state=>{state.drafts[0].status='sent';});
+  await assert.rejects(automationApi('/api/drafts/discard',{id:again.id},engine),/Only unsent drafts/);
+  await assert.rejects(automationApi('/api/drafts/discard',{id:'missing'},engine),/Draft not found/);
+});
+
+test('adding the missing recipient or resume clears the matching review note',async()=>{
+  const {engine,store}=fixture();await engine.scan('a1');
+  await store.update(state=>{const draft=state.drafts[0];draft.to='';draft.attachmentIds=[];draft.reviewNotes=['Check these numbers; they are not in your resume, profile or the job email: 40.','No approved resume matched this job; attach one before sending.','No recruiter address was found; add the recipient before sending.'];});
+  const draft=store.read().drafts[0];
+  await automationApi('/api/drafts/update',{id:draft.id,to:'hr@example.com',subject:draft.subject,body:draft.body,attachmentIds:[]},engine);
+  assert.deepEqual(store.read().drafts[0].reviewNotes,['Check these numbers; they are not in your resume, profile or the job email: 40.','No approved resume matched this job; attach one before sending.']);
+  await automationApi('/api/drafts/update',{id:draft.id,to:'hr@example.com',subject:draft.subject,body:draft.body,attachmentIds:['r1']},engine);
+  assert.deepEqual(store.read().drafts[0].reviewNotes,['Check these numbers; they are not in your resume, profile or the job email: 40.']);
 });

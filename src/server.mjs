@@ -13,6 +13,7 @@ import { automationApi } from './automation-api.mjs';
 import { notifyWindows } from './windows.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
+import { UpdateChecker, VERSION } from './updates.mjs';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
@@ -39,9 +40,11 @@ async function readJson(req,limit=40000) {
   catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null } = {}) {
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null } = {}) {
   const token = randomBytes(32).toString('hex');
   let busy = false;
+  // A scan cannot be cancelled from the page, so say what is running and when to try again.
+  const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
   const server = http.createServer(async (req, res) => {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const localhostOrigin = `http://localhost:${server.address().port}`;
@@ -67,24 +70,26 @@ export function createApp({ provider = new OllamaProvider(), automation = null }
         const body = await readFile(new URL(filename, publicDir));
         res.writeHead(200, { 'Content-Type': contentType }); res.end(body); return;
       }
-      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { token, version: '0.2.1' });
+      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { token, version: VERSION });
       if (url.pathname.startsWith('/api/')) {
         const supplied = Buffer.from(req.headers['x-app-token'] || '');
         const expected = Buffer.from(token);
         if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new AppError('UNAUTHORIZED', 'Refresh the app to reconnect to this local session.', 401);
       }
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
+      if (url.pathname === '/api/update' && req.method === 'GET') return json(200, updates ? updates.publicState() : { current: VERSION, available: false });
+      if (url.pathname === '/api/update/check' && req.method === 'POST') return json(200, updates ? await updates.check() : { current: VERSION, available: false });
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,automation.publicState());
       if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|cloud|style)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
-        if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw new AppError('BUSY','Another model operation is running.',409);
+        if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
         const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
         try{return json(200,await automationApi(url.pathname,input,automation));}finally{if(usesModel){busy=false;automation.modelBusy=false;}}
       }
       if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
       if (req.method === 'POST' && ['/api/run', '/api/download', '/api/model/check'].includes(url.pathname)) {
         const input = await readJson(req);
-        if (busy||automation?.running) throw new AppError('BUSY', 'Another model task is running. Wait for it to finish or cancel it.', 409);
+        if (busy||automation?.running) throw busyError();
         busy = true;
         if(automation)automation.modelBusy=true;
         const controller = new AbortController();
@@ -122,12 +127,14 @@ export function createApp({ provider = new OllamaProvider(), automation = null }
       }
       json(404, { error: { code: 'NOT_FOUND', message: 'This page does not exist.' } });
     } catch (error) {
+      // Unexpected failures are printed in the launcher window so they can be reported; the page gets a plain message.
+      if (!(error instanceof AppError)) console.error(`Unexpected error on ${String(req.url || '').split('?')[0]}:`, error);
       json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message: error instanceof AppError ? error.message : 'The local service encountered a problem. Try again.' } });
     }
   });
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
-  server.on('close', () => {automation?.stop();automation?.google.close();provider.stopOwnedRuntime?.();});
+  server.on('close', () => {updates?.stop();automation?.stop();automation?.google.close();provider.stopOwnedRuntime?.();});
   return server;
 }
 
@@ -137,7 +144,9 @@ if (isMain) {
   const dataDirectory=process.env.INBOXPILOT_DATA_DIR||process.env.OLLAMA_MAIL_DATA_DIR||join(process.env.APPDATA||process.cwd(),'OllamaMail');
   const store=await EncryptedStore.open(dataDirectory);
   const cloud=new CloudProvider({store}),provider=new ModelRouter({local:new OllamaProvider(),cloud}),google=new GoogleClient(store),automation=new Automation({store,provider,google,cloud,notify:notifyWindows});
-  const server = createApp({provider,automation});
+  // Update notices follow the person's Windows notification setting.
+  const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve()});
+  const server = createApp({provider,automation,updates});
   const port = Number(process.env.PORT || 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
   server.on('error', error => {
@@ -149,6 +158,7 @@ if (isMain) {
     const url = `http://127.0.0.1:${port}`;
     console.log(`InboxPilot is running at ${url}\nKeep this window open or enable Start with Windows. Press Ctrl+C to stop.\nAutomation data is stored encrypted for this Windows account.`);
     automation.start();
+    updates.start();
     if (process.argv.includes('--open')) {
       const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
       const child = spawn(command, [url], { stdio: 'ignore', windowsHide: true });

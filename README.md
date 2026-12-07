@@ -13,7 +13,7 @@ and prepares the next step: a reminder, a calendar event or an application ready
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.2.2-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.3-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-developer%20preview-2C8C83?style=flat-square)](#limits-and-known-gaps)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
@@ -72,10 +72,19 @@ flowchart LR
 
 **Requirements:** Windows (x64), [Ollama](https://ollama.com/download) with at least one text model, or a free cloud API key, and a Google account.
 
-### Option A: packaged build
+### Option A: Windows installer
 
-1. Extract the entire Windows x64 ZIP to a permanent folder and double-click **Start InboxPilot.cmd**. Node.js and the document parsers are bundled, so no `npm install` is needed.
-2. Open <http://127.0.0.1:3210>. Keep the launcher running; closing the browser does not stop scans.
+1. Download the latest `InboxPilot-<version>-windows-x64-setup.exe` from the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases/latest).
+2. Open it and choose **Install**. It installs for your Windows account only (no administrator rights) into `%LOCALAPPDATA%\Programs\InboxPilot` and adds InboxPilot to the Start menu and, if you keep the box ticked, the desktop. Node.js and the document parsers are bundled, so no `npm install` is needed. The installer is not code-signed, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**, after comparing the file with the published `.sha256` checksum if you like.
+3. InboxPilot opens at <http://127.0.0.1:3210>. Keep its window running; closing the browser does not stop scans.
+
+To remove it, use **Settings > Apps > Installed apps > InboxPilot > Uninstall**. Your profile, resumes, drafts and settings are kept unless you tick **Also delete my InboxPilot data**.
+
+The portable `InboxPilot-<version>-windows-x64.zip` is still published: extract the entire ZIP to a permanent folder and double-click **Start InboxPilot.cmd**.
+
+### Updates
+
+InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases) shortly after it starts and twice a day; **Check for updates** in the sidebar checks now. The check asks GitHub for the latest version number only; no account or mail data is sent. When a newer version exists, a **Download update** banner appears and Windows shows one notification. Download the installer and open it: it closes InboxPilot, replaces the installed version and keeps your profile, resumes, accounts and **Start with Windows** setting. Updating from a portable ZIP copy works the same way; afterwards, use the Start menu shortcut and delete the old ZIP folder.
 
 ### Option B: from source
 
@@ -159,7 +168,7 @@ These controls do not protect against malware running as your Windows user. Dele
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
 - Automatic calendar dates require a UTC calendar invitation or explicit ISO timestamps with offsets. Ambiguous dates, recurring invitations and cancellations need review.
 - Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
-- The package is unsigned Windows x64 software, not a signed installer. Clean-machine certification, automatic updates, direct Overleaf automation, other mail providers and Amazon Bedrock are pending.
+- The package is unsigned Windows x64 software, not a signed installer. Clean-machine certification, self-installing updates (today the app announces a new version and you install it), direct Overleaf automation, other mail providers and Amazon Bedrock are pending.
 - Public distribution needs a maintained OAuth configuration and any applicable Google verification. Real consent, sending and Calendar insertion require live acceptance testing with an authorized account.
 
 </details>
@@ -178,7 +187,7 @@ Requires Windows and Node.js 22 or later.
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
 
-To build the Windows ZIP, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies.
+To build the Windows ZIP and installer, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies. The installer (`scripts/installer/Setup.cs`) is compiled with the C# compiler included in Windows' .NET Framework 4, so no extra build tools are needed.
 
 <details>
 <summary><b>Project structure</b></summary>
@@ -211,7 +220,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 
 ## Roadmap
 
-The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a signed installer with automatic updates, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
+The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a signed installer with self-installing updates, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
 
 ## Brand
 

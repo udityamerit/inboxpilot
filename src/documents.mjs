@@ -42,13 +42,21 @@ export async function importResume(input, store) {
     data.attachments.push(file);
   }); return { id: file.id, text: file.text, name: file.name };
 }
-export function identityMatches(text, profile) {
+// A greeting ("Hi <name>") or a mailing-list footer ("sent to <email>") names every recipient; it is not a list match.
+const GREETING_LINE = /^\W{0,3}(?:hi|hello|hey|dear|greetings)\b[^.!?:]{0,80}[,!:]?\s*$/i;
+const FOOTER_LINE = /\b(?:sent to|was sent|is sent|intended for|receiving this|received this|unsubscribe|opted in|signed up|subscribed|registered (?:with|on|email)|manage (?:your )?(?:preferences|notifications|subscriptions?|alerts)|email preferences|notification settings|privacy policy|delivered to|this (?:e-?mail|message) (?:is|was) (?:meant|addressed))\b/i;
+export function identityMatches(text, profile, { email = false, personalized = false } = {}) {
   const normalized = value => value.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
   const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  // In an email body, a link carrying your address is how the message reaches you, not a list entry.
+  const searchable = line => email ? line.replace(/<?https?:\/\/[^\s>]+>?/gi, ' ') : line;
+  // Job boards and account notices personalise every message, so only an exact student or employee ID is meaningful there.
+  const fields = personalized ? [['identity','exact-id']] : [['identity','exact-id'],['email','exact-email'],['name','possible-name']];
   const matches = [];
   for (const line of text.split(/\r?\n/)) {
-    const source = normalized(line);
-    for (const [field, confidence] of [['identity','exact-id'],['email','exact-email'],['name','possible-name']]) {
+    if (email && (GREETING_LINE.test(line) || FOOTER_LINE.test(line))) continue;
+    const source = normalized(searchable(line));
+    for (const [field, confidence] of fields) {
       const target = normalized(profile[field] || '');
       if (target.length < 3) continue;
       const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_])${escape(target)}($|[^\\p{L}\\p{N}_])`, 'u');

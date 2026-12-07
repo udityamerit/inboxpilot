@@ -7,6 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
+// Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
+const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
+const MINOR=new Set(['and','or','of','the','for','with','in','to','a','an','tool','skill','development','engineering']);
+export function orderSkills(skills,jobSkills=[]) {
+  const wanted=jobSkills.map(skillWords).filter(value=>value.trim());
+  const score=skill=>{const own=skillWords(skill);if(!own.trim())return 0;return Math.max(0,...wanted.map(job=>job===own?3:job.includes(own)||own.includes(job)?2:own.trim().split(' ').some(word=>word.length>1&&!MINOR.has(word)&&job.includes(` ${word} `))?1:0));};
+  return skills.map((skill,index)=>({skill,index,rank:score(skill)})).sort((a,b)=>b.rank-a.rank||a.index-b.index).map(item=>item.skill);
+}
 
 export async function automationApi(path,input,engine) {
   const store=engine.store;
@@ -14,7 +22,10 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/profile') {
     const profile={};
     for(const [key,max] of [['name',150],['email',254],['identity',100],['skills',2500],['projects',6000],['interests',2000],['persona',20]]){if(typeof input[key]!=='string'||input[key].length>max)throw new AppError('PROFILE',`Invalid ${key}.`);profile[key]=input[key].trim();}
-    if(!profile.name||!address(profile.email)||!['student','employee','job-seeker'].includes(profile.persona)||input.confirmed!==true)throw new AppError('PROFILE','Confirm a name, valid email and profile type.');
+    if(!profile.name.trim())throw new AppError('PROFILE','Enter your full name.');
+    if(!address(profile.email))throw new AppError('PROFILE','Enter a valid email address, such as name@example.com.');
+    if(!['student','employee','job-seeker'].includes(profile.persona))throw new AppError('PROFILE','Choose whether you are a student, employee or job seeker.');
+    if(input.confirmed!==true)throw new AppError('PROFILE','Tick “I checked these facts and approve their use” to save your profile.');
     profile.confirmed=true;await store.update(state=>{state.profile=profile;});return {saved:true};
   }
   if(path==='/api/oauth/config') {
@@ -50,6 +61,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/settings') {
     if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Save and allow that cloud provider’s API key first.');}
     const settings=validateSettings(input,store.read().settings);
+    if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
     if(settings.autoSend&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','Approve the selected resume before enabling automatic sending.');
     await store.update(state=>{state.settings=settings;});return {saved:true};
   }
@@ -57,7 +69,8 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/scan')return engine.scan(input.accountId);
   if(path==='/api/alerts/retry') {
     const alert=store.read().alerts.find(item=>item.id===input.id);if(!alert)throw new AppError('ALERT_MISSING','Email not found.');
-    await store.update(state=>{delete state.processed[`${alert.accountId}:${alert.messageId}`];const account=state.accounts.find(item=>item.id===alert.accountId);if(account)account.lastScan=null;});return {queued:true};
+    // The next scan reads this email again, even when it is older than the scan window.
+    await store.update(state=>{delete state.processed[`${alert.accountId}:${alert.messageId}`];const account=state.accounts.find(item=>item.id===alert.accountId);if(account)account.retry=[...new Set([...(account.retry||[]),alert.messageId])].slice(-200);});return {queued:true};
   }
   if(path==='/api/resumes/upload')return importResume(input,store);
   if(path==='/api/resumes/approve') {
@@ -79,7 +92,7 @@ export async function automationApi(path,input,engine) {
     const state=store.read(),file=state.attachments.find(file=>file.id===input.resumeId),alert=state.alerts.find(alert=>alert.id===input.alertId);
     if(!file?.approved||!alert||!state.profile.confirmed)throw new AppError('RESUME_SUGGESTION','Choose an approved resume and a job after confirming your profile.');
     const skills=state.profile.skills.split(/[,\n]/).map(value=>value.trim()).filter(Boolean);
-    const ordered=[...skills].sort((a,b)=>Number(alert.skills.some(s=>s.toLowerCase()===b.toLowerCase()))-Number(alert.skills.some(s=>s.toLowerCase()===a.toLowerCase())));
+    const ordered=orderSkills(skills,alert.skills);
     const suggestion={id:randomUUID(),resumeId:file.id,sourceHash:file.sha256,alertId:alert.id,profileHash:hash(state.profile),skills:ordered,projects:state.profile.projects,explanation:alert.resumeSuggestions.length?alert.resumeSuggestions:['Highlight the verified skills matching this job. No improvement in hiring odds is guaranteed.'],status:'pending',createdAt:new Date().toISOString()};
     await store.update(data=>data.suggestions.push(suggestion));return suggestion;
   }
@@ -99,7 +112,7 @@ export async function automationApi(path,input,engine) {
     await store.update(state=>{state.overleaf={url:url.origin+url.pathname,authorizedAt:new Date().toISOString()};});return {url:url.origin+url.pathname};
   }
   if(path==='/api/drafts/update') {
-    await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft||draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent review drafts can be edited.');if(!address(input.to)||typeof input.body!=='string'||input.body.length>12000||typeof input.subject!=='string'||/[\r\n]/.test(input.subject)||input.subject.length>300||!Array.isArray(input.attachmentIds)||input.attachmentIds.length>3)throw new AppError('DRAFT','Check recipient, subject, body and attachments.');if(input.to!==draft.to){draft.threadId='';draft.messageId='';}Object.assign(draft,{to:address(input.to),subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,approval:null});});
+    await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft||draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent review drafts can be edited.');if(!address(input.to)||typeof input.body!=='string'||input.body.length>12000||typeof input.subject!=='string'||/[\r\n]/.test(input.subject)||input.subject.length>300||!Array.isArray(input.attachmentIds)||input.attachmentIds.length>3)throw new AppError('DRAFT','Check recipient, subject, body and attachments.');if(input.to!==draft.to){draft.threadId='';draft.messageId='';}Object.assign(draft,{to:address(input.to),subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,approval:null});draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));});
     const state=store.read(),draft=state.drafts.find(item=>item.id===input.id);return {hash:approvalHash(draft,state.attachments)};
   }
   if(path==='/api/drafts/preview') {
@@ -111,6 +124,8 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/style/clear'){await store.update(state=>{state.style={examples:[],signature:'',learnedAt:'',excluded:state.style?.excluded||[]};});return {cleared:true};}
   if(path==='/api/drafts/create')return engine.draftForAlert(input.alertId);
   if(path==='/api/drafts/send')return engine.sendDraft(input.id,input.hash);
+  // Only unsent review drafts can be discarded; sent and uncertain ones stay as a record. A discarded job can be drafted again.
+  if(path==='/api/drafts/discard'){await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');if(draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent drafts can be discarded.');state.drafts=state.drafts.filter(item=>item.id!==input.id);});return {discarded:true};}
   if(path==='/api/drafts/reconcile')return engine.reconcile(input.id);
   if(path==='/api/calendar/add')return engine.addCalendar(input.id);
   if(path==='/api/alerts/read'){await store.update(state=>{const alert=state.alerts.find(item=>item.id===input.id);if(alert)alert.read=true;});return {saved:true};}

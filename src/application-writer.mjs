@@ -16,7 +16,7 @@ const sentences = text => String(text).replace(/\n+/g, ' ').split(/(?<=[.?!])\s+
 const GREETING = /^(?:dear|hello|hi)\b/i;
 
 // Pay, duration, location, availability, commitments and other negotiation never belong in an application or a style reference.
-export const LOGISTICS = /\b(?:stipends?|salary|salaries|compensation|ctc|lpa|remuneration|negotiat\w*|relocat\w*|notice period|duration|commitments?|timeline|onsite|on-site|availability|schedule|location)\b|₹|\bpay\b|\bpaid\b|\bbased in\b|\bstart(?:ing)? (?:date|dates|in|from|on)\b|\bjoining (?:date|timeline|arrangements?)\b|\bavailable (?:full[- ]time|from|to (?:start|join))|\b(?:one|two|three|four|five|six|\d+)[- ]months?\b|\bworking (?:hours|schedule)\b|\bexpected hours\b|\bfull[- ]time conversion\b|\bproject requirements\b/i;
+export const LOGISTICS = /\b(?:stipends?|salary|salaries|compensation|ctc|lpa|remuneration|negotiat\w*|relocat\w*|notice period|duration|commitments?|timeline|onsite|on-site|availability|schedule|location)\b|₹|\bpay\b|\bpaid\b|\bbased in\b|\bstart(?:ing)? (?:date|dates|in|from|on)\b|\bjoining (?:date|timeline|arrangements?)\b|\bavailable (?:full[- ]time|from|to (?:start|join))|\b(?:one|two|three|four|five|six|\d+)[- ]months?\b|\bworking (?:hours|schedule)\b|\bexpected hours\b|\bfull[- ]time conversion\b|\bproject requirements\b|\bimmediate(?:ly)?\s+(?:joiner|joining|join|available|start)\b|\bjoin immediately\b/i;
 // An opening keeps the role and company but loses its duration, work mode, city and start month.
 const stripOpening = sentence => sentence
   .replace(/\b(?:one|two|three|four|five|six|\d+)[- ]months?\s+/gi, '')
@@ -92,10 +92,17 @@ export function jobKind(jobText) {
 const humanDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }); };
 const INFORMAL = /\b(?:hey|gonna|wanna|gotta|kinda|sorta|awesome|cool|super excited|thrilled|btw|asap|lol|dream job|perfect fit|rockstar|ninja|guru)\b/gi;
 const NOT_A_LETTER = /\bas an ai\b|\blanguage model\b|\bI cannot\b|\bI'm sorry\b|\baccording to my r[ée]sum[ée]\b|\bhere is (?:the|your|an?) (?:letter|email|application)\b/i;
+// Month and weekday names come from the job email's date, not from an earlier application.
+const CALENDAR_WORD = /^(?:January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/;
+// Technologies and languages job emails often ask for. A letter may claim one only when the candidate's own material names it.
+const JOB_TERMS = ['Linux', 'Unix', 'Windows Server', 'Kubernetes', 'Terraform', 'Ansible', 'Jenkins', 'CI/CD', 'AWS', 'Azure', 'GCP', 'Google Cloud', 'Java', 'JavaScript', 'TypeScript', 'C++', 'C#', '.NET', 'Node.js', 'React', 'Angular', 'Tomcat', 'Nginx', 'Apache', 'TCP/IP', 'DNS', 'Kafka', 'Hadoop', 'Tableau', 'Power BI', 'Salesforce', 'SAP', 'MongoDB', 'MySQL', 'Oracle', 'Snowflake', 'Korean', 'Japanese', 'Mandarin', 'German', 'French', 'Spanish'];
+// Extracted job skills that are qualities rather than named technologies are left to the reader.
+const SOFT_SKILL = /problem|communicat|team|debug|troubleshoot|analytic|customer|support|leader|collaborat|english|written|verbal|interpersonal|detail|ownership|learn|attitude|motivat|management|documentation/i;
+const termPattern = (term, flags) => new RegExp(`(?<![\\w])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:s|es)?(?![\\w])`, flags);
 const CONTENT_STOP = new Set(['would', 'learning', 'learn', 'your', 'their', 'team', 'teams', 'domain', 'practices', 'tools', 'workflows', 'stack', 'skills', 'about', 'which', 'while', 'there', 'these', 'those', 'still', 'specific', 'experience', 'current', 'something']);
 
 // Facts the letter states must come from the candidate's own material or the job email.
-export function checkLetter(letter, { sources, examples, jobText }) {
+export function checkLetter(letter, { sources, examples, jobText, candidate = null, jobSkills = [] }) {
   // Links the person already shared in their own applications are theirs to reuse.
   const notes = [], known = numbers(sources), knownUrls = new Set([...urls(sources), ...examples.flatMap(example => urls(example.body))]);
   const invented = [...numbers(letter.body)].filter(value => !known.has(value));
@@ -121,10 +128,15 @@ export function checkLetter(letter, { sources, examples, jobText }) {
     // Names, places and sources from an earlier letter's opening belong to that job only.
     const opening = example.body.replace(/^Dear[^\n]*\n+/, '').split('\n\n')[0];
     for (const match of opening.matchAll(/[A-Z][\w’'&.-]*(?:\s+[A-Z][\w’'&.-]*)*/g)) {
-      const phrase = match[0].replace(/[’']s$/, '').replace(/[.]$/, ''), startsSentence = /(?:^|[.!?]\s+)$/.test(opening.slice(0, match.index));
-      if (phrase.length < 3 || (startsSentence && !phrase.includes(' ')) || /^(?:I|My|Dear)$/.test(phrase)) continue;
-      const lower = phrase.toLowerCase();
-      if (letter.body.includes(phrase) && !lowerJob.includes(lower) && !lowerSources.includes(lower)) reused.add(phrase);
+      // A capitalised run can cross a sentence end ("6 December. My work"); check each sentence's part on its own.
+      let offset = match.index;
+      for (const part of match[0].split(/(?<=[.!?])\s+/)) {
+        const index = opening.indexOf(part, offset); offset = index + part.length;
+        const phrase = part.replace(/[.]$/, '').replace(/[’']s$/, ''), startsSentence = /(?:^|[.!?]\s+)$/.test(opening.slice(0, index));
+        if (phrase.length < 3 || (startsSentence && !phrase.includes(' ')) || /^(?:I|My|Dear)$/.test(phrase) || CALENDAR_WORD.test(phrase)) continue;
+        const lower = phrase.toLowerCase();
+        if (letter.body.includes(phrase) && !lowerJob.includes(lower) && !lowerSources.includes(lower)) reused.add(phrase);
+      }
     }
   }
   if (reused.size) notes.push(`These details come from an earlier application, not this job email: ${[...reused].slice(0, 5).join(', ')}.`);
@@ -135,6 +147,18 @@ export function checkLetter(letter, { sources, examples, jobText }) {
   for (const sentence of sentences(main).filter(item => /\b(?:would|will) be learning\b|\bwould learn\b|\bstill learning\b/i.test(item))) {
     const words = (sentence.toLowerCase().match(/[a-z][a-z-]{4,}/g) || []).filter(word => !CONTENT_STOP.has(word));
     if (words.length && !words.some(word => lowerJob.includes(word.slice(0, 6)))) notes.push(`This sentence does not match a requirement in the job email: "${sentence.trim().slice(0, 160)}"`);
+  }
+  // A technology the job asks for is claimed only when the candidate's own material names it; a learning sentence may mention it.
+  if (candidate !== null) {
+    const claims = sentences(main).filter(sentence => !/\blearn(?:ing|t)?\b/i.test(sentence)).join(' ');
+    const asked = [
+      ...JOB_TERMS.filter(term => termPattern(term, '').test(jobText)).map(term => [term, '']),
+      ...(Array.isArray(jobSkills) ? jobSkills : []).map(skill => String(skill || '').trim())
+        .filter(skill => skill.length > 1 && skill.length <= 30 && skill.split(/\s+/).length <= 3 && /[A-Z0-9+#./]/.test(skill) && !SOFT_SKILL.test(skill)).map(skill => [skill, 'i']),
+    ];
+    const unsupported = new Map();
+    for (const [term, flags] of asked) if (termPattern(term, flags).test(claims) && !termPattern(term, 'i').test(candidate)) unsupported.set(term.toLowerCase(), term);
+    if (unsupported.size) notes.push(`These come from the job email, not your resume or profile: ${[...unsupported.values()].slice(0, 6).join(', ')}. Remove the claim, or say you would be learning it.`);
   }
   // A professional letter: formal greeting, no questions, slang, emojis, exclamations, repetition or stray model text.
   if (!/^Dear [^\n]{2,80},$/.test(main.split('\n')[0].trim())) notes.push('Start with a formal greeting such as "Dear Hiring Team,".');
@@ -162,7 +186,8 @@ export async function writeApplication({ provider, model, profile, resumeText = 
     messages: [
       { role: 'system', content: instructions(profile.name) },
       { role: 'user', content: JSON.stringify({
-        candidate: { name: profile.name, email: profile.email, persona: profile.persona, verifiedSkills: profile.skills, projectsAndExperience: profile.projects, interests: profile.interests },
+        // Profile lines about joining dates or work locations would invite exactly the talk the letter must avoid.
+        candidate: { name: profile.name, email: profile.email, persona: profile.persona, verifiedSkills: profile.skills, projectsAndExperience: profile.projects, interests: String(profile.interests || '').split('\n').filter(line => !LOGISTICS.test(line) && !/\b(?:remote|hybrid)\b/i.test(line)).join('\n') },
         resume, resumeLinks, signature: sign,
         pastApplicationsForStyleOnly: examples.map(example => example.body.slice(0, 2600)),
         today: humanDate(new Date().toISOString()), jobEmail: jobText, jobKind: jobKind(jobText), extractedFromJobEmail: { company: alert.company, role: alert.role, recruiterEmail: alert.recruiterEmail, requiredSkills: alert.skills },
@@ -180,7 +205,7 @@ export async function writeApplication({ provider, model, profile, resumeText = 
   // A plain, consistent subject line: "Application for <Role> - <Name>".
   const modelSubject = letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim();
   const subject = (/^Application for .+ - .+/i.test(modelSubject) ? modelSubject : `Application for ${role || 'the opportunity'} - ${profile.name}`).slice(0, 300);
-  const sources = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, sign, jobText].join('\n');
-  const notes = checkLetter({ subject, body }, { sources, examples, jobText });
+  const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, sign].join('\n');
+  const notes = checkLetter({ subject, body }, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills });
   return { subject, body, notes, model: result.model };
 }

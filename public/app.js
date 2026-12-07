@@ -33,6 +33,24 @@ function describeModel(name) {
   return { text: `${provider.label} · ${model && name.includes('/') ? model.label.split(' · ')[0] : name.includes('/') ? name.slice(provider.provider.length + 7) : 'automatic'}`, cloud: true, provider };
 }
 
+// The sidebar says where email text goes: this computer, or the cloud provider chosen for scanning or the workspace.
+function renderPrivacy() {
+  const scanning = typeof automationState !== 'undefined' && automationState ? automationState.settings.model : '';
+  const cloud = [scanning, selected].map(name => describeModel(name)).find(model => model.cloud);
+  const label = cloud?.provider?.label || (cloudProviderOf(scanning) || cloudProviderOf(selected));
+  $('privacy-title').textContent = label ? 'Using a free cloud model' : 'On your computer';
+  $('privacy-copy').textContent = label ? `Email and resume text you analyze is sent to ${label}. Choose a local model to keep it on this computer.` : 'Your emails are processed by your local model.';
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    // Older browsers and some embedded views block the async clipboard; fall back to a hidden selection.
+    const area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.append(area); area.select();
+    let copied = false; try { copied = document.execCommand('copy'); } catch { copied = false; }
+    area.remove(); return copied;
+  }
+}
 function notify(message, error = false) {
   $('notification').textContent = message;
   $('notification').classList.toggle('error', error);
@@ -99,7 +117,7 @@ function renderStatus() {
     const detail = document.createElement('span'); detail.textContent = model.eligible ? `${(model.size / 1e9).toFixed(1)} GB · ${model.family}${!model.fits ? ' · High memory requirement' : model.lowMemory ? ' · Low free memory' : ' · Text generation'}` : model.reason;
     row.append(name, detail); $('model-list').append(row);
   }
-  updateControls();
+  updateControls(); renderPrivacy();
   document.dispatchEvent(new Event('models-ready'));
 }
 async function refresh(autoStart = false) {
@@ -244,7 +262,7 @@ $('model-select').onchange = () => {
 };
 $('sample').onclick = () => {
   $('email').value = 'Hello,\n\nAcme Labs is hiring a Junior Python Developer in Pune. We are looking for Python, SQL and REST API skills. Please reply with a short introduction and your resume if you are interested.\n\nThe team works in a hybrid setup. We can share interview details after reviewing your profile.\n\nBest,\nRecruiting team';
-  clearResult(); updateControls(); notify('Sample email loaded. Choose a task to try your local model.');
+  clearResult(); updateControls(); notify(`Sample email loaded. Choose a task to try ${describeModel(selected).cloud ? 'your free cloud model' : 'your local model'}.`);
 };
 $('clear').onclick = () => {
   for (const id of ['email', 'resume', 'instruction']) $(id).value = '';
@@ -259,16 +277,39 @@ $('check-model').onclick = checkModel;
 $('download').onclick = download;
 $('cancel-download').onclick = () => activeController?.abort();
 $('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(textResult()); notify('Copied to your clipboard.'); }
-  catch { notify('Clipboard access is unavailable. Use Export text instead.', true); }
+  if (await copyText(textResult())) notify('Copied to your clipboard.');
+  else notify('Clipboard access is unavailable. Use Export text instead.', true);
 };
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([textResult()], { type: 'text/plain;charset=utf-8' }));
   const a = document.createElement('a'); a.href = url; a.download = `inboxpilot-${lastResult.task}.txt`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Text export created. Check your browser downloads.');
 };
+// Update notice: the local service checks the public release page; the download itself opens in the browser.
+function renderUpdate(update) {
+  const bar = $('update-bar');
+  if (!update?.available || localStorage.getItem('inboxpilot-update-later') === update.latest) { bar.hidden = true; return; }
+  bar.dataset.version = update.latest;
+  $('update-title').textContent = `InboxPilot ${update.latest} is available`;
+  const size = update.size ? ` (${Math.round(update.size / 1024 ** 2)} MB)` : '';
+  $('update-copy').textContent = update.kind === 'installer'
+    ? `You have version ${update.current}. Download the installer${size} and open it. It closes InboxPilot, installs the new version and keeps your profile, resumes, accounts and Start with Windows setting. If Windows says it protected your PC, choose More info, then Run anyway.`
+    : `You have version ${update.current}. Download the new ZIP${size}, close the InboxPilot launcher window, extract the ZIP to a new folder and double-click Start InboxPilot.cmd there. Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
+  $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl; bar.hidden = false;
+}
+async function loadUpdate() { try { renderUpdate(await api('/api/update')); } catch {} }
+$('update-later').onclick = () => { localStorage.setItem('inboxpilot-update-later', $('update-bar').dataset.version || ''); $('update-bar').hidden = true; };
+$('update-download').onclick = () => notify($('update-download').dataset.kind === 'installer'
+  ? 'Your browser is downloading the update. When it finishes, open the installer from your Downloads.'
+  : 'Your browser is downloading the update. When it finishes, extract the ZIP and start the new Start InboxPilot.cmd.');
+$('check-updates').onclick = async function () {
+  this.disabled = true;
+  try { const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update); notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. Use Download update above.` : `You have the latest version (${update.current}).`), !!update.error); }
+  catch (error) { notify(friendlyError(error), true); }
+  finally { this.disabled = false; }
+};
 async function init() {
-  try { token = (await api('/api/session')).token; document.dispatchEvent(new Event('session-ready')); await refresh(true); }
+  try { token = (await api('/api/session')).token; document.dispatchEvent(new Event('session-ready')); loadUpdate(); setTimeout(loadUpdate, 30000); setInterval(loadUpdate, 30 * 60000); await refresh(true); }
   catch (error) { $('status-label').textContent = 'Local service unavailable'; notify(friendlyError(error), true); }
 }
 init();

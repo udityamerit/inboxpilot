@@ -211,6 +211,12 @@ export class CloudProvider {
         }
       }
     }
+    // When every connected provider is out of free quota, say so plainly and when it comes back.
+    const resting = order.filter(id => this.cooling(id));
+    if (resting.length === order.length) {
+      const until = new Date(Math.min(...resting.map(id => this.cooldown.get(id))));
+      throw new AppError('CLOUD_EXHAUSTED', `The free daily limit of ${resting.map(id => CLOUD_PROVIDERS[id].label).join(' and ')} is used up until ${until.toLocaleString()}. Choose a local model to keep working, add another provider's key, or try again then.`, 503);
+    }
     throw new AppError('CLOUD_EXHAUSTED', `No free cloud model could answer right now (${failures.length} tried). Last error: ${failures.at(-1) || 'no free models available'}. Try again later, add another provider, or choose a local model.`, 503);
   }
 
