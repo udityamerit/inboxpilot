@@ -12,6 +12,9 @@
 //
 // Command line, for scripted installs and tests:
 //   setup         /S  silent    /D=<folder>  install folder    /NODESKTOP  no desktop shortcut    /LAUNCH  open after a silent install
+//                 /UPDATE  silent update started by the app itself: keeps the desktop shortcut only if there is one,
+//                          and with /LAUNCH opens InboxPilot again even when the update fails (the previous version stays)
+//                 /BACKGROUND  with /LAUNCH, open InboxPilot in the notification area instead of a window
 //   uninstaller   /S  silent (personal data is kept)
 // Exit codes: 0 done, 1 failed, 2 closed before finishing, 3 another setup is already running.
 // Steps and errors are written to %TEMP%\InboxPilot-setup.log.
@@ -40,7 +43,7 @@ namespace InboxPilotSetup
 
     sealed class Options
     {
-        public bool Silent, NoDesktop, Launch;
+        public bool Silent, NoDesktop, Launch, Update, Background;
         public string Folder;
 
         public static Options Parse(string[] args)
@@ -53,6 +56,8 @@ namespace InboxPilotSetup
                 if (upper == "/S" || upper == "/SILENT") options.Silent = true;
                 else if (upper == "/NODESKTOP") options.NoDesktop = true;
                 else if (upper == "/LAUNCH") options.Launch = true;
+                else if (upper == "/UPDATE") { options.Update = true; options.Silent = true; }
+                else if (upper == "/BACKGROUND") options.Background = true;
                 else if (upper.StartsWith("/D=")) options.Folder = arg.Substring(3).Trim('"');
             }
             return options;
@@ -181,9 +186,12 @@ namespace InboxPilotSetup
             catch { return null; }
         }
 
-        public static void Launch(string folder)
+        public static void Launch(string folder, bool background = false)
         {
-            Process.Start(new ProcessStartInfo(Entry(folder)) { WorkingDirectory = folder, UseShellExecute = true });
+            var entry = Entry(folder);
+            var start = new ProcessStartInfo(entry) { WorkingDirectory = folder, UseShellExecute = true };
+            if (background && entry.EndsWith(DesktopName, StringComparison.OrdinalIgnoreCase)) start.Arguments = "--background";
+            Process.Start(start);
         }
 
         public static bool TryDelete(string path)
@@ -901,6 +909,9 @@ namespace InboxPilotSetup
         static int Main(string[] args)
         {
             var options = Options.Parse(args);
+            // Started from inside the app folder (for example by the app's own update), setup would keep that folder in use,
+            // and Windows could not replace it.
+            try { Directory.SetCurrentDirectory(Path.GetTempPath()); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool created;
@@ -920,8 +931,18 @@ namespace InboxPilotSetup
                         if (!Path.IsPathRooted(target)) throw new UserError("The install folder must be a full path, such as C:\\Apps\\InboxPilot.");
                         if (options.Silent)
                         {
-                            new Installer { Folder = target, DesktopShortcut = !options.NoDesktop }.Run();
-                            if (options.Launch) App.Launch(App.Normalize(target));
+                            var desktop = !options.NoDesktop && (!options.Update || File.Exists(Shortcuts.Desktop));
+                            try { new Installer { Folder = target, DesktopShortcut = desktop }.Run(); }
+                            finally
+                            {
+                                // An update from the app reopens it either way: after a failed update the previous version is still in place.
+                                var folder = App.Normalize(target);
+                                if (options.Launch && File.Exists(App.Entry(folder)))
+                                {
+                                    try { App.Launch(folder, options.Background); }
+                                    catch (Exception error) { Log.Write("Could not open InboxPilot: " + error.Message); }
+                                }
+                            }
                             return 0;
                         }
                         using (var form = new SetupForm(false, target))

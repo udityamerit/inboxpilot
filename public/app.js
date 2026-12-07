@@ -291,31 +291,102 @@ $('export').onclick = () => {
   const a = document.createElement('a'); a.href = url; a.download = `inboxpilot-${lastResult.task}.txt`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Text export created. Check your Downloads folder.');
 };
-// Update notice: the local service checks the public release page; the download itself opens in the browser.
-function renderUpdate(update) {
-  const bar = $('update-bar');
-  if (!update?.available || localStorage.getItem('inboxpilot-update-later') === update.latest) { bar.hidden = true; return; }
-  bar.dataset.version = update.latest;
-  $('update-title').textContent = `InboxPilot ${update.latest} is available`;
-  const size = update.size ? ` (${Math.round(update.size / 1024 ** 2)} MB)` : '';
-  $('update-copy').textContent = update.kind === 'installer'
-    ? `You have version ${update.current}. Download the installer${size} and open it. It closes InboxPilot, installs the new version and keeps your profile, resumes, accounts and Start with Windows setting. If Windows says it protected your PC, choose More info, then Run anyway.`
-    : `You have version ${update.current}. Download the new ZIP${size}, close InboxPilot, extract the ZIP to a new folder and open InboxPilot.exe there (Start InboxPilot.cmd in versions before 0.3.0). Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
-  $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl; bar.hidden = false;
+// Updates: the local service checks the public release page. In the installed app, Update now downloads the installer,
+// checks it against its published checksum and installs it; InboxPilot then opens again. A source copy keeps the download link.
+let updateState = null, updateTimer = null;
+const megabytes = bytes => Math.max(1, Math.round(bytes / 1024 ** 2));
+function countdown(at) {
+  const seconds = Math.max(0, Math.round((Date.parse(at) - Date.now()) / 1000));
+  return seconds >= 60 ? `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`;
 }
-async function loadUpdate() { try { renderUpdate(await api('/api/update')); } catch {} }
-$('update-later').onclick = () => { localStorage.setItem('inboxpilot-update-later', $('update-bar').dataset.version || ''); $('update-bar').hidden = true; };
+function renderUpdate(update) {
+  updateState = update;
+  const inApp = !!update?.canInstall;
+  $('auto-update-row').hidden = !inApp; $('auto-update').checked = !!update?.auto; $('update-auto').checked = !!update?.auto;
+  if (update?.updated && localStorage.getItem('inboxpilot-updated') !== update.updated) {
+    localStorage.setItem('inboxpilot-updated', update.updated);
+    notify(`InboxPilot is updated to version ${update.updated}. Your profile, resumes, accounts and settings are kept.`);
+  }
+  const bar = $('update-bar');
+  const active = ['downloading', 'installing'].includes(update?.phase) || !!update?.installAt || !!update?.installRequested;
+  if (!update?.available || (!active && !update.installError && localStorage.getItem('inboxpilot-update-later') === update.latest)) { bar.hidden = true; return; }
+  const installer = inApp && update.kind === 'installer', size = update.size ? ` (${megabytes(update.size)} MB)` : '';
+  const kept = 'Your profile, resumes, accounts and settings are kept.';
+  let title = `InboxPilot ${update.latest} is available`, copy, button = 'Update now', later = 'Later', progress = null;
+  if (!installer) {
+    copy = update.kind === 'installer'
+      ? `You have version ${update.current}. Download the installer${size} and open it. It closes InboxPilot, installs the new version and keeps your profile, resumes, accounts and Start with Windows setting. If Windows says it protected your PC, choose More info, then Run anyway.`
+      : `You have version ${update.current}. Download the new ZIP${size}, close InboxPilot, extract the ZIP to a new folder and open InboxPilot.exe there (Start InboxPilot.cmd in versions before 0.3.0). Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
+    button = '';
+  } else if (update.phase === 'installing') {
+    title = `Installing InboxPilot ${update.latest}`; copy = `InboxPilot closes and opens again in a moment. ${kept}`; button = ''; later = '';
+  } else if (update.phase === 'downloading') {
+    progress = update.size ? Math.min(100, Math.round(update.received / update.size * 100)) : 0;
+    title = `Downloading InboxPilot ${update.latest}`;
+    copy = `${progress}% of ${megabytes(update.size)} MB. ${update.installRequested || update.auto ? 'When it finishes, InboxPilot checks it and installs it by itself.' : 'You can keep working meanwhile.'}`;
+    button = '';
+  } else if (update.installAt) {
+    title = `InboxPilot ${update.latest} installs in ${countdown(update.installAt)}`;
+    copy = `It is downloaded and checked. InboxPilot closes, installs it and opens again. ${kept} Choose Not now to install it after InboxPilot next starts.`;
+    button = 'Install now'; later = 'Not now';
+  } else if (update.phase === 'ready') {
+    title = `InboxPilot ${update.latest} is ready to install`;
+    copy = `It is downloaded and checked. Choose Install now: InboxPilot closes, installs it and opens again. ${kept}${update.auto && update.postponed ? ' It also installs after InboxPilot next starts.' : ''}`;
+    button = 'Install now';
+  } else {
+    copy = `You have version ${update.current}. Choose Update now: InboxPilot downloads version ${update.latest}${size}, checks it against its published checksum, installs it and opens again. ${kept}`;
+  }
+  $('update-title').textContent = title; $('update-copy').textContent = copy;
+  $('update-progress').hidden = progress === null; if (progress !== null) $('update-progress').value = progress;
+  $('update-error').hidden = !update.installError; $('update-error').textContent = update.installError || '';
+  $('update-install').hidden = !button; $('update-install').textContent = button; $('update-install').disabled = false;
+  $('update-later').hidden = !later; $('update-later').textContent = later;
+  // The download link stays as a fallback when an in-app update fails.
+  $('update-download').hidden = installer && !update.installError;
+  $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl;
+  $('update-auto-row').hidden = !installer || update.auto || update.phase === 'installing';
+  bar.dataset.version = update.latest; bar.hidden = false;
+}
+// Asks often while something is happening, otherwise every 30 seconds. Telling the service whether this page is visible
+// lets an automatic update reopen InboxPilot in the notification area when nobody is looking at the window.
+async function loadUpdate() {
+  clearTimeout(updateTimer);
+  try { renderUpdate(await api(`/api/update?visible=${document.visibilityState === 'visible' ? 1 : 0}`)); } catch {}
+  const active = ['downloading', 'installing'].includes(updateState?.phase) || !!updateState?.installRequested || !!updateState?.installAt;
+  updateTimer = setTimeout(loadUpdate, active ? 1000 : 30000);
+}
+document.addEventListener('visibilitychange', () => { if (token) loadUpdate(); });
+async function setAutoUpdate(on) {
+  try { renderUpdate(await api('/api/update/auto', { auto: on })); notify(on ? 'InboxPilot now downloads and installs updates by itself. It tells you before it closes to install one.' : 'Automatic updates are off. InboxPilot still tells you when an update is out.'); loadUpdate(); }
+  catch (error) { notify(friendlyError(error), true); loadUpdate(); }
+}
+$('auto-update').onchange = event => setAutoUpdate(event.target.checked);
+$('update-auto').onchange = event => setAutoUpdate(event.target.checked);
+$('update-install').onclick = async function () {
+  this.disabled = true;
+  try { localStorage.removeItem('inboxpilot-update-later'); renderUpdate(await api('/api/update/install', {})); loadUpdate(); }
+  catch (error) { notify(friendlyError(error), true); this.disabled = false; }
+};
+$('update-later').onclick = async () => {
+  if (updateState?.installAt) { try { renderUpdate(await api('/api/update/postpone', {})); } catch (error) { notify(friendlyError(error), true); } return; }
+  localStorage.setItem('inboxpilot-update-later', $('update-bar').dataset.version || ''); $('update-bar').hidden = true;
+};
 $('update-download').onclick = () => notify($('update-download').dataset.kind === 'installer'
   ? 'Your browser is downloading the update. When it finishes, open the installer from your Downloads.'
   : 'Your browser is downloading the update. When it finishes, extract the ZIP and open InboxPilot.exe in the new folder.');
 $('check-updates').onclick = async function () {
   this.disabled = true;
-  try { const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update); notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. Use Download update above.` : `You have the latest version (${update.current}).`), !!update.error); }
+  try {
+    const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update);
+    const how = update.canInstall && update.kind === 'installer' ? (update.auto ? 'It downloads and installs by itself.' : 'Choose Update now above.') : 'Use Download update above.';
+    notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. ${how}` : `You have the latest version (${update.current}).`), !!update.error);
+    loadUpdate();
+  }
   catch (error) { notify(friendlyError(error), true); }
   finally { this.disabled = false; }
 };
 async function init() {
-  try { const session = await api('/api/session'); token = session.token; if (session.version) $('edition').textContent = `Automation preview · v${session.version}`; document.dispatchEvent(new Event('session-ready')); loadUpdate(); setTimeout(loadUpdate, 30000); setInterval(loadUpdate, 30 * 60000); await refresh(true); }
+  try { const session = await api('/api/session'); token = session.token; if (session.version) $('edition').textContent = `Automation preview · v${session.version}`; document.dispatchEvent(new Event('session-ready')); loadUpdate(); await refresh(true); }
   catch (error) { $('status-label').textContent = 'Local service unavailable'; notify(friendlyError(error), true); }
 }
 init();

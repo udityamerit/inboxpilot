@@ -65,3 +65,22 @@ test('download failures are delivered as stream events and busy state recovers',
   assert.equal(events[0].type, 'progress'); assert.equal(events[1].type, 'error');
   assert.equal((await (await fetch(base + '/api/status', { headers })).json()).busy, false);
 });
+test('update routes need the app token and pass the visible window, switch, Not now and Update now to the updater', async t => {
+  const calls = [];
+  const updates = {
+    stop: () => {}, publicState: () => ({ current: '0.3.2', available: true }), check: async () => ({ current: '0.3.2', available: true }),
+    seen: visible => calls.push(['seen', visible]), setAuto: async on => { calls.push(['auto', on]); return { auto: on }; },
+    postpone: () => { calls.push(['postpone']); return { postponed: true }; }, requestInstall: async () => { calls.push(['install']); return { phase: 'downloading' }; },
+  };
+  const server = createApp({ provider: { inspect: async () => ({}) }, updates }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'Content-Type': 'application/json', 'X-App-Token': (await (await fetch(base + '/api/session')).json()).token };
+  assert.equal((await fetch(base + '/api/update/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+  assert.equal((await (await fetch(base + '/api/update?visible=1', { headers })).json()).available, true);
+  assert.deepEqual(await (await fetch(base + '/api/update/auto', { method: 'POST', headers, body: JSON.stringify({ auto: true }) })).json(), { auto: true });
+  assert.deepEqual(await (await fetch(base + '/api/update/auto', { method: 'POST', headers, body: JSON.stringify({ auto: 'yes' }) })).json(), { auto: false });
+  assert.equal((await (await fetch(base + '/api/update/postpone', { method: 'POST', headers, body: '{}' })).json()).postponed, true);
+  assert.equal((await (await fetch(base + '/api/update/install', { method: 'POST', headers, body: '{}' })).json()).phase, 'downloading');
+  assert.deepEqual(calls, [['seen', true], ['auto', true], ['auto', false], ['postpone'], ['install']]);
+});

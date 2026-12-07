@@ -123,3 +123,156 @@ test('the release-page fallback offers nothing without a release, a matching fil
   const oddTag = routedFetch([limited, [PAGE, reply(302, {}, { location: `https://github.com/${RELEASE_REPO}/releases/tag/v1/../../x` })]]);
   assert.match((await new UpdateChecker({ fetchImpl: oddTag.fetchImpl, current: '0.2.2', arch: 'x64' }).check()).error, /Could not check/);
 });
+
+// ---- In-app updates ----
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const SETUP = 'InboxPilot-0.4.0-windows-x64-setup.exe';
+const SETUP_URL = `https://github.com/${RELEASE_REPO}/releases/download/v0.4.0/${SETUP}`;
+const payload = Buffer.from('MZ pretend installer bytes '.repeat(400));
+const digest = createHash('sha256').update(payload).digest('hex');
+const installerRelease = { tag_name: 'v0.4.0', draft: false, prerelease: false, body: '', html_url: `https://github.com/${RELEASE_REPO}/releases/tag/v0.4.0`, assets: [{ name: SETUP, size: payload.length, browser_download_url: SETUP_URL }] };
+// Serves the release, its checksum file and the installer; counts installer downloads.
+function updateServer({ hash = `${digest}  ${SETUP}\n`, body = payload, hashStatus = 200 } = {}) {
+  const served = { installer: 0 };
+  const fetchImpl = async url => {
+    if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify(installerRelease), { status: 200 });
+    if (url === `${SETUP_URL}.sha256`) return new Response(hash, { status: hashStatus });
+    if (url === SETUP_URL) { served.installer++; return new Response(body, { status: 200 }); }
+    return new Response('', { status: 404 });
+  };
+  return { fetchImpl, served };
+}
+// Records how setup would be started instead of starting it.
+function fakeSpawn({ fail = false } = {}) {
+  const runs = [];
+  const spawnImpl = (file, args, options) => {
+    runs.push({ file, args, options });
+    const child = new EventEmitter(); child.unref = () => {};
+    setImmediate(() => fail ? child.emit('error', new Error('blocked')) : child.emit('spawn'));
+    return child;
+  };
+  return { spawnImpl, runs };
+}
+async function updater(t, options = {}) {
+  const home = await mkdtemp(join(tmpdir(), 'inboxpilot-update-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { fetchImpl, served } = updateServer(options.server);
+  const { spawnImpl, runs } = fakeSpawn(options.spawn);
+  const checker = new UpdateChecker({ fetchImpl, spawnImpl, current: '0.3.2', arch: 'x64', canInstall: true, folder: join(home, 'updates'), settingsFile: join(home, 'update-settings.json'), installDelay: 20, retryDelay: 20, ...options.checker });
+  return { checker, served, runs, home };
+}
+const until = async (condition, ms = 2000) => { const end = Date.now() + ms; while (!condition()) { if (Date.now() > end) throw new Error('timed out'); await new Promise(resolve => setTimeout(resolve, 5)); } };
+
+test('Update now downloads the installer, checks its checksum and starts a silent update', async t => {
+  const { checker, runs, served, home } = await updater(t);
+  const state = await checker.check();
+  assert.equal(state.available, true); assert.equal(state.canInstall, true); assert.equal(state.auto, false);
+  assert.equal(served.installer, 0, 'nothing is downloaded without automatic updates or a click');
+  const started = await checker.requestInstall();
+  assert.equal(started.installRequested, true);
+  await until(() => checker.state.phase === 'installing');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].file, join(home, 'updates', SETUP));
+  assert.deepEqual(runs[0].args, ['/S', '/UPDATE', '/LAUNCH']);
+  assert.equal(runs[0].options.detached, true);
+  // Started outside the app folder, which setup replaces.
+  assert.equal(runs[0].options.cwd, join(home, 'updates'));
+  assert.deepEqual(await readFile(runs[0].file), payload);
+  assert.equal(JSON.parse(await readFile(join(home, 'updates', 'pending.json'), 'utf8')).version, '0.4.0');
+  assert.equal(checker.publicState().received, payload.length);
+});
+
+test('a download that does not match the published checksum is deleted and not installed', async t => {
+  const { checker, runs, home } = await updater(t, { server: { hash: `${'0'.repeat(64)}  ${SETUP}` } });
+  await checker.check();
+  await assert.rejects(checker.download(), /did not match its published checksum/);
+  assert.equal(runs.length, 0);
+  assert.deepEqual(await readdir(join(home, 'updates')), []);
+  assert.equal(checker.state.phase, '');
+  assert.match(checker.state.installError, /checksum/);
+  const missing = await updater(t, { server: { hashStatus: 404 } });
+  await missing.checker.check();
+  await assert.rejects(missing.checker.download(), /no checksum file/);
+  assert.equal(missing.served.installer, 0);
+});
+
+test('a source copy or a ZIP-only release keeps the download link instead of installing', async t => {
+  const { checker } = await updater(t, { checker: { canInstall: false } });
+  const state = await checker.check();
+  assert.equal(state.available, true); assert.equal(state.canInstall, false);
+  await assert.rejects(checker.requestInstall(), /No update can be installed from here/);
+  const zip = new UpdateChecker({ fetchImpl: fakeFetch(200, release()), current: '0.2.2', arch: 'x64', canInstall: true });
+  await zip.check();
+  assert.equal(zip.installable(), false);
+});
+
+test('automatic updates download by themselves, wait for a running scan and then install', async t => {
+  let busy = true;
+  const { checker, runs, home } = await updater(t, { checker: { isBusy: () => busy } });
+  await checker.setAuto(true);
+  assert.deepEqual(JSON.parse(await readFile(join(home, 'update-settings.json'), 'utf8')), { auto: true });
+  await checker.check();
+  await until(() => checker.state.phase === 'ready' && checker.state.installAt);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(runs.length, 0, 'a scan in progress delays the install');
+  assert.ok(checker.state.installAt, 'the install is rescheduled');
+  busy = false;
+  await until(() => runs.length === 1);
+  // Nobody looked at the window, so InboxPilot reopens in the notification area.
+  assert.deepEqual(runs[0].args, ['/S', '/UPDATE', '/LAUNCH', '/BACKGROUND']);
+});
+
+test('Not now keeps an automatic update until the next start, and the window being open reopens it as a window', async t => {
+  const { checker, runs } = await updater(t, { checker: { installDelay: 80 } });
+  await checker.setAuto(true);
+  await checker.check();
+  await until(() => !!checker.state.installAt);
+  const later = checker.postpone();
+  assert.equal(later.postponed, true); assert.equal(later.installAt, '');
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(runs.length, 0);
+  checker.seen(true);
+  await checker.requestInstall();
+  await until(() => runs.length === 1);
+  assert.deepEqual(runs[0].args, ['/S', '/UPDATE', '/LAUNCH']);
+});
+
+test('Windows refusing to start setup is reported and nothing is marked as installing', async t => {
+  const { checker, home } = await updater(t, { spawn: { fail: true } });
+  await checker.check();
+  await checker.download();
+  await assert.rejects(checker.install(), /Windows did not start the update/);
+  assert.equal(checker.state.phase, 'ready');
+  assert.deepEqual((await readdir(join(home, 'updates'))).sort(), [SETUP]);
+});
+
+test('on start, the last update is reported, a failed one is not retried by itself and old installers are removed', async t => {
+  const { checker, home } = await updater(t);
+  const folder = join(home, 'updates');
+  await checker.setAuto(true);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'pending.json'), JSON.stringify({ version: '0.3.2' }));
+  await writeFile(join(folder, 'InboxPilot-0.3.1-windows-x64-setup.exe'), 'old');
+  await writeFile(join(folder, 'InboxPilot-0.3.2-windows-x64-setup.exe.partial'), 'old');
+  await writeFile(join(folder, 'notes.txt'), 'kept');
+  await checker.prepare();
+  assert.equal(checker.state.updated, '0.3.2'); assert.equal(checker.state.auto, true);
+  assert.deepEqual(await readdir(folder), ['notes.txt']);
+
+  const failed = await updater(t);
+  await failed.checker.setAuto(true);
+  await mkdir(join(failed.home, 'updates'), { recursive: true });
+  await writeFile(join(failed.home, 'updates', 'pending.json'), JSON.stringify({ version: '0.4.0' }));
+  await failed.checker.prepare();
+  assert.match(failed.checker.state.installError, /could not install version 0\.4\.0 and kept version 0\.3\.2/);
+  await failed.checker.check();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(failed.runs.length, 0, 'a failed update does not keep restarting the app');
+  assert.equal(failed.served.installer, 0);
+  assert.match(failed.checker.state.installError, /could not install/);
+});

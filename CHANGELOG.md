@@ -8,6 +8,22 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 - **Connect Gmail steps** now publish your Google app instead of leaving it in Testing: add the website's links under **Branding**, then **Publish app** under **Audience**. You need no test users, and accounts no longer sign out every 7 days. Google's warning now leads through **Advanced** and **Go to InboxPilot (unsafe)**. The app, website, README and release notes show the same steps.
 
+## [0.3.2] - 2026-12-07
+
+### Added
+
+- **Update now.** When a new version is out, InboxPilot downloads the installer itself, checks it against the checksum published with the release, installs it silently and opens again. No file to download or open by hand. Your profile, resumes, accounts and settings are kept.
+- **Install updates automatically**, under **Check for updates** and in the update banner. InboxPilot then downloads each update in the background and installs it after a two-minute notice with **Install now** and **Not now**. It waits while a scan or model task is running, and reopens in the notification area when the window is not in use.
+- **See the steps to connect Gmail** in **Accounts & schedules** opens the step-by-step guide on the website.
+
+### Changed
+
+- Setup accepts `/UPDATE` (a silent update that keeps the desktop shortcut only if there is one, and reopens InboxPilot even when the update fails) and `/BACKGROUND`.
+
+### Fixed
+
+- A failed update no longer leaves InboxPilot closed: the previous version opens again and the app reports what happened, without trying the same update again by itself.
+
 ## [0.3.1] - 2026-12-07
 
 ### Changed
@@ -113,6 +129,7 @@ First version in this repository.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
 [Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.3.2]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.2
 [0.3.1]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.1
 [0.3.0]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.0
 [0.2.4]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.4

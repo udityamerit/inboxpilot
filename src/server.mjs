@@ -78,8 +78,15 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new AppError('UNAUTHORIZED', 'Refresh the app to reconnect to this local session.', 401);
       }
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
-      if (url.pathname === '/api/update' && req.method === 'GET') return json(200, updates ? updates.publicState() : { current: VERSION, available: false });
+      if (url.pathname === '/api/update' && req.method === 'GET') { updates?.seen(url.searchParams.get('visible') === '1'); return json(200, updates ? updates.publicState() : { current: VERSION, available: false }); }
       if (url.pathname === '/api/update/check' && req.method === 'POST') return json(200, updates ? await updates.check() : { current: VERSION, available: false });
+      if (updates && req.method === 'POST' && ['/api/update/install', '/api/update/auto', '/api/update/postpone'].includes(url.pathname)) {
+        const input = await readJson(req);
+        if (url.pathname === '/api/update/auto') return json(200, await updates.setAuto(input.auto === true));
+        if (url.pathname === '/api/update/postpone') return json(200, updates.postpone());
+        if (busy || automation?.running) throw busyError();
+        return json(200, await updates.requestInstall());
+      }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,automation.publicState());
       if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|cloud|style)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
@@ -175,7 +182,8 @@ async function main() {
   const store=await EncryptedStore.open(dataDirectory);
   const cloud=new CloudProvider({store}),provider=new ModelRouter({local:new OllamaProvider(),cloud}),google=new GoogleClient(store),automation=new Automation({store,provider,google,cloud,notify:notifyWindows});
   // Update notices follow the person's Windows notification setting.
-  const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve()});
+  // An automatic update waits while a scan or model task runs.
+  const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve(),isBusy:()=>automation.running||automation.modelBusy});
   const server = createApp({provider,automation,updates,dataId:dataIdFor(dataDirectory)});
   try { await listen(server, port); }
   catch (error) {
