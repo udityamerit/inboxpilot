@@ -13,6 +13,7 @@ and prepares the next step: a reminder, a calendar event or an application ready
 
 <br>
 
+[![Website](https://img.shields.io/badge/website-udityamerit.github.io%2Finboxpilot-173F50?style=flat-square)](https://udityamerit.github.io/inboxpilot/)
 [![Version](https://img.shields.io/badge/version-0.3.0-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-developer%20preview-2C8C83?style=flat-square)](#limits-and-known-gaps)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
@@ -25,9 +26,10 @@ and prepares the next step: a reminder, a calendar event or an application ready
 [![Google Calendar](https://img.shields.io/badge/Google%20Calendar-API-4285F4?style=flat-square&logo=googlecalendar&logoColor=white)](https://developers.google.com/calendar)
 [![Free cloud models](https://img.shields.io/badge/cloud%20%28optional%29-OpenRouter%20%C2%B7%20Groq%20%C2%B7%20Gemini-6E56CF?style=flat-square)](#choose-a-model)
 
-**[Download InboxPilot for Windows](https://udityamerit.github.io/inboxpilot/)**
+**Visit the website: [udityamerit.github.io/inboxpilot](https://udityamerit.github.io/inboxpilot/)**<br>
+Read what InboxPilot does and how it keeps your mail private, then download it for Windows.
 
-[Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md) · [License](#license)
+[Website](https://udityamerit.github.io/inboxpilot/) · [Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md) · [License](#license)
 
 </div>
 
