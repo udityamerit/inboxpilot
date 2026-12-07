@@ -243,7 +243,7 @@ The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/bra
 
 InboxPilot is built by **Uditya Narayan Tiwari**, an AI/ML engineer (B.Tech CSE, AI & ML, VIT Bhopal) who works on generative AI and retrieval-augmented generation (RAG) and co-authored [RAGWire](https://github.com/laxmimerit/RAGWire) and [SQL Notebook Studio](https://github.com/laxmimerit/sql-notebook-studio).
 
-[Portfolio](https://udityanarayantiwari.netlify.app/) · [GitHub](https://github.com/udityamerit) · [LinkedIn](https://www.linkedin.com/in/uditya-narayan-tiwari-562332289/) · [Medium](https://udityanarayan.medium.com/) · [YouTube](https://www.youtube.com/@CODEFUSIONHINDI)
+[Portfolio](https://udityanarayantiwari.netlify.app/) · [GitHub](https://github.com/udityamerit) · [LinkedIn](https://www.linkedin.com/in/uditya-narayan-tiwari-562332289/) · [Medium](https://udityanarayan.medium.com/)
 
 Questions, ideas and bug reports are welcome in [Issues](https://github.com/udityamerit/inboxpilot/issues).
 
