@@ -4,6 +4,10 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- **Connect Gmail steps** now publish your Google app instead of leaving it in Testing: add the website's links under **Branding**, then **Publish app** under **Audience**. You need no test users, and accounts no longer sign out every 7 days. Google's warning now leads through **Advanced** and **Go to InboxPilot (unsafe)**. The app, website, README and release notes show the same steps.
+
 ## [0.3.1] - 2026-12-07
 
 ### Changed

@@ -130,7 +130,8 @@
               <li><a href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a>, for example “InboxPilot”.</li>
               <li>Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
               <li>Open <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a> and choose <strong>Get started</strong>. Enter an app name and your email, choose <strong>External</strong>, and finish.</li>
-              <li>Under <a href="https://console.cloud.google.com/auth/audience">Audience</a>, leave the app in <strong>Testing</strong> and add every Gmail address you will connect as a <strong>test user</strong>.</li>
+              <li>Under <a href="https://console.cloud.google.com/auth/branding">Branding</a>, add the links Google needs before you can publish: <strong>Application home page</strong> <code>https://udityamerit.github.io/inboxpilot/</code>, <strong>Application privacy policy link</strong> <code>https://udityamerit.github.io/inboxpilot/#privacy</code>, and under <strong>Authorized domains</strong> <code>udityamerit.github.io</code>. Choose <strong>Save</strong>.</li>
+              <li>Under <a href="https://console.cloud.google.com/auth/audience">Audience</a>, choose <strong>Publish app</strong>, then <strong>Confirm</strong>. The status changes to <strong>In production</strong>: you need no test users, and accounts stay connected instead of signing out every 7 days.</li>
               <li>Under <a href="https://console.cloud.google.com/auth/clients">Clients</a>, choose <strong>Create client</strong> with the application type <strong>Desktop app</strong>. Copy the client ID and secret straight away: Google shows the secret only when you create the client.</li>
             </ol>
           </article>
@@ -140,14 +141,15 @@
               <li>Open <strong>Accounts &amp; schedules</strong>, then <strong>Google app setup</strong>. Paste the client ID and secret and choose <strong>Save Google app settings</strong>.</li>
               <li>Tick <strong>Allow creating Calendar events</strong> or <strong>Allow sending approved applications</strong> if you want them. Without them, InboxPilot only reads your mail.</li>
               <li>Choose <strong>Connect a Gmail account</strong>. Google's sign-in opens in your browser.</li>
-              <li>If Google says it <strong>hasn't verified this app</strong>, choose <strong>Continue</strong>: it is your own Google app. Tick every permission Google lists.</li>
+              <li>Google says it <strong>hasn't verified this app</strong>. Choose <strong>Advanced</strong>, then <strong>Go to InboxPilot (unsafe)</strong> (Google shows the name you gave your app): it is your own Google app. Tick every permission Google lists and choose <strong>Continue</strong>.</li>
               <li>Choose <strong>Open InboxPilot</strong> when the browser offers it. Your account appears in the app.</li>
             </ol>
           </article>
         </div>
         <div class="guide-notes">
-          <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue.</p>
-          <p><strong>Reconnect weekly while testing.</strong> While your Google app is in Testing, Google ends each sign-in after 7 days. When InboxPilot reports that Google authorization failed, connect the account again.</p>
+          <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue. Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total.</p>
+          <p><strong>Set up in Testing before?</strong> Do the Branding and Audience steps, then connect each account again once: Google can still end a sign-in made in Testing 7 days after it was made.</p>
+          <p><strong>School or work accounts.</strong> An organization can block outside apps. If Google says your administrator blocked access, only that administrator can allow your app.</p>
         </div>
       </div>
     </section>
