@@ -33,7 +33,7 @@ export async function automationApi(path,input,engine) {
     if(store.read().accounts.length)throw new AppError('OAUTH_CONFIG','Disconnect existing accounts before changing the OAuth application.');
     await store.update(state=>{state.oauth={clientId:input.clientId,clientSecret:input.clientSecret};});return {saved:true};
   }
-  if(path==='/api/oauth/connect')return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true});
+  if(path==='/api/oauth/connect')return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true});
   if(path==='/api/accounts/remove') {
     if(engine.running)throw new AppError('BUSY','Wait for the current scan to finish before disconnecting.');
     await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});return {removed:true};

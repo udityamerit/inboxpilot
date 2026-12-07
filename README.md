@@ -13,7 +13,7 @@ and prepares the next step: a reminder, a calendar event or an application ready
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.2.4-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-developer%20preview-2C8C83?style=flat-square)](#limits-and-known-gaps)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
@@ -24,6 +24,8 @@ and prepares the next step: a reminder, a calendar event or an application ready
 [![Gmail API](https://img.shields.io/badge/Gmail-API-EA4335?style=flat-square&logo=gmail&logoColor=white)](https://developers.google.com/gmail/api)
 [![Google Calendar](https://img.shields.io/badge/Google%20Calendar-API-4285F4?style=flat-square&logo=googlecalendar&logoColor=white)](https://developers.google.com/calendar)
 [![Free cloud models](https://img.shields.io/badge/cloud%20%28optional%29-OpenRouter%20%C2%B7%20Groq%20%C2%B7%20Gemini-6E56CF?style=flat-square)](#choose-a-model)
+
+**[Download InboxPilot for Windows](https://udityamerit.github.io/inboxpilot/)**
 
 [Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md) · [License](#license)
 
@@ -70,17 +72,21 @@ flowchart LR
 
 ## Quick start
 
-**Requirements:** Windows (x64), [Ollama](https://ollama.com/download) with at least one text model, or a free cloud API key, and a Google account.
+**Requirements:** Windows 10 or 11 (x64) with the Microsoft Edge WebView2 Runtime (included in Windows 11 and in up-to-date Windows 10), [Ollama](https://ollama.com/download) with at least one text model, or a free cloud API key, and a Google account.
 
 ### Option A: Windows installer
 
-1. Download the latest `InboxPilot-<version>-windows-x64-setup.exe` from the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases/latest).
+1. Download the latest `InboxPilot-<version>-windows-x64-setup.exe` from the [download page](https://udityamerit.github.io/inboxpilot/) or the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases/latest).
 2. Open it and choose **Install**. It installs for your Windows account only (no administrator rights) into `%LOCALAPPDATA%\Programs\InboxPilot` and adds InboxPilot to the Start menu and, if you keep the box ticked, the desktop. Node.js and the document parsers are bundled, so no `npm install` is needed. The installer is not code-signed, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**, after comparing the file with the published `.sha256` checksum if you like.
-3. InboxPilot opens at <http://127.0.0.1:3210>. Keep its window running; closing the browser does not stop scans.
+3. InboxPilot opens in its own window, like any other desktop app. Opening it again from the Start menu or the desktop brings the open window to the front instead of starting a second copy.
+
+Scheduled scans run while InboxPilot is open. With **Start with Windows** on, InboxPilot starts with Windows as an icon in the notification area: closing its window then keeps it running there, and **Quit InboxPilot** in that icon's menu stops it. Without it, closing the window quits InboxPilot.
+
+Links to other websites open in your default browser. If the WebView2 Runtime is missing, InboxPilot offers to download it or to open in your browser instead.
 
 To remove it, use **Settings > Apps > Installed apps > InboxPilot > Uninstall**. Your profile, resumes, drafts and settings are kept unless you tick **Also delete my InboxPilot data**.
 
-The portable `InboxPilot-<version>-windows-x64.zip` is still published: extract the entire ZIP to a permanent folder and double-click **Start InboxPilot.cmd**.
+The portable `InboxPilot-<version>-windows-x64.zip` is still published: extract the entire ZIP to a permanent folder and double-click **InboxPilot.exe**.
 
 ### Updates
 
@@ -94,6 +100,8 @@ cd inboxpilot
 npm ci
 npm start
 ```
+
+From source, InboxPilot runs in your browser: open the address it prints, normally <http://127.0.0.1:3210>.
 
 ### First run
 
@@ -112,7 +120,7 @@ This developer preview uses your own Google Cloud project:
 1. Enable the **Gmail API** and, if you want calendar events, the **Google Calendar API**.
 2. Configure the OAuth consent screen. In testing mode, add your account as a test user.
 3. Create an OAuth client of type **Desktop app** and enter its client ID and secret in the app's **Google app setup** panel.
-4. Choose whether to grant Calendar creation and email sending, connect an account, complete Google's consent screen and return to **Refresh accounts**.
+4. Choose whether to grant Calendar creation and email sending, and choose **Connect a Gmail account**. Google's sign-in opens in your default browser. When it finishes, the browser offers to open InboxPilot again, and the new account appears in the app by itself.
 
 The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
 
@@ -147,7 +155,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 
 ## Privacy and security
 
-- **Local by default.** The server binds only to `127.0.0.1` with Host and origin checks, an API token, `no-store` responses and a content security policy.
+- **Local by default.** The desktop window talks to a local service that binds only to `127.0.0.1`, with Host and origin checks, an API token, `no-store` responses and a content security policy. The window opens only InboxPilot's own pages; every other address goes to your default browser.
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are encrypted with AES-GCM in `%APPDATA%\OllamaMail`; Windows DPAPI protects the key. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
@@ -179,7 +187,7 @@ Requires Windows and Node.js 22 or later.
 
 | Command | Purpose |
 | --- | --- |
-| `npm start` | Runs the server at <http://127.0.0.1:3210> |
+| `npm start` | Runs the server at <http://127.0.0.1:3210>, or at a free port when another program uses 3210 |
 | `npm test` | Unit tests with the built-in `node:test` runner |
 | `npm run check` | Syntax check of the entry points |
 | `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
@@ -187,7 +195,7 @@ Requires Windows and Node.js 22 or later.
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
 
-To build the Windows ZIP and installer, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies. The installer (`scripts/installer/Setup.cs`) is compiled with the C# compiler included in Windows' .NET Framework 4, so no extra build tools are needed.
+To build the Windows ZIP and installer, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies. The script downloads the Microsoft WebView2 SDK package at a pinned version and checks its SHA-256 hash and Microsoft signature (or pass `-WebView2Package <file.nupkg>`). The desktop app (`scripts/desktop/InboxPilot.cs`) and the installer (`scripts/installer/Setup.cs`) are compiled with the C# compiler included in Windows' .NET Framework 4, so no extra build tools are needed.
 
 <details>
 <summary><b>Project structure</b></summary>
@@ -210,10 +218,12 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing in a bounded subprocess. |
 | `src/store.mjs` | Encrypted local storage (AES-GCM, key protected by DPAPI). |
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
+| `src/instance.mjs` | Finds the service already running for a data folder (`service.json`), so a second start reuses it. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |
 | `public/` | Page layout, styles, workspace UI (`app.js`) and automation UI (`automation-ui.js`). |
 | `test/` | Unit tests, one file per module. |
-| `scripts/` | Smoke tests and the Windows packaging script. |
+| `scripts/` | Smoke tests, the Windows packaging script, the desktop app (`desktop/`) and the installer (`installer/`). |
+| `site/` | The download page, published to GitHub Pages by `.github/workflows/pages.yml`. It reads the latest release when it loads, so releases need no page update. |
 | `docs/` | Brand guidelines, design notes and the architecture roadmap. |
 
 </details>

@@ -17,6 +17,16 @@ test('OAuth uses state and PKCE, rejects wrong state, and saves only granted sco
   assert.equal(createHash('sha256').update(exchanged.get('code_verifier')).digest('base64url'),auth.searchParams.get('code_challenge'));
   assert.equal(store.read().accounts[0].tokens.refresh_token,'refresh');assert.deepEqual(store.read().accounts[0].scopes,[SCOPES.read]);
 });
+test('sign-in started from the desktop app returns to it through an inboxpilot:// link',async t=>{
+  const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'sample.apps.googleusercontent.com',clientSecret:'secret'};});
+  const google=new GoogleClient(store,{fetchImpl:async url=>url.includes('/token')?json({access_token:'access',refresh_token:'refresh',expires_in:3600,scope:SCOPES.read}):json({emailAddress:'alex@example.com'})});t.after(()=>google.close());
+  const finish=async options=>{const auth=new URL((await google.beginAuth(options)).url);return fetch(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:'code'}));};
+  const desktop=await finish({returnToApp:true}),page=await desktop.text();
+  assert.equal(desktop.status,200);assert.match(page,/http-equiv="refresh" content="1;url=inboxpilot:\/\/connected"/);assert.match(page,/href="inboxpilot:\/\/connected"/);assert.match(page,/alex@example\.com is connected/);
+  assert.doesNotMatch(desktop.headers.get('content-security-policy'),/script-src/);
+  const browser=await (await finish({})).text();
+  assert.doesNotMatch(browser,/inboxpilot:\/\//);assert.match(browser,/page updates by itself/);
+});
 test('simultaneous requests share a token refresh',async()=>{
   const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'id',clientSecret:'secret'};state.accounts=[{id:'account',tokens:{refresh_token:'refresh',expiresAt:0}}];});let count=0;
   const google=new GoogleClient(store,{fetchImpl:async()=>{count++;return json({access_token:'new',expires_in:3600});}});

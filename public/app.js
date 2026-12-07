@@ -1,5 +1,11 @@
 const $ = id => document.getElementById(id);
 let token = '', status = null, selected = '', activeController = null, lastResult = null;
+// Set when the page runs inside the InboxPilot desktop app (its WebView2 window) rather than a browser tab.
+const desktopHost = window.chrome?.webview || null;
+// Asks the desktop window to come to the front, for example once Google sign-in in the browser has finished.
+function bringAppToFront() { try { desktopHost?.postMessage('focus'); } catch { /* Not in the desktop app. */ } }
+// The desktop app says "activated" when it is opened again (from the Start menu, or the browser after sign-in).
+desktopHost?.addEventListener('message', event => { if (event.data === 'activated') document.dispatchEvent(new Event('app-activated')); });
 let preferred = '';
 try { preferred = localStorage.getItem('ollama-mail-model') || ''; } catch { /* Private browsing may disable storage. */ }
 const tasks = { summarize: 'Summarize email', extract: 'Extract job details', draft: 'Draft a reply' };
@@ -68,7 +74,7 @@ async function api(endpoint, body, signal) {
 }
 function friendlyError(error) {
   if (error.name === 'AbortError') return 'Cancelled. Your source text is still here.';
-  if (error instanceof TypeError) return 'The local service is unavailable. Keep the launcher open, then refresh this page.';
+  if (error instanceof TypeError) return desktopHost ? 'InboxPilot lost its connection to its local service. Close InboxPilot and open it again.' : 'The local service is unavailable. Keep the launcher open, then refresh this page.';
   return error.message;
 }
 function showView(view) {
@@ -283,7 +289,7 @@ $('copy').onclick = async () => {
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([textResult()], { type: 'text/plain;charset=utf-8' }));
   const a = document.createElement('a'); a.href = url; a.download = `inboxpilot-${lastResult.task}.txt`; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Text export created. Check your browser downloads.');
+  setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Text export created. Check your Downloads folder.');
 };
 // Update notice: the local service checks the public release page; the download itself opens in the browser.
 function renderUpdate(update) {
@@ -294,14 +300,14 @@ function renderUpdate(update) {
   const size = update.size ? ` (${Math.round(update.size / 1024 ** 2)} MB)` : '';
   $('update-copy').textContent = update.kind === 'installer'
     ? `You have version ${update.current}. Download the installer${size} and open it. It closes InboxPilot, installs the new version and keeps your profile, resumes, accounts and Start with Windows setting. If Windows says it protected your PC, choose More info, then Run anyway.`
-    : `You have version ${update.current}. Download the new ZIP${size}, close the InboxPilot launcher window, extract the ZIP to a new folder and double-click Start InboxPilot.cmd there. Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
+    : `You have version ${update.current}. Download the new ZIP${size}, close InboxPilot, extract the ZIP to a new folder and open InboxPilot.exe there (Start InboxPilot.cmd in versions before 0.3.0). Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
   $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl; bar.hidden = false;
 }
 async function loadUpdate() { try { renderUpdate(await api('/api/update')); } catch {} }
 $('update-later').onclick = () => { localStorage.setItem('inboxpilot-update-later', $('update-bar').dataset.version || ''); $('update-bar').hidden = true; };
 $('update-download').onclick = () => notify($('update-download').dataset.kind === 'installer'
   ? 'Your browser is downloading the update. When it finishes, open the installer from your Downloads.'
-  : 'Your browser is downloading the update. When it finishes, extract the ZIP and start the new Start InboxPilot.cmd.');
+  : 'Your browser is downloading the update. When it finishes, extract the ZIP and open InboxPilot.exe in the new folder.');
 $('check-updates').onclick = async function () {
   this.disabled = true;
   try { const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update); notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. Use Download update above.` : `You have the latest version (${update.current}).`), !!update.error); }

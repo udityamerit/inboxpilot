@@ -5,7 +5,10 @@
 // uninstaller (uninstall.exe) as resources; the uninstaller is the same program built without them.
 // Everything installs for the current Windows account only, so no administrator rights are needed.
 // Personal data (profile, resumes, drafts, settings) lives in %APPDATA%\OllamaMail: setup never touches it,
-// and the uninstaller deletes it only when the person ticks the box and confirms.
+// and the uninstaller deletes it only when the person ticks the box and confirms. The desktop app's window data
+// (WebView2 cache, window position, logs) is in %LOCALAPPDATA%\InboxPilot and is removed with the app.
+// Shortcuts open InboxPilot.exe, the desktop app (scripts\desktop\InboxPilot.cs); setup also registers inboxpilot:// links,
+// which bring the app back after Google sign-in in the browser.
 //
 // Command line, for scripted installs and tests:
 //   setup         /S  silent    /D=<folder>  install folder    /NODESKTOP  no desktop shortcut    /LAUNCH  open after a silent install
@@ -72,6 +75,9 @@ namespace InboxPilotSetup
     {
         public const string Name = "InboxPilot";
         public const string LauncherName = "Start InboxPilot.cmd";
+        public const string DesktopName = "InboxPilot.exe";
+        public const string LinkKey = @"Software\Classes\inboxpilot";
+        public const string SettingsKey = @"Software\InboxPilot";
         public const string UninstallerName = "Uninstall InboxPilot.exe";
         public const string IconName = "InboxPilot.ico";
         public const string MarkerName = ".inboxpilot-install";
@@ -99,6 +105,19 @@ namespace InboxPilotSetup
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OllamaMail"); }
         }
 
+        // The desktop app's window data: WebView2 cache and storage, and its service log.
+        public static string WindowDataFolder
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name); }
+        }
+
+        // What the shortcuts open: the desktop app, or the launcher in copies from before 0.3.0.
+        public static string Entry(string folder)
+        {
+            var desktop = Path.Combine(folder, DesktopName);
+            return File.Exists(desktop) ? desktop : Path.Combine(folder, LauncherName);
+        }
+
         // Any copy of the app, including a portable ZIP folder: used only to find running copies to close.
         public static bool IsPackageFolder(string folder)
         {
@@ -115,7 +134,7 @@ namespace InboxPilotSetup
         public static bool IsInstalledCopy(string folder)
         {
             return IsPackageFolder(folder)
-                && File.Exists(Path.Combine(folder, LauncherName))
+                && (File.Exists(Path.Combine(folder, DesktopName)) || File.Exists(Path.Combine(folder, LauncherName)))
                 && File.Exists(Path.Combine(folder, MarkerName))
                 && !Directory.Exists(Path.Combine(folder, ".git"));
         }
@@ -164,7 +183,7 @@ namespace InboxPilotSetup
 
         public static void Launch(string folder)
         {
-            Process.Start(new ProcessStartInfo(Path.Combine(folder, LauncherName)) { WorkingDirectory = folder, UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(Entry(folder)) { WorkingDirectory = folder, UseShellExecute = true });
         }
 
         public static bool TryDelete(string path)
@@ -193,25 +212,45 @@ namespace InboxPilotSetup
         }
     }
 
-    // InboxPilot runs as the bundled runtime\node.exe. When opened from its launcher, a cmd.exe window is its parent.
+    // InboxPilot's service runs as the bundled runtime\node.exe. The desktop app (InboxPilot.exe) starts it and stops it
+    // when it closes; copies before 0.3.0 were opened from a launcher, whose cmd.exe window is then the parent.
     static class RunningCopies
     {
+        // Services: { process ID, parent process ID }.
         public static List<int[]> Find(string onlyFolder)
+        {
+            return Search("node.exe", executable =>
+            {
+                var runtime = Path.GetDirectoryName(executable);
+                return string.Equals(Path.GetFileName(runtime), "runtime", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(runtime) : null;
+            }, onlyFolder);
+        }
+
+        // Desktop app windows: { process ID, parent process ID }.
+        public static List<int[]> FindApps(string onlyFolder)
+        {
+            return Search(App.DesktopName, Path.GetDirectoryName, onlyFolder);
+        }
+
+        public static bool Any()
+        {
+            return FindApps(null).Count > 0 || Find(null).Count > 0;
+        }
+
+        static List<int[]> Search(string name, Func<string, string> packageFolder, string onlyFolder)
         {
             var found = new List<int[]>();
             try
             {
-                using (var searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process WHERE Name = 'node.exe'"))
+                using (var searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process WHERE Name = '" + name + "'"))
                 using (var results = searcher.Get())
                 {
                     foreach (ManagementObject process in results)
                     {
                         var executable = process["ExecutablePath"] as string;
                         if (string.IsNullOrEmpty(executable)) continue;
-                        var runtime = Path.GetDirectoryName(executable);
-                        if (!string.Equals(Path.GetFileName(runtime), "runtime", StringComparison.OrdinalIgnoreCase)) continue;
-                        var folder = Path.GetDirectoryName(runtime);
-                        if (!App.IsPackageFolder(folder)) continue;
+                        var folder = packageFolder(executable);
+                        if (folder == null || !App.IsPackageFolder(folder)) continue;
                         if (onlyFolder != null && !App.SamePath(folder, onlyFolder)) continue;
                         found.Add(new[] { Convert.ToInt32(process["ProcessId"]), Convert.ToInt32(process["ParentProcessId"]) });
                     }
@@ -221,9 +260,14 @@ namespace InboxPilotSetup
             return found;
         }
 
-        public static void Stop(List<int[]> copies)
+        // Closes the desktop app first: its service then saves its work and exits by itself. Services still running after
+        // a few seconds, and services opened from a launcher, are ended.
+        public static void Stop(string onlyFolder)
         {
-            foreach (var copy in copies)
+            var apps = FindApps(onlyFolder);
+            foreach (var app in apps) Kill(app[0]);
+            for (int wait = 0; apps.Count > 0 && wait < 30 && Find(onlyFolder).Count > 0; wait++) Thread.Sleep(250);
+            foreach (var copy in Find(onlyFolder))
             {
                 // Close the launcher window first, so it does not stop at "Press any key" when the app exits.
                 if (IsLauncher(copy[1])) Kill(copy[1]);
@@ -285,7 +329,7 @@ namespace InboxPilotSetup
             try
             {
                 dynamic link = shell.CreateShortcut(path);
-                link.TargetPath = Path.Combine(folder, App.LauncherName);
+                link.TargetPath = App.Entry(folder);
                 link.WorkingDirectory = folder;
                 link.IconLocation = Path.Combine(folder, App.IconName) + ",0";
                 link.Description = "Open InboxPilot";
@@ -308,7 +352,8 @@ namespace InboxPilotSetup
         }
     }
 
-    // The "Start with Windows" setting is a Task Scheduler task that runs the app's node.exe after sign-in.
+    // The "Start with Windows" setting is a Task Scheduler task that runs after sign-in: the desktop app in the background
+    // (InboxPilot.exe --background, a tray icon without a window), or the service itself in copies before 0.3.0.
     static class StartupTask
     {
         static dynamic RootFolder()
@@ -331,11 +376,20 @@ namespace InboxPilotSetup
             dynamic task = Find(folder);
             if (task == null) return false;
             dynamic definition = task.Definition;
+            var desktop = Path.Combine(installFolder, App.DesktopName);
             foreach (dynamic action in definition.Actions)
             {
                 if ((int)action.Type != 0) continue;
-                action.Path = Path.Combine(installFolder, "runtime", "node.exe");
-                action.Arguments = "\"" + Path.Combine(installFolder, "src", "server.mjs") + "\"";
+                if (File.Exists(desktop))
+                {
+                    action.Path = desktop;
+                    action.Arguments = "--background";
+                }
+                else
+                {
+                    action.Path = Path.Combine(installFolder, "runtime", "node.exe");
+                    action.Arguments = "\"" + Path.Combine(installFolder, "src", "server.mjs") + "\"";
+                }
                 action.WorkingDirectory = installFolder;
             }
             folder.RegisterTaskDefinition(App.TaskName, definition, 6, WindowsIdentity.GetCurrent().Name, null, 3);
@@ -359,6 +413,36 @@ namespace InboxPilotSetup
         }
     }
 
+    // inboxpilot:// links open the desktop app; the page shown after Google sign-in uses one to bring the app back.
+    static class Links
+    {
+        public static void Register(string folder)
+        {
+            var desktop = Path.Combine(folder, App.DesktopName);
+            if (!File.Exists(desktop)) return;
+            using (var root = Registry.CurrentUser.CreateSubKey(App.LinkKey))
+            {
+                root.SetValue("", "URL:InboxPilot");
+                root.SetValue("URL Protocol", "");
+                using (var icon = root.CreateSubKey("DefaultIcon")) icon.SetValue("", "\"" + desktop + "\",0");
+                using (var command = root.CreateSubKey(@"shell\open\command")) command.SetValue("", "\"" + desktop + "\" \"%1\"");
+            }
+        }
+
+        // Removes the link only when it opens this copy, so a portable copy that registered itself keeps working.
+        public static void RemoveIfInside(string folder)
+        {
+            using (var command = Registry.CurrentUser.OpenSubKey(App.LinkKey + @"\shell\open\command"))
+            {
+                var value = command == null ? null : command.GetValue("") as string;
+                var match = value == null ? null : Regex.Match(value, "^\"([^\"]+)\"");
+                if (match == null || !match.Success || !App.IsInside(match.Groups[1].Value, folder)) return;
+            }
+            Registry.CurrentUser.DeleteSubKeyTree(App.LinkKey, false);
+            Log.Write("Removed inboxpilot:// links");
+        }
+    }
+
     // The entry in Settings > Apps > Installed apps.
     static class Registration
     {
@@ -370,7 +454,7 @@ namespace InboxPilotSetup
                 key.SetValue("DisplayName", App.Name);
                 key.SetValue("DisplayVersion", App.Version);
                 key.SetValue("Publisher", App.Name);
-                key.SetValue("DisplayIcon", Path.Combine(folder, App.IconName));
+                key.SetValue("DisplayIcon", File.Exists(Path.Combine(folder, App.DesktopName)) ? Path.Combine(folder, App.DesktopName) + ",0" : Path.Combine(folder, App.IconName));
                 key.SetValue("InstallLocation", folder);
                 key.SetValue("UninstallString", "\"" + uninstaller + "\"");
                 key.SetValue("QuietUninstallString", "\"" + uninstaller + "\" /S");
@@ -412,7 +496,7 @@ namespace InboxPilotSetup
             Directory.CreateDirectory(parent);
 
             Progress(2, "Closing InboxPilot...");
-            RunningCopies.Stop(RunningCopies.Find(null));
+            RunningCopies.Stop(null);
 
             var suffix = Guid.NewGuid().ToString("N").Substring(0, 8);
             var staging = folder + ".installing-" + suffix;
@@ -436,6 +520,8 @@ namespace InboxPilotSetup
             if (DesktopShortcut) Shortcuts.Create(Shortcuts.Desktop, folder);
             long bytes = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
             Registration.Write(folder, bytes / 1024);
+            try { Links.Register(folder); }
+            catch (Exception error) { Log.Write("Could not register inboxpilot:// links: " + error.Message); }
             try
             {
                 if (StartupTask.Retarget(folder)) Log.Write("Start with Windows now opens " + folder);
@@ -475,7 +561,8 @@ namespace InboxPilotSetup
                     if (done % 40 == 0 || done == total) Progress(5 + (int)(80L * done / total), "Copying files... " + done + " of " + total);
                 }
             }
-            if (!App.IsPackageFolder(staging) || !File.Exists(Path.Combine(staging, "runtime", "node.exe"))) throw new InvalidDataException("The setup package is incomplete. Download it again.");
+            if (!App.IsPackageFolder(staging) || !File.Exists(Path.Combine(staging, "runtime", "node.exe")) || !File.Exists(Path.Combine(staging, App.DesktopName)))
+                throw new InvalidDataException("The setup package is incomplete. Download it again.");
         }
 
         static void Swap(string staging, string folder, string suffix)
@@ -523,7 +610,7 @@ namespace InboxPilotSetup
             Log.Write("Uninstalling InboxPilot from " + folder + (DeleteData ? " and deleting personal data" : ""));
 
             Progress(5, "Closing InboxPilot...");
-            RunningCopies.Stop(RunningCopies.Find(folder));
+            RunningCopies.Stop(folder);
 
             Progress(15, "Removing shortcuts...");
             Shortcuts.RemoveIfInside(Shortcuts.StartMenu, folder);
@@ -535,6 +622,8 @@ namespace InboxPilotSetup
                 Notes.Add("Remove the InboxPilot task in Task Scheduler if it is still listed.");
             }
             Registration.RemoveIfFor(folder);
+            try { Links.RemoveIfInside(folder); }
+            catch (Exception error) { Log.Write("Could not remove inboxpilot:// links: " + error.Message); }
 
             Progress(25, "Removing files...");
             var self = Assembly.GetExecutingAssembly().Location;
@@ -546,6 +635,15 @@ namespace InboxPilotSetup
                 Progress(25 + 65 * (index + 1) / Math.Max(1, entries.Count), "Removing files...");
             }
             if (failed > 0) Notes.Add("Some files are in use and were left in " + folder + ". Delete that folder after restarting Windows.");
+
+            // The desktop app's window cache, window position and logs. Only the app's own folder, recognised by its contents.
+            var windowData = App.WindowDataFolder;
+            if (Directory.Exists(Path.Combine(windowData, "WebView2")) || Directory.Exists(Path.Combine(windowData, "logs")))
+            {
+                if (App.TryDelete(windowData)) Log.Write("Removed window data in " + windowData);
+                else Log.Write("Could not remove window data in " + windowData);
+            }
+            try { Registry.CurrentUser.DeleteSubKeyTree(App.SettingsKey, false); } catch { }
 
             if (DeleteData)
             {
@@ -698,7 +796,7 @@ namespace InboxPilotSetup
                 var current = App.InstalledVersion(folder);
                 parts.Add("InboxPilot " + current + " in this folder will be " + (current == App.Version ? "reinstalled." : "updated."));
             }
-            if (RunningCopies.Find(null).Count > 0) parts.Add("InboxPilot is open; setup will close it first.");
+            if (RunningCopies.Any()) parts.Add("InboxPilot is open; setup will close it first.");
             parts.Add("Your profile, resumes, drafts and settings are kept.");
             notice.Text = string.Join(" ", parts);
         }

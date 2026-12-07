@@ -1,0 +1,48 @@
+# Publishes the download page in site/ to GitHub Pages (https://udityamerit.github.io/inboxpilot/).
+# The page holds no version numbers: it asks GitHub for the latest release of udityamerit/inboxpilot-releases when
+# it loads. latest.json, written here, answers instead when a visitor's network has used up GitHub's API limit; the
+# daily run, or `gh workflow run pages.yml` after publishing a release, keeps it current.
+name: Download page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Record the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api repos/udityamerit/inboxpilot-releases/releases/latest \
+              --jq '{tag_name, assets: [.assets[] | {name, size, browser_download_url}]}' > site/latest.json; then
+            echo '{}' > site/latest.json
+          fi
+          cat site/latest.json
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5

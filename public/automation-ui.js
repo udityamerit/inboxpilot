@@ -195,7 +195,28 @@ $('scan-now').onclick=function(){perform(this,()=>runScan($('scan-account').valu
 $('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resume-upload').files[0];if(!file)throw new Error('Choose a resume file first.');if(file.size>8*1024**2)throw new Error('Choose a file smaller than 8 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=65536)binary+=String.fromCharCode(...bytes.subarray(i,i+65536));await api('/api/resumes/upload',{name:file.name,data:btoa(binary),tags:$('resume-tags').value});$('resume-upload').value='';notify('Resume saved locally. Review and approve it before use.');});};
 $('save-profile').onclick=function(){perform(this,async()=>{const profile=Object.fromEntries(['name','email','identity','skills','projects','interests','persona'].map(key=>[key,$('profile-'+key).value]));await api('/api/profile',{...profile,confirmed:$('profile-confirmed').checked});notify('Confirmed profile saved.');});};
 $('save-oauth').onclick=function(){perform(this,async()=>{await api('/api/oauth/config',{clientId:$('oauth-client').value.trim(),clientSecret:$('oauth-secret').value.trim()});$('oauth-secret').value='';notify('Google app settings saved securely. Connect an account next.');});};
-$('connect-google').onclick=function(){perform(this,async()=>{const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Complete consent in your browser, then select Refresh accounts.');});};
+// Google sign-in happens in the browser (Google does not allow it inside apps). Until it finishes, check for the new
+// account every few seconds, then show it here and, in the desktop app, bring the InboxPilot window back to the front.
+let googleWatch=null,googleCheck=null;
+function stopGoogleWatch() {clearInterval(googleWatch);googleWatch=null;if(googleCheck)document.removeEventListener('app-activated',googleCheck);googleCheck=null;}
+function watchGoogleConnection() {
+  stopGoogleWatch();
+  const known=new Set((automationState?.accounts||[]).map(account=>account.id+'|'+account.connectedAt)),started=Date.now();
+  const check=async()=>{
+    if(Date.now()-started>10*60000){stopGoogleWatch();return;}
+    let state;try{state=await api('/api/automation/state');}catch{return;}
+    if(googleCheck!==check)return;
+    const added=state.accounts.find(account=>!known.has(account.id+'|'+account.connectedAt));
+    if(!added&&!state.authError)return;
+    stopGoogleWatch();automationState=state;renderAutomation();
+    if(added)notify(`Gmail connected: ${added.email}.`);else notify(state.authError,true);
+    bringAppToFront();
+  };
+  googleCheck=check;googleWatch=setInterval(check,2500);document.addEventListener('app-activated',check);
+}
+$('connect-google').onclick=function(){perform(this,async()=>{const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked,desktop:!!desktopHost});window.open(result.url,'_blank','noopener,noreferrer');watchGoogleConnection();notify(desktopHost?'Finish signing in to Google in your browser. InboxPilot comes back here when you are done.':'Finish signing in to Google in the new tab. This page updates when you are done.');});};
+// Opened again from the Start menu or the browser: show what changed while the window was in the background.
+document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});
 $('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};
 $('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
 $('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};

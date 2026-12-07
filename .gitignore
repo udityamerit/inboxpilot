@@ -3,3 +3,5 @@ dist/
 *.log
 .env
 test-results/
+# Written by the download page's deploy workflow.
+site/latest.json

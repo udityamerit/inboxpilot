@@ -6,6 +6,18 @@ import { hash, parseMessage } from './mail.mjs';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const escapeHtml = text => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+// The page Google sends the browser back to. Started from the desktop app, it hands control back to the app through the
+// inboxpilot:// link (the browser asks once whether to open InboxPilot); the app also notices the new account on its own.
+export function callbackPage({ ok, heading, detail, returnToApp }) {
+  const back = returnToApp ? `inboxpilot://${ok ? 'connected' : 'open'}` : '';
+  const next = returnToApp ? 'You can close this tab. InboxPilot opens again by itself; if it does not, use the button.' : 'You can close this tab. The InboxPilot page updates by itself.';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + `<title>${escapeHtml(heading)} · InboxPilot</title>${back ? `<meta http-equiv="refresh" content="1;url=${back}">` : ''}`
+    + '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f6f8;color:#173f50;font:16px/1.5 "Segoe UI",system-ui,sans-serif}'
+    + 'main{max-width:460px;margin:24px;padding:32px 36px;background:#fff;border:1px solid #d6e1e7;border-radius:12px}h1{margin:0 0 8px;font-size:22px}'
+    + 'p{margin:0 0 12px;color:#58707b}.bad{color:#9b2c2c}a{display:inline-block;margin-top:6px;padding:10px 17px;border-radius:7px;background:#173f50;color:#fff;font-weight:600;text-decoration:none}</style></head>'
+    + `<body><main><h1${ok ? '' : ' class="bad"'}>${escapeHtml(heading)}</h1><p>${escapeHtml(detail)}</p><p>${next}</p>${back ? `<a href="${back}">Open InboxPilot</a>` : ''}</main></body></html>`;
+}
 export const SCOPES = { read: 'https://www.googleapis.com/auth/gmail.readonly', send: 'https://www.googleapis.com/auth/gmail.send', calendar: 'https://www.googleapis.com/auth/calendar.events' };
 
 export class GoogleClient {
@@ -50,14 +62,16 @@ export class GoogleClient {
     if (response.status === 204) return {};
     return response.json();
   }
-  async beginAuth({ calendar = false, send = false } = {}) {
+  async beginAuth({ calendar = false, send = false, returnToApp = false } = {}) {
     const { oauth } = this.store.read();
     if (!oauth.clientId || !oauth.clientSecret) throw new AppError('OAUTH_SETUP', 'Save your Google Desktop OAuth client ID and secret first.');
+    // A new attempt starts clean, so the app can tell this attempt's failure from an earlier one.
+    this.lastAuthError = '';
     const state = randomBytes(32).toString('base64url'), verifier = randomBytes(48).toString('base64url');
     const scopes = [SCOPES.read, ...(send ? [SCOPES.send] : []), ...(calendar ? [SCOPES.calendar] : [])];
     let used = false, timer, redirect;
     const callback = http.createServer(async (req, res) => {
-      res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-store'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('Content-Security-Policy',"default-src 'none'");
+      res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-store'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'");
       try {
         const url = new URL(req.url, redirect);
         if (url.pathname !== '/callback' || used || url.searchParams.get('state') !== state || req.headers.host !== new URL(redirect).host) { res.writeHead(400); res.end('Invalid or expired connection attempt.'); return; }
@@ -84,11 +98,11 @@ export class GoogleClient {
           data.accounts = [...data.accounts.filter(item => item.id !== id), account];
         });
         this.lastAuthError = '';
-        res.end('<!doctype html><title>Gmail connected</title><h1>Gmail connected</h1><p>Return to InboxPilot and select Refresh accounts.</p>');
+        res.end(callbackPage({ ok: true, heading: 'Gmail connected', detail: `${profile.emailAddress} is connected to InboxPilot.`, returnToApp }));
       } catch (error) {
         const reason = error instanceof AppError ? error.message : 'Google returned an unexpected response.';
         this.lastAuthError = reason; console.error(`Gmail connection failed: ${reason}`);
-        res.writeHead(400); res.end(`<!doctype html><title>Connection failed</title><h1>Connection not completed</h1><p>${escapeHtml(reason)}</p><p>Return to InboxPilot, check your OAuth setup and permissions, then connect again.</p>`);
+        res.writeHead(400); res.end(callbackPage({ ok: false, heading: 'Connection not completed', detail: `${reason} Check your OAuth setup and permissions in InboxPilot, then connect again.`, returnToApp }));
       }
       finally { if (used) { clearTimeout(timer); callback.close(); this.pending.delete(callback); } }
     });

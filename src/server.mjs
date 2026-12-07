@@ -14,6 +14,7 @@ import { notifyWindows } from './windows.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
 import { UpdateChecker, VERSION } from './updates.mjs';
+import { dataIdFor, findRunning, writeServiceFile, removeServiceFile } from './instance.mjs';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
@@ -40,7 +41,7 @@ async function readJson(req,limit=40000) {
   catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null } = {}) {
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '' } = {}) {
   const token = randomBytes(32).toString('hex');
   let busy = false;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
@@ -70,7 +71,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         const body = await readFile(new URL(filename, publicDir));
         res.writeHead(200, { 'Content-Type': contentType }); res.end(body); return;
       }
-      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { token, version: VERSION });
+      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { app: 'InboxPilot', token, version: VERSION, ...(dataId ? { dataId } : {}) });
       if (url.pathname.startsWith('/api/')) {
         const supplied = Buffer.from(req.headers['x-app-token'] || '');
         const expected = Buffer.from(token);
@@ -127,7 +128,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       }
       json(404, { error: { code: 'NOT_FOUND', message: 'This page does not exist.' } });
     } catch (error) {
-      // Unexpected failures are printed in the launcher window so they can be reported; the page gets a plain message.
+      // Unexpected failures go to the service log (the launcher window, or the desktop app's service.log) so they can be reported; the page gets a plain message.
       if (!(error instanceof AppError)) console.error(`Unexpected error on ${String(req.url || '').split('?')[0]}:`, error);
       json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message: error instanceof AppError ? error.message : 'The local service encountered a problem. Try again.' } });
     }
@@ -138,36 +139,89 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   return server;
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
+function openInBrowser(url) {
+  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const child = spawn(command, [url], { stdio: 'ignore', windowsHide: true });
+  child.on('error', () => console.log(`Open ${url} in your browser.`));
+  child.unref();
+}
+
+function listen(server, port) {
+  return new Promise((resolve, reject) => {
+    const onError = error => { server.off('listening', onListening); reject(error); };
+    const onListening = () => { server.off('error', onError); resolve(); };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+// --desktop: started by InboxPilot.exe, which shows the app in its own window and stops this service by closing stdin.
+// --open: the browser launcher, used when the desktop app is not available; opens the app in the default browser.
+async function main() {
+  const desktop = process.argv.includes('--desktop'), open = !desktop && process.argv.includes('--open');
   // Keep the existing vault location so upgrades preserve profiles, resumes and pending sends.
+  const customData = !!(process.env.INBOXPILOT_DATA_DIR || process.env.OLLAMA_MAIL_DATA_DIR);
   const dataDirectory=process.env.INBOXPILOT_DATA_DIR||process.env.OLLAMA_MAIL_DATA_DIR||join(process.env.APPDATA||process.cwd(),'OllamaMail');
+  const fixedPort = !!process.env.PORT, port = Number(process.env.PORT || 3210);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
+  // A second start reuses the running service: the desktop app attaches to it and the browser launcher opens it.
+  const running = await findRunning(dataDirectory, { port, acceptLegacy: !customData });
+  if (running) {
+    console.log(`InboxPilot is already running at ${running.url}`);
+    if (open) openInBrowser(running.url);
+    return;
+  }
   const store=await EncryptedStore.open(dataDirectory);
   const cloud=new CloudProvider({store}),provider=new ModelRouter({local:new OllamaProvider(),cloud}),google=new GoogleClient(store),automation=new Automation({store,provider,google,cloud,notify:notifyWindows});
   // Update notices follow the person's Windows notification setting.
   const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve()});
-  const server = createApp({provider,automation,updates});
-  const port = Number(process.env.PORT || 3210);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
-  server.on('error', error => {
-    console.error(error.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close the other app or set PORT to another number.` : `Could not start the local service: ${error.code || 'unknown error'}`);
-    process.exitCode = 1;
-  });
-  server.listen(port, '127.0.0.1', async () => {
-    await automation.initialize();
-    const url = `http://127.0.0.1:${port}`;
-    console.log(`InboxPilot is running at ${url}\nKeep this window open or enable Start with Windows. Press Ctrl+C to stop.\nAutomation data is stored encrypted for this Windows account.`);
-    automation.start();
-    updates.start();
-    if (process.argv.includes('--open')) {
-      const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-      const child = spawn(command, [url], { stdio: 'ignore', windowsHide: true });
-      child.on('error', () => console.log(`Open ${url} in your browser.`));
-      child.unref();
+  const server = createApp({provider,automation,updates,dataId:dataIdFor(dataDirectory)});
+  try { await listen(server, port); }
+  catch (error) {
+    // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
+    if (error.code !== 'EADDRINUSE' || fixedPort) {
+      console.error(error.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close the other app or set PORT to another number.` : `Could not start the local service: ${error.code || 'unknown error'}`);
+      process.exitCode = 1;
+      return;
     }
-  });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+    console.log(`Port ${port} is used by another program, so InboxPilot is using a free port instead.`);
+    await listen(server, 0);
+  }
+  server.on('error', error => console.error(`Local service error: ${error.code || error.message}`));
+  await automation.initialize();
+  const actualPort = server.address().port, url = `http://127.0.0.1:${actualPort}`;
+  await writeServiceFile(dataDirectory, { pid: process.pid, port: actualPort, version: VERSION, url, startedAt: new Date().toISOString() });
+  console.log(`InboxPilot is running at ${url}`);
+  console.log(desktop ? 'Opened by the InboxPilot desktop app; closing the app stops this service unless it runs in the background.' : 'Keep this window open or enable Start with Windows. Press Ctrl+C to stop.');
+  console.log('Automation data is stored encrypted for this Windows account.');
+  automation.start();
+  updates.start();
+  if (open) openInBrowser(url);
+  let stopping = false;
+  const shutdown = () => {
+    if (stopping) return;
+    stopping = true;
     server.closeAllConnections();
     server.close();
+    removeServiceFile(dataDirectory);
+    // Normally the process ends by itself once open work finishes; this only covers a stuck request.
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, shutdown);
+  // The desktop app holds this pipe open while it runs. It closes when the app quits or crashes, so no service is left behind.
+  if (desktop) {
+    process.stdin.on('end', shutdown);
+    process.stdin.on('close', shutdown);
+    process.stdin.on('error', shutdown);
+    process.stdin.resume();
+  }
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  main().catch(error => {
+    console.error(error instanceof AppError ? error.message : error);
+    process.exitCode = 1;
   });
 }

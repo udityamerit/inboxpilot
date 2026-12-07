@@ -4,6 +4,26 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- **InboxPilot desktop app.** `InboxPilot.exe` opens InboxPilot in its own window, with its own taskbar button and icon, instead of a browser tab at `http://127.0.0.1:3210`. The local service runs hidden in the background and stops with the app. The window remembers its size and position.
+- Google sign-in opens in your default browser and then offers to open InboxPilot again. The app notices the new account by itself and comes to the front.
+- With **Start with Windows** on, InboxPilot starts as an icon in the notification area. Closing the window keeps it running there; **Quit InboxPilot** in the icon's menu stops it.
+- Links to other websites open in your default browser, never inside the app window.
+- **Download page** at <https://udityamerit.github.io/inboxpilot/>, with the latest installer, its checksum and an **Open InboxPilot** button that opens the installed app.
+
+### Changed
+
+- The installer, the Start menu and desktop shortcuts and **Start with Windows** open the desktop app. The portable ZIP includes `InboxPilot.exe`; `Start InboxPilot.cmd` now opens it.
+- Packages bundle the Microsoft WebView2 SDK files, a pinned version checked by hash and signature. The WebView2 Runtime itself comes with Windows.
+
+### Fixed
+
+- Opening InboxPilot a second time no longer fails with "port is busy". It brings the open window to the front, or reuses the service that is already running.
+- When another program uses port 3210, InboxPilot uses a free port instead of failing to start.
+
 ## [0.2.4] - 2026-12-07
 
 ### Fixed
@@ -83,6 +103,7 @@ First version in this repository.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
 [Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.3.0]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.0
 [0.2.4]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.4
 [0.2.3]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.3
 [0.2.2]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.2
