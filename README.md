@@ -18,13 +18,14 @@ and prepares the next step: a reminder, a calendar event or an application ready
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Privacy](https://img.shields.io/badge/privacy-local--first-2C8C83?style=flat-square)](#privacy-and-security)
+[![License](https://img.shields.io/badge/license-Apache%202.0-D22128?style=flat-square&logo=apache&logoColor=white)](LICENSE)
 
 [![Ollama](https://img.shields.io/badge/Ollama-local%20models-000000?style=flat-square&logo=ollama&logoColor=white)](https://ollama.com/)
 [![Gmail API](https://img.shields.io/badge/Gmail-API-EA4335?style=flat-square&logo=gmail&logoColor=white)](https://developers.google.com/gmail/api)
 [![Google Calendar](https://img.shields.io/badge/Google%20Calendar-API-4285F4?style=flat-square&logo=googlecalendar&logoColor=white)](https://developers.google.com/calendar)
 [![Free cloud models](https://img.shields.io/badge/cloud%20%28optional%29-OpenRouter%20%C2%B7%20Groq%20%C2%B7%20Gemini-6E56CF?style=flat-square)](#choose-a-model)
 
-[Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md)
+[Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md) · [License](#license)
 
 </div>
 
@@ -221,7 +222,9 @@ The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/bra
 
 ## License
 
-No open-source license has been published yet. Until one is added, all rights are reserved by the author.
+InboxPilot is open source under the [Apache License 2.0](LICENSE). You may use, modify and distribute it, including commercially, provided you keep the copyright and license notices and mark files you change. The license includes an express patent grant. It does not grant rights to the InboxPilot name or logo.
+
+Bundled third-party components, including the Node.js runtime and the document parsers, keep their own licenses. The Windows package lists them in `THIRD-PARTY-NOTICES.txt`.
 
 <div align="center">
 <br>
