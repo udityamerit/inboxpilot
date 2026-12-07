@@ -1,6 +1,6 @@
 {
   "name": "inboxpilot-local",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Local email workspace powered by any installed Ollama text model",

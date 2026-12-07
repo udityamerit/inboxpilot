@@ -4,6 +4,8 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
 ### Changed
 
 - **Google app setup** lists each step to create your own Google app, with links to the Google Cloud pages. The panel also explains Google's "hasn't verified this app" warning and the weekly reconnect while your Google app is in Testing. The website, README and release notes show the same steps.
@@ -107,6 +109,7 @@ First version in this repository.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
 [Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.3.1]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.1
 [0.3.0]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.0
 [0.2.4]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.4
 [0.2.3]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.3
