@@ -239,6 +239,14 @@ The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/bra
 > [!NOTE]
 > InboxPilot was previously called Ollama Mail. Existing data in `%APPDATA%\OllamaMail` is kept, and `OLLAMA_MAIL_DATA_DIR` still works alongside the preferred `INBOXPILOT_DATA_DIR`. If you enabled Windows startup in the old app, disable it there before switching folders, then enable it in InboxPilot.
 
+## Author
+
+InboxPilot is built by **Uditya Narayan Tiwari**, an AI/ML engineer (B.Tech CSE, AI & ML, VIT Bhopal) who works on generative AI and retrieval-augmented generation (RAG) and co-authored [RAGWire](https://github.com/laxmimerit/RAGWire) and [SQL Notebook Studio](https://github.com/laxmimerit/sql-notebook-studio).
+
+[Portfolio](https://udityanarayantiwari.netlify.app/) · [GitHub](https://github.com/udityamerit) · [LinkedIn](https://www.linkedin.com/in/uditya-narayan-tiwari-562332289/) · [Medium](https://udityanarayan.medium.com/) · [YouTube](https://www.youtube.com/@CODEFUSIONHINDI)
+
+Questions, ideas and bug reports are welcome in [Issues](https://github.com/udityamerit/inboxpilot/issues).
+
 ## License
 
 InboxPilot is open source under the [Apache License 2.0](LICENSE). You may use, modify and distribute it, including commercially, provided you keep the copyright and license notices and mark files you change. The license includes an express patent grant. It does not grant rights to the InboxPilot name or logo.
