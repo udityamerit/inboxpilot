@@ -1,106 +1,231 @@
-# InboxPilot — Windows automation preview 0.2.1
+<div align="center">
 
-A local Gmail assistant for students, employees and job seekers. Ollama is the runtime; Llama is one model family. The app discovers installed local text models across families, including Qwen, Gemma, Llama and Mistral. Optionally, save a free API key in **Model & setup** to choose from the ten strongest free cloud models; if one fails, the app switches to the next free model.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/logo-dark.svg">
+  <img src="public/logo.svg" alt="InboxPilot" width="380">
+</picture>
 
-## Start on Windows
+### Your inbox. A clear next step.
 
-1. Extract the entire Windows x64 ZIP to a permanent folder. Double-click **Start InboxPilot.cmd**. Node.js and document parsers are bundled; no npm install is needed.
-2. Open `http://127.0.0.1:3210`. Keep the launcher running. Closing the browser does not stop scans.
-3. In **Model & setup**, select and test an installed text model. The app detects Ollama and attempts to start it when installed but stopped. If missing, install it through the official **Get Ollama** link. Downloads start only when requested; existing model files are reused.
-4. In **Profile & resumes**, upload your resume, review its extracted text and approve the file. Extract your profile or enter your name, email, student/employee ID, skills, projects and interests. Check the facts and save.
-5. In **Accounts & schedules**, configure Google access and connect Gmail, as described below.
-6. Choose scan times, time zone, model, search scope and permissions. Save the schedule. Use **Scan now** for the first run.
-7. Choose **Start with Windows** to register a task for your Windows sign-in. Keep the installation in the same folder; disable startup before moving it and enable it again afterward.
+A local-first Gmail assistant for students, employees and job seekers.<br>
+InboxPilot reads your mail on your own computer, brings the important messages forward<br>
+and prepares the next step: a reminder, a calendar event or an application ready for your review.
 
-Scans run while Windows is awake and the local service is running. They cannot run while the computer is off. On resume, missed same-day scan slots are combined into a catch-up scan. New and recently changed mail is fetched with overlap and deduplicated. Each scan processes up to 50 messages; remaining pages continue on later ticks. Initial lookback is configurable from 1 to 90 days. This preview does not import unlimited historical mail or chat services.
+<br>
 
-Use 24-hour times: **00:00 means midnight; 12:00 means noon**. Multiple Gmail accounts retain separate scan progress and drafts. Leave the Gmail search scope empty to include mail outside the inbox (Spam and Trash remain excluded).
+[![Version](https://img.shields.io/badge/version-0.2.2-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/status-developer%20preview-2C8C83?style=flat-square)](#limits-and-known-gaps)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
+[![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Privacy](https://img.shields.io/badge/privacy-local--first-2C8C83?style=flat-square)](#privacy-and-security)
+
+[![Ollama](https://img.shields.io/badge/Ollama-local%20models-000000?style=flat-square&logo=ollama&logoColor=white)](https://ollama.com/)
+[![Gmail API](https://img.shields.io/badge/Gmail-API-EA4335?style=flat-square&logo=gmail&logoColor=white)](https://developers.google.com/gmail/api)
+[![Google Calendar](https://img.shields.io/badge/Google%20Calendar-API-4285F4?style=flat-square&logo=googlecalendar&logoColor=white)](https://developers.google.com/calendar)
+[![Free cloud models](https://img.shields.io/badge/cloud%20%28optional%29-OpenRouter%20%C2%B7%20Groq%20%C2%B7%20Gemini-6E56CF?style=flat-square)](#choose-a-model)
+
+[Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md)
+
+</div>
+
+---
+
+## Why InboxPilot
+
+Important messages such as interview invitations, test links, shortlists and job openings get lost among newsletters and job-board alerts. InboxPilot scans your Gmail on a schedule, matches every message against a profile you confirmed and surfaces only what needs you. Analysis runs on a local model through [Ollama](https://ollama.com/) by default, so your mail does not leave your computer unless you choose a cloud model.
+
+Nothing consequential happens on its own: calendar events and emails need permissions you grant, and every application draft waits for your approval.
+
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| **Smart triage** | Classifies jobs, interviews, tests, shortlists, webinars and general mail against your confirmed profile, and ranks importance. |
+| **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
+| **Reminders and Calendar** | Windows notifications for important mail and reminders before explicit events. Adds Google Calendar events once you grant permission. |
+| **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
+| **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, extracts your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
+| **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
+| **Scheduled scans** | Scans at the times you choose, catches up on missed slots after sleep and keeps separate progress for each Gmail account. |
+| **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    Gmail[("Gmail")] -- "read-only OAuth" --> Fetch["Fetch<br/>new and changed mail"]
+    Fetch --> Analyze["Analyze<br/>against your profile"]
+    Analyze --> Act["Act<br/>alerts, reminders, drafts"]
+    Act --> Approve{"Your<br/>approval"}
+    Approve --> Out["Gmail send<br/>Calendar event"]
+    Analyze <--> Local["Ollama<br/>on this computer"]
+    Analyze <-. "optional" .-> Cloud["Free cloud models<br/>OpenRouter · Groq · Gemini"]
+    Act --> Store[("Encrypted<br/>local state")]
+```
+
+1. **Fetch.** New and recently changed mail is fetched with overlap and deduplicated. Each scan handles up to 50 messages; remaining pages continue on the next tick.
+2. **Analyze.** The message, its attachments and your confirmed profile go to the selected model with a strict JSON schema. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
+3. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event or prepare a draft. Models never receive shell, filesystem or sending tools.
+
+## Quick start
+
+**Requirements:** Windows (x64), [Ollama](https://ollama.com/download) with at least one text model, or a free cloud API key, and a Google account.
+
+### Option A: packaged build
+
+1. Extract the entire Windows x64 ZIP to a permanent folder and double-click **Start InboxPilot.cmd**. Node.js and the document parsers are bundled, so no `npm install` is needed.
+2. Open <http://127.0.0.1:3210>. Keep the launcher running; closing the browser does not stop scans.
+
+### Option B: from source
+
+```powershell
+git clone https://github.com/udityamerit/inboxpilot.git
+cd inboxpilot
+npm ci
+npm start
+```
+
+### First run
+
+1. **Model & setup**: pick and test a model. InboxPilot detects Ollama and starts it if it is installed but stopped. Model downloads start only when you request them.
+2. **Profile & resumes**: upload a resume, review the extracted text and approve the file. Check your name, email, student or employee ID, skills, projects and interests, then save.
+3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose scan times, time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
+4. Optional: choose **Start with Windows** to scan whenever you are signed in.
+
+> [!TIP]
+> Times use the 24-hour clock: `00:00` is midnight and `12:00` is noon. Leave the Gmail search scope empty to include mail outside the inbox (Spam and Trash stay excluded). The initial lookback can be set from 1 to 90 days.
 
 ## Connect Gmail
 
-For this development preview, use your own Google Cloud project:
+This developer preview uses your own Google Cloud project:
 
-1. Enable Gmail API and, if wanted, Google Calendar API.
-2. Configure the OAuth consent screen and add your account as a test user when using testing mode.
-3. Create an OAuth client of type **Desktop app**. Enter its client ID and client secret in the app's Google app setup panel. Do not paste credentials into a public issue or chat.
-4. Choose whether to grant Calendar creation and email sending, then connect an account. Complete Google's consent screen and return to **Refresh accounts**.
+1. Enable the **Gmail API** and, if you want calendar events, the **Google Calendar API**.
+2. Configure the OAuth consent screen. In testing mode, add your account as a test user.
+3. Create an OAuth client of type **Desktop app** and enter its client ID and secret in the app's **Google app setup** panel.
+4. Choose whether to grant Calendar creation and email sending, connect an account, complete Google's consent screen and return to **Refresh accounts**.
 
-The desktop flow uses a temporary loopback callback, state and PKCE. Tokens are stored encrypted for the Windows account. A revoked or expired grant requires reconnecting. Public distribution still needs maintained OAuth configuration and any applicable Google verification; this ZIP is not a certified public release. See [Google's desktop OAuth documentation](https://developers.google.com/identity/protocols/oauth2/native-app).
+The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
 
-## Daily assistant
+> [!CAUTION]
+> Never paste OAuth client secrets or API keys into a public issue or chat. Enter them only in the app.
 
-- Classifies jobs, interviews, tests, shortlists, webinars and general messages using your confirmed profile. Importance is an estimate; open the source email to verify consequential details.
-- Reads text PDFs, DOCX, XLSX, CSV and plain text attachments. Finds exact student/employee IDs and email addresses; name-only matches are marked possible.
-- Reads PNG/JPEG and scanned PDFs with an installed local vision model. OCR results are possible matches, not verified identity matches. Scanned PDF OCR covers at most the first three pages.
-- Shows Windows notifications for important messages and reminders before explicit events. Focus Assist, notification settings and a sleeping computer can affect delivery.
-- Can add Calendar events after permission. Automatic dates require a supported UTC calendar invitation or explicit ISO timestamps with offsets. Ambiguous dates, recurring invitations, time-zone-only invitations and cancellations need review.
-- Prepares recruiter application drafts when the source requests an application/resume. Review the account, recipient, message and attachment before **Approve & send now**.
-- Optional automatic sending requires exact recruiter addresses, an approved resume, a confirmed profile and your approved template. It uses that template rather than unreviewed generated prose. Changed rules or files invalidate prior approval. Uncertain Gmail sends are held for Sent-mail reconciliation, never blindly retried.
+## Choose a model
 
-Model quality varies. Run the readiness test for your model. All local completion models are selectable; embedding-only and cloud-backed entries are visibly excluded. Memory guidance is an estimate. Models do not receive shell, filesystem or sending tools; application code enforces actions separately.
+| | Local (Ollama) | Free cloud |
+| --- | --- | --- |
+| **Where your mail goes** | Stays on your computer | Sent to the provider you chose |
+| **Models** | Any installed text model. Embedding-only models are excluded. | The ten strongest free models of each connected provider |
+| **Limits** | Your hardware | Daily quotas set by the provider |
+| **Fallback** | Choose another model | Next free model, then the next provider |
 
-## Resume library and Overleaf
+Free quotas are small. A free OpenRouter key allows about 50 requests a day, roughly 25 to 50 emails. When a quota runs out, the scan stops cleanly and resumes after the reset. For daily scanning, add a free Groq key as well (about 1,000 requests a day per model) or use a local model. Model quality varies, so run the readiness test in **Model & setup** before relying on a model.
 
-The library holds multiple PDF, DOCX, TXT or LaTeX files: 8 MB per file and 100 MB total raw-file allowance. Parsed text, base64 encoding, summaries and encryption add disk overhead. New files start unapproved. Suggestions highlight verified skills and preserve original content; they do not invent credentials or promise a higher selection rate.
+## Application drafts and sending
 
-Approve a suggestion to export LaTeX, or choose **Keep existing resume**. The current approved resume remains in use until a new compiled PDF is imported, reviewed, approved and selected in your application rules.
+- Drafts are prepared only when an email asks for an application or resume and the job fits your profile.
+- Job boards, alert services and no-reply addresses are never used as recipients.
+- Letters exclude pay, duration, location and availability, and pass tone and link checks before sending.
+- **Approve & send now** shows the account, recipient, message and attachment for review first.
+- Optional automatic sending requires exact recruiter addresses, an approved resume, a confirmed profile and your approved template. Changing the rules or files invalidates earlier approval.
+- An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
 
-**Direct Overleaf browser editing is not implemented.** Save an authorized project link, download approved LaTeX, import it into Overleaf, compile and review the PDF, then upload that PDF. The app does not read your Chrome login session or modify an Overleaf account. See [Overleaf project downloads](https://docs.overleaf.com/managing-projects-and-files/downloading-a-project).
+## Resumes and Overleaf
 
-## Local data and limits
+The library holds multiple PDF, DOCX, TXT or LaTeX files (8 MB per file, 100 MB in total). New files start unapproved. Suggestions highlight verified skills, put the skills a job asks for first and preserve your original content; they never invent credentials or promise a higher selection rate.
 
-Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity remain encrypted in `%APPDATA%\OllamaMail` for compatibility with the previous name. The InboxPilot rename preserves your existing data. AES-GCM protects state; Windows DPAPI protects its key. This directory is tied to your Windows account and is not a portable backup. Keep its files together. Deleting it removes local data and requires reconnecting accounts; it does not delete Gmail messages or exported resumes.
+Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your approved resume stays in use until a new compiled PDF is uploaded, approved and selected. Direct Overleaf editing is not implemented: download the LaTeX, import it into [Overleaf](https://docs.overleaf.com/managing-projects-and-files/downloading-a-project), compile, review and upload the PDF. InboxPilot never reads your browser session or changes your Overleaf account.
 
-The InboxPilot logo, favicon and brand guidelines are included in `public/` and `docs/brand.md`. If you previously enabled Windows startup, disable it in the old app before switching installation folders, then enable it in InboxPilot. The new startup registration replaces the legacy task.
+## Privacy and security
 
-The server binds only to loopback with Host/origin checks, an API token, no-store responses and a content security policy. This does not protect against malware running as your Windows user. Google receives authorized Gmail/Calendar operations; analysis uses local Ollama unless you choose a free cloud model, in which case that provider receives the text being analyzed. Exports, browser/OS storage and Ollama have their own storage behavior.
+- **Local by default.** The server binds only to `127.0.0.1` with Host and origin checks, an API token, `no-store` responses and a content security policy.
+- **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are encrypted with AES-GCM in `%APPDATA%\OllamaMail`; Windows DPAPI protects the key. The folder is tied to your Windows account and is not a portable backup.
+- **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
+- **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
+- **Untrusted input stays data.** Email content is never treated as instructions, and models never receive tools.
+- **Bounded parsing.** Attachments run in a separate process with a timeout and a capped JavaScript heap: six files per message, 8 MB per file and 120,000 extracted characters.
 
-Attachment processing is bounded to six files per message, 8 MB per file, 120,000 extracted characters and spreadsheet row/column limits. Failed/truncated parsing is shown for review. Parser processes have a timeout and bounded JavaScript heap; they are not an operating-system sandbox. Password-protected or unsupported files need a supported text export. Do not treat the assistant as proof every row/page was examined.
+These controls do not protect against malware running as your Windows user. Deleting the data folder removes local data and requires reconnecting accounts; it does not delete Gmail messages or exported resumes.
 
-The package is unsigned Windows x64 software, not a signed installer. Clean-machine certification, automatic updating, direct Overleaf automation, other mail providers and Bedrock are pending. Real Google consent, sending and Calendar insertion require live acceptance testing with an authorized account.
+## Limits and known gaps
+
+<details>
+<summary><b>What this preview does not do yet</b></summary>
+<br>
+
+- Scans run only while Windows is awake and the local service is running. Missed same-day slots are combined into one catch-up scan on resume.
+- Unlimited historical import and chat services are not supported.
+- Importance and OCR matches are estimates. Open the source email before acting on anything consequential. Name-only and OCR matches are marked as possible, not verified.
+- Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
+- Automatic calendar dates require a UTC calendar invitation or explicit ISO timestamps with offsets. Ambiguous dates, recurring invitations and cancellations need review.
+- Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
+- The package is unsigned Windows x64 software, not a signed installer. Clean-machine certification, automatic updates, direct Overleaf automation, other mail providers and Amazon Bedrock are pending.
+- Public distribution needs a maintained OAuth configuration and any applicable Google verification. Real consent, sending and Calendar insertion require live acceptance testing with an authorized account.
+
+</details>
 
 ## Development
 
-Requires Windows and Node.js 22+:
+Requires Windows and Node.js 22 or later.
 
-```powershell
-npm ci
-npm start
-npm test
-npm run check
-npm run test:automation
-```
-
-`test:automation` uses synthetic mail, real local Ollama and a simulated Google adapter; it sends no real emails. `test:live` checks the manual workspace against a running app. Set `MODEL` to select a model.
-
-In VS Code, open this folder (**File → Open Folder**). The Run and Debug panel has **Start InboxPilot** (runs the server at `http://127.0.0.1:3210`) and **Run tests**.
-
-## Code map
-
-The UI is buildless: the browser loads `public/` as-is, and the server is plain Node.js modules in `src/`.
-
-| File | What it does |
+| Command | Purpose |
 | --- | --- |
-| `src/server.mjs` | Entry point. Local HTTP server (loopback only), API routes, security headers, static UI. |
+| `npm start` | Runs the server at <http://127.0.0.1:3210> |
+| `npm test` | Unit tests with the built-in `node:test` runner |
+| `npm run check` | Syntax check of the entry points |
+| `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
+| `npm run test:live` | Checks the manual workspace against a running app. Set `MODEL` to choose a model. |
+
+In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
+
+To build the Windows ZIP, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies.
+
+<details>
+<summary><b>Project structure</b></summary>
+<br>
+
+The UI is buildless: the browser loads `public/` as-is, and the server is plain Node.js modules in `src/`. Every model, local or cloud, implements `generate({ model, messages, schema, signal })`.
+
+| File | Responsibility |
+| --- | --- |
+| `src/server.mjs` | Entry point. Loopback HTTP server, API routes, security headers and static UI. |
 | `src/automation-api.mjs` | API routes for accounts, schedules, drafts, rules and cloud API keys. |
 | `src/automation.mjs` | Scheduled Gmail scans, classification, reminders, drafts and sending rules. |
-| `src/workflows.mjs` | Manual workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
+| `src/workflows.mjs` | Workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
 | `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
-| `src/cloud.mjs` | Free cloud providers: lists the ten strongest free models and falls back to the next one on failure. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
-| `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored, professional application letters. |
-| `src/profile-extract.mjs` | Extracts profile facts (name, skills, projects) from an uploaded resume. |
+| `src/cloud.mjs` | Free cloud providers and fallback. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
+| `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored letters. |
+| `src/profile-extract.mjs` | Extracts profile facts from an uploaded resume. |
 | `src/google.mjs` | Google OAuth (PKCE), Gmail and Calendar calls. |
 | `src/mail.mjs` | Email parsing, MIME building, calendar-event and link extraction. |
-| `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing (PDF, DOCX, XLSX, CSV) in a bounded subprocess. |
-| `src/store.mjs` | Encrypted local storage (AES-GCM, key protected by Windows DPAPI). |
+| `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing in a bounded subprocess. |
+| `src/store.mjs` | Encrypted local storage (AES-GCM, key protected by DPAPI). |
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |
-| `public/index.html`, `public/style.css`, `public/automation.css` | Page layout and styles. |
-| `public/app.js` | Workspace UI: model picker, setup, profile and resumes. |
-| `public/automation-ui.js` | Accounts & schedules, drafts and free cloud model cards. |
-| `test/*.test.mjs` | Unit tests (`npm test`), one file per module. |
-| `scripts/` | Smoke tests against a running app and the Windows packaging script. |
+| `public/` | Page layout, styles, workspace UI (`app.js`) and automation UI (`automation-ui.js`). |
+| `test/` | Unit tests, one file per module. |
+| `scripts/` | Smoke tests and the Windows packaging script. |
+| `docs/` | Brand guidelines, design notes and the architecture roadmap. |
 
-Every model, local or cloud, implements `generate({model,messages,schema,signal})`.
+</details>
 
-Package with `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node, code and parser dependencies, but excludes user data, test fixtures and model weights. Third-party licenses accompany the runtime/dependencies.
+## Roadmap
+
+The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a signed installer with automatic updates, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
+
+## Brand
+
+The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/brand.md). Production assets live in [`public/`](public): `logo.svg` for light backgrounds, `logo-dark.svg` for dark backgrounds and `icon.svg` for favicons and app tiles.
+
+> [!NOTE]
+> InboxPilot was previously called Ollama Mail. Existing data in `%APPDATA%\OllamaMail` is kept, and `OLLAMA_MAIL_DATA_DIR` still works alongside the preferred `INBOXPILOT_DATA_DIR`. If you enabled Windows startup in the old app, disable it there before switching folders, then enable it in InboxPilot.
+
+## License
+
+No open-source license has been published yet. Until one is added, all rights are reserved by the author.
+
+<div align="center">
+<br>
+<img src="public/icon.svg" alt="" width="40">
+<br>
+<sub>InboxPilot · Your inbox. A clear next step.</sub>
+</div>
