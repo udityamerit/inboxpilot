@@ -57,11 +57,32 @@ async function copyText(text) {
     area.remove(); return copied;
   }
 }
-function notify(message, error = false) {
-  $('notification').textContent = message;
-  $('notification').classList.toggle('error', error);
-  $('notification').hidden = false;
+// Messages pop up over the page wherever you are scrolled, then fade away by themselves.
+// A short confirmation stays 1.5 seconds, a longer one long enough to read it, and an error 6 seconds or until closed.
+let notifyTimer = 0;
+function hideNotification() {
+  clearTimeout(notifyTimer);
+  const box = $('notification');
+  if (box.hidden) return;
+  box.classList.add('leaving');
+  notifyTimer = setTimeout(() => { box.hidden = true; box.classList.remove('leaving'); }, 180);
 }
+function scheduleNotificationHide(ms) { clearTimeout(notifyTimer); notifyTimer = setTimeout(hideNotification, ms); }
+function notify(message, error = false) {
+  const box = $('notification'), text = String(message || '');
+  clearTimeout(notifyTimer);
+  $('notification-text').textContent = text;
+  box.classList.toggle('error', error);
+  box.setAttribute('aria-live', error ? 'assertive' : 'polite');
+  box.classList.remove('leaving', 'shown'); box.hidden = false;
+  void box.offsetWidth; box.classList.add('shown');
+  box.dataset.duration = error ? 6000 : Math.min(5000, 1500 + Math.max(0, text.length - 60) * 35);
+  scheduleNotificationHide(+box.dataset.duration);
+}
+// Pointing at a message keeps it open; it leaves a moment after the pointer does.
+$('notification').addEventListener('mouseenter', () => clearTimeout(notifyTimer));
+$('notification').addEventListener('mouseleave', () => scheduleNotificationHide(1000));
+$('notification-close').addEventListener('click', hideNotification);
 async function api(endpoint, body, signal) {
   const response = await fetch(endpoint, {
     method: body === undefined ? 'GET' : 'POST',
