@@ -4,6 +4,12 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-07
+
+### Fixed
+
+- The sidebar shows the version that is running. Version 0.2.3 showed "v0.2.2".
+
 ## [0.2.3] - 2026-12-07
 
 ### Added
@@ -77,6 +83,7 @@ First version in this repository.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
 [Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.2.4]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.4
 [0.2.3]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.3
 [0.2.2]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.2.2
 [0.2.1]: https://github.com/udityamerit/inboxpilot/tree/b1e9448

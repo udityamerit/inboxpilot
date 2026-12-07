@@ -309,7 +309,7 @@ $('check-updates').onclick = async function () {
   finally { this.disabled = false; }
 };
 async function init() {
-  try { token = (await api('/api/session')).token; document.dispatchEvent(new Event('session-ready')); loadUpdate(); setTimeout(loadUpdate, 30000); setInterval(loadUpdate, 30 * 60000); await refresh(true); }
+  try { const session = await api('/api/session'); token = session.token; if (session.version) $('edition').textContent = `Automation preview · v${session.version}`; document.dispatchEvent(new Event('session-ready')); loadUpdate(); setTimeout(loadUpdate, 30000); setInterval(loadUpdate, 30 * 60000); await refresh(true); }
   catch (error) { $('status-label').textContent = 'Local service unavailable'; notify(friendlyError(error), true); }
 }
 init();
