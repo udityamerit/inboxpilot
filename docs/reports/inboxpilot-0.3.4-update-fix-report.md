@@ -89,6 +89,7 @@ This layer matters for computers that run 0.3.3 or older today. Their Ollama may
 | Setup swap, compiled from `Setup.cs` and run on scratch folders | 6 of 6 cases pass. A free folder is renamed in 9 ms. A folder in use, and an empty folder in use, get their contents replaced in about 1.5 s. With an old or a new file locked, with or without the folder in use, setup stops with its message, and both versions are exactly as before, with no leftover folder |
 | Desktop app 0.3.4, built and started from its package folder | The app and its service both run in the user folder. The window loads, the session reaches the window read-only, and the sidebar shows Version 0.3.4 |
 | Real update on the development PC, 0.3.3 to 0.3.4 | A program held the program folder, so the folder could not be renamed: the condition in which the 0.3.3 setup failed. The 0.3.4 setup installed in about 10 s and logged that the contents were replaced. The installed files match the release package file for file (3,605 files, plus setup's marker and uninstaller), and no old or staging folder was left |
+| Live update check against the published 0.3.4 release | Run as 0.3.3, the updater found 0.3.4 and chose the installer. The checksum and the release signature were valid, and the downloaded file is identical to the build. Run as 0.3.4, it offered nothing. With a different public key it refused the file (`UPDATE_SIGNATURE`) |
 
 ## 6. What remains
 
