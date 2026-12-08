@@ -3,6 +3,7 @@ import { note } from '../activity.mjs';
 import { Sealer, deriveKey } from './crypto.mjs';
 import { transaction } from './database.mjs';
 import { AuditLog } from '../security/audit-log.mjs';
+import { JobQueue } from './jobs.mjs';
 
 // The app's state, kept in SQLite. The rest of InboxPilot still reads and changes one state object (store.read() and
 // store.update()); this store decides where each part of it lives and writes only what changed:
@@ -93,6 +94,7 @@ export class SqliteStore extends MemoryStore {
     this.master = Buffer.from(master);
     this.secretSealers = new Map();
     this.auditLog = new AuditLog(db, master);
+    this.jobs = new JobQueue(db, new Sealer(deriveKey(master, 'jobs')));
     this.rows = new Map();
     try { this.load(); }
     catch (error) { this.close(); throw error; }
@@ -193,7 +195,7 @@ export class SqliteStore extends MemoryStore {
   close() {
     try { this.db.close(); } catch {}
     this.master.fill(0);
-    for (const sealer of [this.sealer, this.auditLog.sealer, ...this.secretSealers.values()]) sealer.key.fill(0);
+    for (const sealer of [this.sealer, this.auditLog.sealer, this.jobs.sealer, ...this.secretSealers.values()]) sealer.key.fill(0);
     this.auditLog.key.fill(0);
   }
 }

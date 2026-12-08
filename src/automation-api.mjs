@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
 import { note, settingsChanges, listText } from './activity.mjs';
+import { queueRevoke } from './background.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
 const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
@@ -40,7 +41,11 @@ export async function automationApi(path,input,engine) {
     const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
     // Google cancels InboxPilot's access first; the account is removed here either way.
     const revoked=await engine.google.revoke(account.tokens?.refresh_token);
-    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];note(state,'account',`${account.email} was disconnected and its emails and drafts removed from this computer. ${revoked?'Google cancelled InboxPilot\'s access.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`);});return {removed:true,revoked};
+    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});
+    // Only once the account is gone: a queued cancel for an account still connected would end its access.
+    const queued=!revoked&&queueRevoke(store,account);
+    await store.update(state=>note(state,'account',`${account.email} was disconnected and its emails and drafts removed from this computer. ${revoked?'Google cancelled InboxPilot\'s access.':queued?'Google could not be reached, so InboxPilot keeps trying to cancel its access in the background.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`));
+    return {removed:true,revoked,queued};
   }
   if(path==='/api/cloud/save') {
     const id=input.provider,provider=cloudProvider(id);if(!provider||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');

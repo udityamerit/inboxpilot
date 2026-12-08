@@ -9,6 +9,7 @@ import { protectText } from './store.mjs';
 import { dataFolders, openStore, openVault } from './db/open.mjs';
 import { DB_FILE } from './db/database.mjs';
 import { DataLock } from './security/lock.mjs';
+import { backgroundJobs } from './background.mjs';
 import { GoogleClient } from './google.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
@@ -256,11 +257,13 @@ async function main() {
         const automation = new Automation({ store, provider, google, cloud, notify: notifyWindows });
         await automation.initialize();
         automation.start();
+        const jobs = backgroundJobs({ store, google });
+        jobs.start();
         server?.attach({ automation, provider });
         if (store.migrated) console.log(`Your data moved to ${dataDirectory}. The old files are kept in ${store.migrated.backup}.`);
         return { store, automation, provider, close: async () => {
           server?.attach({ automation: null });
-          await automation.stop();
+          await Promise.all([automation.stop(), jobs.stop()]);
           google.close();
           await store.queue;
           store.close();
