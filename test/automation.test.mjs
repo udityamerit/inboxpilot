@@ -4,7 +4,7 @@ import { mkdtemp,readFile,rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryStore,EncryptedStore,initialState } from '../src/store.mjs';
-import { Automation,localClock,validateSettings,personalizedSender,quickSort,accountKind,triageEmails } from '../src/automation.mjs';
+import { Automation,localClock,validateSettings,personalizedSender,quickSort,accountKind,triageEmails,recruiterAddresses,splitOpenings,labelOpenings,yourIds,mentionsId } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash,approvalHash,mimeMessage,calendarEvent,parseMessage,address } from '../src/mail.mjs';
@@ -16,7 +16,7 @@ const analysis={category:'job',importance:'high',summary:'Acme is hiring a Pytho
 function fixture({auto=false}={}) {
   const state=initialState();state.profile={name:'Alex Example',email:'alex@example.com',identity:'STU001',persona:'student',skills:'Python, SQL',projects:'Built a reporting tool.',interests:'Developer roles',confirmed:true};
   state.settings={...state.settings,scanMode:'all',enabled:true,model:'custom:local',autoSend:auto,allowedRecruiters:auto?['recruiter@example.com']:[],resumeId:'r1',notifications:false};
-  state.accounts=[{id:'a1',email:'alex@example.com',enabled:true,scopes:Object.values(SCOPES),tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}}];
+  state.accounts=[{id:'a1',email:'alex@gmail.com',enabled:true,scopes:Object.values(SCOPES),tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}}];
   const bytes=Buffer.from('Alex Example\nPython, SQL\nBuilt a reporting tool.');
   state.attachments=[{id:'r1',name:'resume.txt',mimeType:'text/plain',data:bytes.toString('base64'),size:bytes.length,text:bytes.toString(),sha256:hash(bytes),approved:true,tags:'Python'}];
   const store=new MemoryStore(state),calls={list:0,send:0,calendar:0};
@@ -45,7 +45,7 @@ test('validates schedule, timezone and unattended send permissions',()=>{
   assert.throws(()=>validateSettings({lookbackDays:0},settings),/whole number of days from 1 to 90/);
 });
 test('the same message ID is isolated across connected accounts',async()=>{
-  const {engine,store}=fixture();await store.update(state=>state.accounts.push({...state.accounts[0],id:'a2',email:'other@example.com'}));
+  const {engine,store}=fixture();await store.update(state=>state.accounts.push({...state.accounts[0],id:'a2',email:'other@gmail.com'}));
   await engine.scan('a1');await engine.scan('a2');assert.equal(store.read().alerts.length,2);assert.equal(store.read().drafts.length,2);
 });
 test('unapproved automatic recipients never send; approved rule sends once',async()=>{
@@ -318,4 +318,142 @@ test('sorting sends at most 25 emails per model call and ignores numbers that ar
   let attempts=0;
   await assert.rejects(triageEmails({generate:async()=>{attempts++;return {text:'{"wrong":true}'};}},'m',summaries.slice(0,2),{},'personal'),{code:'TRIAGE_INVALID'});
   assert.equal(attempts,2,'one correction attempt, then it gives up');
+});
+
+// Lists of openings, such as a placement office's "God bless you" emails: one opening per recruiter address.
+const bold=text=>[...text].map(c=>/[A-Z]/.test(c)?String.fromCodePoint(0x1D5D4+c.charCodeAt(0)-65):/[a-z]/.test(c)?String.fromCodePoint(0x1D5EE+c.charCodeAt(0)-97):c).join('');
+const digest=['Dear students, God bless you. New openings are below.',
+  `${bold('We are hiring')}: ${bold('Data Science Intern')} at Nimbus Analytics. Skills: Python, SQL, pandas. Send your resume to talent@nimbus.example`,
+  'Sales Associate at ShopKart, Indore. Mail your CV to hr@shopkart.example',
+  'Apply at: jobs.ml@orbit.example. ML Engineer Intern at Orbit Labs; PyTorch required. Questions about the drive go to placementoffice@uni.ac.in. Share your resume at jobs.ml@orbit.example with the subject "ML Intern".',
+  'Regards, Placement Office | https://www.linkedin.com/safety/go/?url=mailto%3Ahidden@evil.example | no-reply@alerts.example | jobs@naukri.com'].join('\n\n');
+const labels={'talent@nimbus.example':{company:'Nimbus Analytics',role:'Data Science Intern',skills:['Python','SQL'],applyByEmail:true,fit:'strong'},'hr@shopkart.example':{company:'ShopKart',role:'Sales Associate',skills:[],applyByEmail:true,fit:'none'},'jobs.ml@orbit.example':{company:'Orbit Labs',role:'ML Engineer Intern',skills:['PyTorch'],applyByEmail:true,fit:'some'}};
+const labelReply=request=>({text:JSON.stringify({openings:JSON.parse(request.messages[1].content).parts.map(part=>({number:part.number,...labels[part.applyTo]}))})});
+test('recruiter addresses leave out your own, your university\'s, automated, job-board and link addresses',()=>{
+  const accounts=[{email:'alex@gmail.com'},{email:'alex.23@uni.ac.in'}];
+  assert.deepEqual(recruiterAddresses(digest+'\nalex@gmail.com dean@cse.uni.ac.in',accounts,{email:'alex@gmail.com'}),['talent@nimbus.example','hr@shopkart.example','jobs.ml@orbit.example']);
+  assert.deepEqual(recruiterAddresses('We will start in 5 mins. placementoffice@uni.ac.in',accounts),[],'a meeting notice from the placement office has no recruiter');
+  assert.deepEqual(recruiterAddresses('Write to me at prof.lee@gmail.com',accounts),['prof.lee@gmail.com']);
+});
+test('a list of openings is split at each recruiter address, each part ending with its own post',()=>{
+  const parts=splitOpenings(digest,['talent@nimbus.example','hr@shopkart.example','jobs.ml@orbit.example']);
+  assert.deepEqual(parts.map(part=>part.email),['talent@nimbus.example','hr@shopkart.example','jobs.ml@orbit.example']);
+  assert.match(parts[0].text,/Nimbus Analytics/);assert.doesNotMatch(parts[0].text.split('talent@nimbus.example')[0],/ShopKart/);
+  assert.match(parts[1].text,/ShopKart/);assert.doesNotMatch(parts[1].text,/Nimbus/);
+  assert.match(parts[2].text,/Orbit Labs[^]*subject "ML Intern"/,'a post that names its address twice keeps its whole text');
+  assert.doesNotMatch(parts.map(part=>part.text).join('\n'),/linkedin\.com/,'links are left out');
+  const wrapped=['SDE Intern at Hostly. Mail your CV to ravi@hostly.example (mention the role and','your preferred city) or DM me. Either way, my assistant replies.',
+    'SOC Analyst Intern at Redpine. Send your resume to hr@redpine.example We are Hiring: Embedded','Developer at Bluegate. Python and C. Send your CV to: mira@bluegate.example',
+    'DevOps Fresher at Nimbletree. Share your resume with anu@nimbletree.example','📧 jo@nimbletree.example with the subject line:','Application – DevOps Fresher. 🚀 Next post'].join('\n');
+  const split=splitOpenings(wrapped,['ravi@hostly.example','hr@redpine.example','mira@bluegate.example','anu@nimbletree.example','jo@nimbletree.example']);
+  assert.deepEqual(split.map(part=>[part.email,part.also]),[['ravi@hostly.example',[]],['hr@redpine.example',[]],['mira@bluegate.example',[]],['anu@nimbletree.example',['jo@nimbletree.example']]],'a second address of a post joins it');
+  assert.match(split[0].text,/\(mention the role and\nyour preferred city\)$/,'a request that goes on after the address stays with its post, across a wrapped line');
+  assert.match(split[1].text,/hr@redpine\.example$/,'the next post starts right after the address');
+  assert.match(split[2].text,/^We are Hiring: Embedded\nDeveloper at Bluegate/);
+  assert.match(split[3].text,/subject line:\nApplication – DevOps Fresher\.$/,'a subject given on the next line is kept');
+});
+test('opening labels keep only companies and roles the post contains, even in styled letters',async()=>{
+  const parts=splitOpenings(digest,['talent@nimbus.example','hr@shopkart.example','jobs.ml@orbit.example']);
+  const requests=[];
+  const provider={generate:async request=>{requests.push(request);const asked=JSON.parse(request.messages[1].content).parts;return {text:JSON.stringify({openings:asked.filter(part=>part.applyTo!=='hr@shopkart.example').map(part=>({number:part.number,...labels[part.applyTo],...(part.applyTo==='jobs.ml@orbit.example'?{company:'Invented Corp'}:{})}))})};}};
+  const openings=await labelOpenings(provider,'m',parts,{persona:'student',skills:'Python',interests:'ML'});
+  assert.deepEqual(openings.map(opening=>[opening.recruiterEmail,opening.company,opening.role,opening.fit]),[['talent@nimbus.example','Nimbus Analytics','Data Science Intern','strong'],['hr@shopkart.example','','','none'],['jobs.ml@orbit.example','','ML Engineer Intern','some']]);
+  assert.equal(requests.length,1,'up to four posts per model call');
+  const many=Array.from({length:9},(_,index)=>({email:`r${index}@co.example`,text:`Role ${index}. Mail r${index}@co.example`}));let calls=0;
+  await labelOpenings({generate:async()=>{calls++;return {text:'{"openings":[]}'};}},'m',many,{});assert.equal(calls,3);
+});
+function placementFixture() {
+  const f=fixture();f.calls.letters=[];f.calls.alertsAtLetter=[];
+  f.store.data.settings.scanMode='important';
+  f.store.data.accounts.push({id:'u1',email:'alex.23bcs10042@uni.ac.in',enabled:true,scopes:[SCOPES.read],tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}});
+  const mails={d1:{subject:'God bless you',text:digest},meet:{subject:'God bless you meeting',text:'We will start in 5 mins. placementoffice@uni.ac.in'}};
+  f.google.listMessages=async()=>({messages:[{id:'d1'},{id:'meet'}]});
+  f.google.messageSummary=async(_account,id)=>({id,from:'Placement Office <placementoffice@uni.ac.in>',subject:mails[id].subject,snippet:mails[id].text.slice(0,100),labels:['INBOX']});
+  f.google.message=async(_account,id)=>({...structuredClone(message),id,threadId:'t-'+id,subject:mails[id].subject,from:'Placement Office <placementoffice@uni.ac.in>',replyTo:'placementoffice@uni.ac.in',text:mails[id].text});
+  f.provider.generate=async request=>{
+    const props=request.schema.properties;
+    if(props.important)return {text:'{"important":[1,2]}'};
+    if(props.openings)return labelReply(request);
+    if(props.category)return {text:JSON.stringify({...analysis,company:'',role:'',recruiterEmail:''})};
+    f.calls.letters.push(request);f.calls.alertsAtLetter.push(f.store.read().alerts.length);
+    return {text:JSON.stringify({subject:'Application for Data Science Intern',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'test'};
+  };
+  return f;
+}
+test('a placement office list of openings drafts posts that fit at least partly, from the personal Gmail, after the brief is filled',async()=>{
+  const {engine,store,calls}=placementFixture();
+  const result=await engine.scan('u1');
+  const state=store.read(),list=state.alerts.find(alert=>alert.messageId==='d1'),meeting=state.alerts.find(alert=>alert.messageId==='meet');
+  assert.deepEqual(list.openings.map(opening=>[opening.recruiterEmail,opening.fit]),[['talent@nimbus.example','strong'],['hr@shopkart.example','none'],['jobs.ml@orbit.example','some']]);
+  assert.equal(meeting.openings,undefined,'a meeting notice lists no openings');
+  assert.equal(state.drafts.length,2);assert.equal(result.drafted,2);
+  assert.deepEqual(state.drafts.map(draft=>draft.to).sort(),['jobs.ml@orbit.example','talent@nimbus.example'],'a post that does not fit is not drafted');
+  const draft=state.drafts.find(draft=>draft.to==='talent@nimbus.example');
+  assert.deepEqual([draft.to,draft.accountId,draft.threadId,draft.alertId],['talent@nimbus.example','a1','',list.id],'sent from the personal account as a new thread');
+  assert.equal(draft.reviewNotes.some(note=>/Send permission/.test(note)),false);
+  assert.deepEqual(calls.alertsAtLetter,[2,2],'the letters are written once both emails are on the brief');
+  const letter=JSON.stringify(calls.letters.find(request=>/Nimbus/.test(JSON.stringify(request.messages))).messages);
+  assert.match(letter,/Data Science Intern at Nimbus Analytics/);
+  assert.doesNotMatch(letter,/ShopKart|Orbit/,'the letter sees only its own post');
+});
+test('an opening can be drafted by hand, and a university account never sends',async()=>{
+  const {engine,store}=placementFixture();await engine.scan('u1');
+  const list=store.read().alerts.find(alert=>alert.messageId==='d1');
+  const draft=await automationApi('/api/drafts/create',{alertId:list.id,recruiterEmail:'hr@shopkart.example'},engine);
+  assert.deepEqual([draft.to,draft.accountId],['hr@shopkart.example','a1']);
+  await assert.rejects(automationApi('/api/drafts/create',{alertId:list.id,recruiterEmail:'nobody@else.example'},engine),{code:'OPENING_MISSING'});
+  await store.update(data=>{data.drafts[0].accountId='u1';});
+  const stored=store.read().drafts[0];
+  await assert.rejects(engine.sendDraft(stored.id,approvalHash(stored,store.read().attachments)),/personal Gmail, never from a university/);
+  const alone=placementFixture();await alone.store.update(data=>{data.accounts=data.accounts.filter(account=>account.id==='u1');});
+  await alone.engine.scan('u1');
+  assert.match(alone.store.read().drafts[0].reviewNotes.join(' '),/Connect your personal Gmail with Send permission/);
+});
+test('your ID comes from the profile or from the register number in a university address',()=>{
+  assert.deepEqual(yourIds({identity:'STU001'},[{email:'alex@gmail.com'},{email:'alex.23bcs10042@uni.ac.in'},{email:'dean@uni.ac.in'}]),['stu001','23bcs10042']);
+  assert.deepEqual(yourIds({identity:''},[{email:'alex.2023@uni.ac.in'},{email:'a1b2c3@gmail.com'}]),[],'a year alone or a personal address is not an ID');
+  assert.deepEqual(yourIds({identity:'STU001, P7X2K9QA; x'},[]),['stu001','p7x2k9qa'],'several IDs can be given, separated by commas');
+  assert.equal(mentionsId('Sl 4 | 23BCS10042 | Alex',['23bcs10042']),true);assert.equal(mentionsId('23BCS100420',['23bcs10042']),false);
+});
+test('in a university inbox, code decides from the email itself: openings or your name mean read, a list without you does not',async()=>{
+  const f=placementFixture();
+  const mails={
+    d1:{subject:'God bless you',text:digest},
+    meet:{subject:'God bless you meeting',text:'We will start in 5 mins. placementoffice@uni.ac.in'},
+    yours:{subject:'Congratulations!! Acme Dream Internship Selection List',text:'Dear students, the selected students are in the attached list.',attachments:[{id:'f1',name:'selected.csv',size:60},{id:'logo',name:'logo.png',size:4000}]},
+    number:{subject:'Gamma shortlisted students',text:'Dear students, the shortlisted students are in the attached list.',attachments:[{id:'f3',name:'shortlist.xlsx.csv',size:60}]},
+    others:{subject:'Congratulations!! Beta Dream Offer Selection List',text:'Dear students, the selected students are in the attached list.',attachments:[{id:'f2',name:'selected.csv',size:60}]},
+    scanned:{subject:'Congratulations!! Delta selection list',text:'Dear students, see the attached list.',attachments:[{id:'f4',name:'list.jpg',size:400000}]},
+  };
+  const files={f1:'Name,Register number\nSam Other,STU777\nAlex Example,STU001\n',f2:'Name,Register number\nSam Other,STU777\n',f3:'Register number,Branch\n23BCS10077,CSE\n23BCS10042,CSE\n'};
+  const fetched=[];
+  f.google.listMessages=async()=>({messages:Object.keys(mails).map(id=>({id}))});
+  f.google.messageSummary=async(_account,id)=>({id,from:'Placement Office <placementoffice@uni.ac.in>',subject:mails[id].subject,snippet:mails[id].text.slice(0,100),labels:['INBOX']});
+  f.google.message=async(_account,id)=>{fetched.push(id);return {...structuredClone(message),id,threadId:'t-'+id,subject:mails[id].subject,from:'Placement Office <placementoffice@uni.ac.in>',replyTo:'placementoffice@uni.ac.in',text:mails[id].text,attachments:mails[id].attachments||[]};};
+  f.google.attachment=async(_account,_message,id)=>Buffer.from(files[id]);
+  // The model picks only the other students' list and the scanned one.
+  const generate=f.provider.generate;
+  f.provider.generate=async request=>{
+    if(!request.schema.properties.important)return generate(request);
+    const lines=JSON.parse(request.messages[1].content).emails.split('\n');
+    return {text:JSON.stringify({important:lines.filter(line=>/Beta|Delta/.test(line)).map(line=>Number(line.split('.')[0]))})};
+  };
+  const result=await f.engine.scan('u1');
+  const state=f.store.read();
+  assert.deepEqual(state.alerts.map(alert=>alert.messageId).sort(),['d1','number','scanned','yours'],'openings and lists that name you are read, a scanned list is left to the model, a list without you is not read');
+  assert.deepEqual([result.checked,result.skipped],[6,2]);
+  assert.equal(state.processed['u1:meet'].skipped,true);assert.equal(state.processed['u1:others'].skipped,true);
+  assert.equal(fetched.filter(id=>id==='d1').length,1,'an email fetched while checking is not fetched again');
+  assert.equal(state.alerts.find(alert=>alert.messageId==='yours').importance,'high');
+  const byNumber=state.alerts.find(alert=>alert.messageId==='number');
+  assert.equal(byNumber.importance,'high');assert.equal(byNumber.matches.some(match=>match.confidence==='exact-id'),true,'the register number in your university address counts as your ID');
+});
+test('a personal inbox is not looked inside: only what the model picks is read',async()=>{
+  const f=placementFixture();const fetched=[];
+  await f.store.update(data=>{data.accounts=data.accounts.filter(account=>account.id==='a1');});
+  const message0=f.google.message;f.google.message=async(account,id)=>{fetched.push(id);return message0(account,id);};
+  const generate=f.provider.generate;
+  f.provider.generate=async request=>request.schema.properties.important?{text:'{"important":[]}'}:generate(request);
+  const result=await f.engine.scan('a1');
+  assert.deepEqual([fetched,result.skipped],[[],2]);
 });

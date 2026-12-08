@@ -33,6 +33,8 @@ function renderScanStatus() {
 // Important-only scans first sort the new emails, then read the important ones in full.
 function scanProgressText(p) {
   if(p?.phase==='sorting')return p.total?`Sorting your new mail: ${p.done} of ${p.total} checked…`:'Sorting your new mail…';
+  if(p?.phase==='checking')return `Looking inside the rest for your name and recruiters' addresses: ${p.done} of ${p.total}…`;
+  if(p?.phase==='drafting')return `Writing application drafts: ${p.done} of ${p.total}…`;
   if(p?.phase==='reading'&&p.mode==='important')return p.total?`Reading the important emails: ${p.done} of ${p.total} (${p.checked} new ${p.checked===1?'email':'emails'} sorted)…`:'Finishing the scan…';
   return p?.total?`Scanning your mail… ${p.done} of ${p.total} emails read`:'Scanning your mail…';
 }
@@ -66,6 +68,7 @@ function renderAlerts() {
     const card=make('article',undefined,`record ${alert.importance}${alert.read?' is-read':''}`);card.append(make('span',alert.category,'badge'),make('span',alert.importance,'badge'),make('h3',alert.subject),make('p',`${alert.from} · ${dateText(alert.receivedAt)}`,'meta'),make('p',alert.summary));
     for(const match of alert.matches||[])card.append(make('p',`${match.confidence}: ${match.source||'email text'}`,'meta'),make('blockquote',match.excerpt));
     for(const note of alert.attachmentNotes||[])card.append(make('p',note,'review-warning'));
+    if(alert.openings?.length)card.append(openingsList(alert));
     if(alert.event)card.append(make('p',`Event: ${dateText(alert.event.start)} – ${dateText(alert.event.end)}. Calendar: ${alert.calendarStatus}.`));
     else if(['interview','test','shortlist'].includes(alert.category))card.append(make('p','Review the original message for the exact date, time and time zone before creating a calendar event.','review-warning'));
     const actions=make('div',undefined,'actions');
@@ -74,11 +77,25 @@ function renderAlerts() {
     const rfc822=String(alert.rfc822Id||'').replace(/^<|>$/g,''),search=rfc822?`rfc822msgid:${rfc822}`:alert.subject;
     const link=make('a','Open original email','button secondary');link.href=`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account?.email||'')}#search/${encodeURIComponent(search)}`;link.target='_blank';link.rel='noreferrer';actions.append(link);
     if(alert.event&&alert.calendarStatus!=='added')actions.append(action('Add to Calendar',async()=>{await api('/api/calendar/add',{id:alert.id});notify('Calendar event created.');}));
-    if(alert.category==='job'&&!automationState.drafts.some(draft=>draft.alertId===alert.id))actions.append(action('Draft application',async()=>{notify('Writing an application for this job in your style. This can take a minute or two.');const draft=await api('/api/drafts/create',{alertId:alert.id});notify(draft.reviewNotes?.length?`Draft ready with ${draft.reviewNotes.length} item(s) to check.`:'Draft ready for your review.');}));
+    if(alert.category==='job'&&!alert.openings?.length&&!automationState.drafts.some(draft=>draft.alertId===alert.id))actions.append(action('Draft application',async()=>{notify('Writing an application for this job in your style. This can take a minute or two.');const draft=await api('/api/drafts/create',{alertId:alert.id});notify(draft.reviewNotes?.length?`Draft ready with ${draft.reviewNotes.length} item(s) to check.`:'Draft ready for your review.');}));
     if(alert.category==='job')actions.append(action('Suggest resume changes',async()=>{const resume=automationState.settings.resumeId||automationState.attachments.find(file=>file.approved)?.id;if(!resume)throw new Error('Upload and approve a resume first.');await api('/api/resumes/suggest',{resumeId:resume,alertId:alert.id});showView('profile');notify('Suggestions are ready for review. Your approved resume has not changed.');}));
     if(alert.attachmentNotes?.length)actions.append(account?.retry?.includes(alert.messageId)?make('span','Queued for the next scan','reviewed-label'):action('Queue another scan',async()=>{await api('/api/alerts/retry',{id:alert.id});notify('Queued. Select Scan now to read it again, or wait for the next scheduled scan.');}));
     actions.append(alert.read?make('span','✓ Reviewed','reviewed-label'):action('Mark reviewed',()=>api('/api/alerts/read',{id:alert.id})));card.append(actions);root.append(card);
   }
+}
+// A list of openings (such as a placement office's) shows each post with its recruiter; posts that fit at least partly are drafted by themselves.
+const FIT_TEXT={strong:'fits your profile',some:'partly fits',none:'does not fit your profile'};
+function openingsList(alert) {
+  const box=make('div',undefined,'openings');box.append(make('p',`${alert.openings.length} openings in this email`,'meta'));
+  const list=make('ul');
+  for(const opening of alert.openings) {
+    const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail} · ${FIT_TEXT[opening.fit]||''}`,'meta'));
+    const drafted=automationState.drafts.some(draft=>draft.alertId===alert.id&&draft.to===opening.recruiterEmail);
+    if(drafted)item.append(make('span',' · Draft ready','reviewed-label'));
+    else if(opening.applyByEmail)item.append(action('Draft application',async()=>{notify('Writing an application for this opening in your style. This can take a minute or two.');await api('/api/drafts/create',{alertId:alert.id,recruiterEmail:opening.recruiterEmail});notify('Draft ready to review under Applications to review.');},'text-button'));
+    list.append(item);
+  }
+  box.append(list);return box;
 }
 function renderDrafts() {
   const root=$('drafts-list');
@@ -197,7 +214,8 @@ async function runScan(accountId) {
   // Show progress and new alerts while the scan runs; a cloud model can take about half a minute per email.
   watchScan();
   const result=await api('/api/scan',{accountId});
-  if(result.mode==='important'&&result.checked)return notify(`Sorted ${result.checked} new ${result.checked===1?'email':'emails'}: ${result.handled?`${result.handled} important ${result.handled===1?'one is':'ones are'} on your brief`:'nothing important'}${result.more?'. More are queued for the next scan':''}.`);
+  const drafts=result.drafted?`, ${result.drafted} application ${result.drafted===1?'draft':'drafts'} to review`:'';
+  if(result.mode==='important'&&result.checked)return notify(`Sorted ${result.checked} new ${result.checked===1?'email':'emails'}: ${result.handled?`${result.handled} important ${result.handled===1?'one is':'ones are'} on your brief`:'nothing important'}${drafts}${result.more?'. More are queued for the next scan':''}.`);
   notify(result.handled?`Scanned ${result.handled} new ${result.handled===1?'email':'emails'}${result.more?'; more are queued for the next scan':''}.`:result.more?'Older emails are still being read; more are queued for the next scan.':'No new emails since your last scan.');
 }
 $('scan-now').onclick=function(){perform(this,()=>runScan($('scan-account').value));};

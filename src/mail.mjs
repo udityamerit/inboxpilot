@@ -46,7 +46,7 @@ export function parseMessage(message) {
   }
   walk(message.payload || {});
   const from = address(headers.from), replyTo = address(headers['reply-to']) || from;
-  return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (bestText(plain.join('\n'), html.join('\n')) || decodeEntities(message.snippet || '')).slice(0, 16000), calendars, attachments };
+  return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (bestText(plain.join('\n'), html.join('\n')) || decodeEntities(message.snippet || '')).slice(0, 60000), calendars, attachments };
 }
 
 export function calendarEvent(ics, now = Date.now()) {

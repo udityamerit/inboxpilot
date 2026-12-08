@@ -125,7 +125,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/style/exclude')return engine.excludeStyleLetter(input.accountId,input.id);
   // Letters the person removed stay removed after forgetting and re-learning.
   if(path==='/api/style/clear'){await store.update(state=>{state.style={examples:[],signature:'',learnedAt:'',excluded:state.style?.excluded||[]};});return {cleared:true};}
-  if(path==='/api/drafts/create')return engine.draftForAlert(input.alertId);
+  if(path==='/api/drafts/create'){if(input.recruiterEmail!==undefined&&(typeof input.recruiterEmail!=='string'||input.recruiterEmail.length>320))throw new AppError('OPENING_MISSING','Choose an opening from the list.');return engine.draftForAlert(input.alertId,input.recruiterEmail||'');}
   if(path==='/api/drafts/send')return engine.sendDraft(input.id,input.hash);
   // Only unsent review drafts can be discarded; sent and uncertain ones stay as a record. A discarded job can be drafted again.
   if(path==='/api/drafts/discard'){await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');if(draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent drafts can be discarded.');state.drafts=state.drafts.filter(item=>item.id!==input.id);});return {discarded:true};}
