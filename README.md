@@ -229,6 +229,8 @@ Requires Windows and Node.js 22 or later.
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
 
+Releases are built by the **Release build** workflow in GitHub Actions. It runs the tests, builds the setup and the ZIP, and records a build provenance attestation for each file. `.\scripts\release-from-ci.ps1 -RunId <run id>` then downloads the files, checks their attestations and checksums, and signs them with the release key, which never leaves the maintainer's computer.
+
 To build the Windows ZIP and installer, run `scripts/package-windows.ps1 -NodeLicense <exact-runtime-license-file>`. It bundles Node.js, the code and parser dependencies, and excludes user data, test fixtures and model weights. Third-party licenses ship with the runtime and dependencies. The script downloads the Microsoft WebView2 SDK package at a pinned version and checks its SHA-256 hash and Microsoft signature (or pass `-WebView2Package <file.nupkg>`). The desktop app (`scripts/desktop/InboxPilot.cs`) and the installer (`scripts/installer/Setup.cs`) are compiled with the C# compiler included in Windows' .NET Framework 4, so no extra build tools are needed.
 
 <details>

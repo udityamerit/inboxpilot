@@ -1,16 +1,20 @@
 param(
     [Parameter(Mandatory=$true)][string]$NodeLicense,
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\output\app'),
+    # Where the files are written. The default is output\app next to the project folder.
+    [string]$OutputDirectory,
     # The Microsoft.Web.WebView2 NuGet package (.nupkg) for the desktop app's window. Downloaded from nuget.org when omitted.
     [string]$WebView2Package,
     # Leaves the files unsigned (for a local test build). Installed copies refuse unsigned files as updates.
     [switch]$SkipSigning
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 can leave $PSScriptRoot empty in a parameter's default, so the folders are worked out here.
+$scriptDirectory = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $scriptDirectory '..\..\output\app' }
 # The WebView2 SDK version the desktop app is built with, and the SHA-256 of its NuGet package.
 $webView2Version = '1.0.4370.26'
 $webView2Sha256 = '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'
-$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$projectRoot = (Resolve-Path (Join-Path $scriptDirectory '..')).Path
 $nodeExecutable = (Get-Command node -ErrorAction Stop).Source
 $nodeVersion = & $nodeExecutable -p 'process.version'
 $nodeArch = & $nodeExecutable -p 'process.arch'

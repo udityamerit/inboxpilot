@@ -1,0 +1,51 @@
+# Builds the Windows release files (the setup and the ZIP) on GitHub's Windows runners and records a signed build
+# provenance attestation for each, so anyone can check which commit and workflow produced them:
+#   gh attestation verify <file> -R udityamerit/inboxpilot
+# Nothing is published from here. The release key stays offline: scripts/release-from-ci.ps1 downloads the files,
+# checks their attestations and checksums, and signs them on the maintainer's computer before they are published to
+# udityamerit/inboxpilot-releases.
+name: Release build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Build the setup and the ZIP
+        shell: powershell
+        run: |
+          # The bundled runtime is the Node.js this job runs; its LICENSE ships with it.
+          $license = Join-Path (Split-Path -Parent (Get-Command node).Source) 'LICENSE'
+          .\scripts\package-windows.ps1 -NodeLicense $license -OutputDirectory output\app -SkipSigning
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            output/app/*-setup.exe
+            output/app/*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: InboxPilot-windows-x64
+          path: |
+            output/app/*-setup.exe
+            output/app/*.zip
+            output/app/*.sha256
+          if-no-files-found: error
+          retention-days: 30
