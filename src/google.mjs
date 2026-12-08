@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { hash, parseMessage } from './mail.mjs';
+import { listText, note } from './activity.mjs';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -28,7 +29,9 @@ export function callbackPage({ ok, heading, detail, returnToApp }) {
 export const SCOPES = { read: 'https://www.googleapis.com/auth/gmail.readonly', send: 'https://www.googleapis.com/auth/gmail.send', calendar: 'https://www.googleapis.com/auth/calendar.events' };
 
 export class GoogleClient {
-  constructor(store, { fetchImpl = fetch } = {}) { this.store = store; this.fetch = fetchImpl; this.refreshing = new Map(); this.pending = new Set(); }
+  // Access tokens are kept only in memory (`access`), never in the vault: they last an hour and are fetched again with the
+  // account's refresh token after a restart.
+  constructor(store, { fetchImpl = fetch } = {}) { this.store = store; this.fetch = fetchImpl; this.refreshing = new Map(); this.pending = new Set(); this.access = new Map(); }
   async tokenRequest(body) {
     let response;
     try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
@@ -44,14 +47,17 @@ export class GoogleClient {
   async accessToken(accountId) {
     const account = this.store.read().accounts.find(item => item.id === accountId);
     if (!account) throw new AppError('ACCOUNT_MISSING', 'This Gmail account is no longer connected.');
-    if (account.tokens.expiresAt > Date.now() + 60000) return account.tokens.access_token;
+    const cached = this.access.get(accountId);
+    if (cached && cached.expiresAt > Date.now() + 60000) return cached.token;
     if (!this.refreshing.has(accountId)) this.refreshing.set(accountId, (async () => {
       const { oauth } = this.store.read();
-      const value = await this.tokenRequest({ client_id: oauth.clientId, client_secret: oauth.clientSecret, grant_type: 'refresh_token', refresh_token: account.tokens.refresh_token });
+      const value = await this.tokenRequest({ client_id: oauth.clientId, client_secret: oauth.clientSecret, grant_type: 'refresh_token', refresh_token: account.tokens?.refresh_token });
+      // Google sends a refresh token here only when it replaces the old one; that one is kept in the vault.
       await this.store.update(state => {
         const current = state.accounts.find(item => item.id === accountId); if (!current) throw new AppError('ACCOUNT_MISSING', 'Account was disconnected.');
-        current.tokens = { ...current.tokens, ...value, expiresAt: Date.now() + value.expires_in * 1000 };
+        if (value.refresh_token && value.refresh_token !== current.tokens?.refresh_token) current.tokens = { refresh_token: value.refresh_token };
       });
+      this.access.set(accountId, { token: value.access_token, expiresAt: Date.now() + value.expires_in * 1000 });
       return value.access_token;
     })().finally(() => this.refreshing.delete(accountId)));
     return this.refreshing.get(accountId);
@@ -61,7 +67,7 @@ export class GoogleClient {
     try { response = await this.fetch(url, { method, headers: { Authorization: `Bearer ${await this.accessToken(accountId)}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
     catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not return a response. The operation may need reconciliation.', 503); }
     if (response.status === 401 && retryAuth) {
-      await this.store.update(state => { const account = state.accounts.find(item => item.id === accountId); if (account) account.tokens.expiresAt = 0; });
+      this.access.delete(accountId);
       return this.request(accountId, url, { method, body, retryAuth: false, allowedStatuses });
     }
     if (allowedStatuses.includes(response.status)) return { httpStatus: response.status };
@@ -101,9 +107,12 @@ export class GoogleClient {
           const previous = data.accounts.find(account => account.id === id);
           const refreshToken = tokens.refresh_token || previous?.tokens.refresh_token;
           if (!refreshToken) throw new AppError('NO_REFRESH_TOKEN','Google did not grant offline access. Reconnect and approve consent.');
-          const account = { ...previous, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { ...tokens, refresh_token: refreshToken, expiresAt: Date.now() + tokens.expires_in * 1000 }, lastError: '', connectedAt: new Date().toISOString() };
+          const account = { ...previous, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, lastError: '', connectedAt: new Date().toISOString() };
           data.accounts = [...data.accounts.filter(item => item.id !== id), account];
+          const allowed = [granted.includes(SCOPES.read) && 'read your mail', granted.includes(SCOPES.send) && 'send mail you approve', granted.includes(SCOPES.calendar) && 'add calendar events'].filter(Boolean);
+          note(data, 'account', `${profile.emailAddress} was connected${previous ? ' again' : ''}. Google allows InboxPilot to ${listText(allowed)}.`);
         });
+        this.access.set(id, { token: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
         this.lastAuthError = '';
         res.end(callbackPage({ ok: true, heading: 'Gmail connected', detail: `${profile.emailAddress} is connected to InboxPilot.`, returnToApp }));
       } catch (error) {

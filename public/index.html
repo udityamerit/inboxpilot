@@ -12,6 +12,18 @@
   <script src="/automation-ui.js" defer></script>
 </head>
 <body>
+  <div id="lock-screen" class="lock-screen" hidden>
+    <form id="unlock-form" class="lock-card" autocomplete="off" novalidate>
+      <img src="/logo.svg" alt="InboxPilot" width="220" height="50">
+      <h1>InboxPilot is locked</h1>
+      <p>Enter your passphrase to open your profile, resumes, drafts and mail summaries. While InboxPilot is locked, it does not check your mail.</p>
+      <label for="unlock-passphrase">Passphrase</label>
+      <input id="unlock-passphrase" type="password" autocomplete="current-password" maxlength="1000" spellcheck="false">
+      <p id="unlock-message" class="lock-message" role="alert"></p>
+      <button id="unlock-button" type="submit">Unlock</button>
+      <p class="field-hint">Nobody can recover a forgotten passphrase, not even InboxPilot. To start over without it, quit InboxPilot, delete the InboxPilot Data folder in your local app data, and set InboxPilot up again.</p>
+    </form>
+  </div>
   <aside class="rail">
     <a class="brand" href="/" aria-label="InboxPilot home"><img src="/logo.svg" alt="InboxPilot" width="282" height="64"></a>
     <p class="rail-caption">Your inbox. A clear next step.</p>
@@ -78,7 +90,31 @@
         <section class="setup-section" id="cloud-setup"><h2>Free cloud AI models <span class="optional">Optional</span></h2><p class="field-hint">Use a stronger hosted model when your computer is slow. Save a free API key here and the ten strongest free models of that provider appear in the Active model list above and in the scanning model list under Accounts &amp; schedules. Choose one, or let InboxPilot pick; when a model fails or runs out of quota it switches to the next free model, then to your other providers. Selected text leaves this computer only for the provider you allow.</p><div id="cloud-providers" class="record-list"></div></section>
         <section class="setup-section"><h2>Download a model</h2><p>Already installed models are reused. Enter a model tag from the <a href="https://ollama.com/library" target="_blank" rel="noreferrer">Ollama library</a>.</p><label for="download-model">Model tag</label><input id="download-model" type="text" list="download-suggestions" maxlength="150" placeholder="For example: qwen3:8b"><datalist id="download-suggestions"><option value="qwen3:8b"></option><option value="gemma:2b"></option><option value="llama3.2:3b"></option></datalist><p class="field-hint">Download size varies by model and can exceed several GB. Check its library page before downloading. Internet and enough free disk space are required. No model is downloaded automatically.</p><div class="button-row"><button id="download" disabled>Download selected model</button><button id="cancel-download" class="secondary" hidden>Cancel download</button></div><div id="download-progress" hidden><progress id="progress" max="100" aria-label="Model download"></progress><p id="progress-label" role="status"></p></div></section>
         <section class="setup-section" id="network-section"><div class="panel-heading"><h2>Network activity</h2><button id="network-refresh" class="text-button" type="button">Refresh</button></div><p class="field-hint">Every connection InboxPilot made since it started, newest first. Only the services under Allowed services can be reached; anything else is blocked. Mail, searches and keys are never shown here.</p><p id="network-summary" role="status"></p><div class="network-scroll"><table id="network-table"><thead><tr><th scope="col">Time</th><th scope="col">Service</th><th scope="col">Address</th><th scope="col">Result</th></tr></thead><tbody id="network-rows"></tbody></table></div><details class="network-allowed"><summary>Allowed services</summary><ul id="network-allowed"></ul></details></section>
-      </div><aside class="setup-notes"><h3>Local AI by design.</h3><p>Email analysis uses Ollama on this computer unless you choose a free cloud model. Google handles Gmail and Calendar actions that you authorize.</p><h3>Your local library.</h3><p>Automation settings, summaries, credentials and resumes are encrypted for your Windows account.</p><h3>Provider flexibility.</h3><p>Amazon Bedrock is planned as a separate provider for a later cloud version.</p></aside></div>
+        <section class="setup-section" id="lock-section">
+          <h2>Data protection</h2>
+          <p class="field-hint">Your profile, resumes, drafts, mail summaries and keys are kept in an encrypted database that only your Windows account on this PC can open. A passphrase adds a second lock: InboxPilot asks for it before it opens your data, so a program running as you cannot read the data while InboxPilot is locked. While it is locked, InboxPilot does not check your mail.</p>
+          <p id="lock-summary" role="status"></p>
+          <div id="lock-set" hidden>
+            <label for="lock-new">New passphrase</label><input id="lock-new" type="password" autocomplete="new-password" maxlength="1000" spellcheck="false">
+            <label for="lock-confirm">Type it again</label><input id="lock-confirm" type="password" autocomplete="new-password" maxlength="1000" spellcheck="false">
+            <p class="field-hint">Use at least 8 characters. A few unrelated words are easy to remember and hard to guess. Nobody can recover a forgotten passphrase, not even InboxPilot.</p>
+            <div class="button-row"><button id="lock-save" type="button">Set passphrase</button></div>
+          </div>
+          <div id="lock-manage" hidden>
+            <label for="lock-auto">Lock by itself</label>
+            <select id="lock-auto"><option value="5">After 5 minutes without use</option><option value="15">After 15 minutes without use</option><option value="30">After 30 minutes without use</option><option value="60">After 1 hour without use</option><option value="240">After 4 hours without use</option><option value="0">Never; only when I choose Lock now</option></select>
+            <div class="button-row"><button id="lock-now" type="button">Lock now</button></div>
+            <details class="lock-change"><summary>Change or remove the passphrase</summary>
+              <label for="lock-current">Current passphrase</label><input id="lock-current" type="password" autocomplete="current-password" maxlength="1000" spellcheck="false">
+              <label for="lock-change-new">New passphrase</label><input id="lock-change-new" type="password" autocomplete="new-password" maxlength="1000" spellcheck="false">
+              <label for="lock-change-confirm">Type the new one again</label><input id="lock-change-confirm" type="password" autocomplete="new-password" maxlength="1000" spellcheck="false">
+              <div class="button-row"><button id="lock-change" type="button">Change passphrase</button><button id="lock-remove" class="secondary" type="button">Remove passphrase</button></div>
+              <p class="field-hint">To remove the passphrase, enter only the current one.</p>
+            </details>
+          </div>
+          <p id="audit-check" class="field-hint"></p>
+        </section>
+      </div><aside class="setup-notes"><h3>Local AI by design.</h3><p>Email analysis uses Ollama on this computer unless you choose a free cloud model. Google handles Gmail and Calendar actions that you authorize.</p><h3>Your local library.</h3><p>Your settings, summaries, keys and resumes are kept in an encrypted database that only your Windows account can open, and only with your passphrase if you set one.</p><h3>Provider flexibility.</h3><p>Amazon Bedrock is planned as a separate provider for a later cloud version.</p></aside></div>
     </section>
   </main>
 </body>

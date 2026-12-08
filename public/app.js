@@ -90,7 +90,8 @@ async function api(endpoint, body, signal) {
     body: body === undefined ? undefined : JSON.stringify(body), signal,
   });
   const result = await response.json();
-  if (response.status === 401) forgetSession();
+  if (response.status === 401 && result.error?.code === 'UNAUTHORIZED') forgetSession();
+  if (response.status === 423) showLockScreen();
   if (!response.ok) throw Object.assign(new Error(result.error?.message || 'The local service could not complete the request.'), { status: response.status });
   return result;
 }
@@ -129,7 +130,7 @@ function showView(view) {
     if (name === view) $(name + '-tab').setAttribute('aria-current', 'page');
     else $(name + '-tab').removeAttribute('aria-current');
   }
-  if (view === 'setup') loadNetwork();
+  if (view === 'setup') { loadNetwork(); loadLock(); }
 }
 // Network activity: each connection the service made (the address only), from its egress gate.
 async function loadNetwork() {
@@ -449,6 +450,102 @@ $('check-updates').onclick = async function () {
   catch (error) { notify(friendlyError(error), true); }
   finally { this.disabled = false; }
 };
+// Passphrase lock (src/security/lock.mjs). While InboxPilot is locked, this screen covers the page and the service
+// answers nothing that uses your data.
+let lockState = null, lastActivity = 0;
+function showLockScreen(state) {
+  if (state) lockState = state;
+  if (!$('lock-screen').hidden) return;
+  $('lock-screen').hidden = false; document.body.classList.add('locked');
+  for (const part of document.querySelectorAll('body > .rail, body > main')) part.inert = true;
+  $('unlock-message').textContent = lockState?.waitSeconds ? `Wait ${lockState.waitSeconds} seconds before trying again.` : '';
+  $('unlock-passphrase').value = '';
+  $('unlock-passphrase').focus();
+}
+function hideLockScreen() {
+  $('lock-screen').hidden = true; document.body.classList.remove('locked');
+  for (const part of document.querySelectorAll('body > .rail, body > main')) part.inert = false;
+}
+$('unlock-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('unlock-button'), field = $('unlock-passphrase');
+  if (!field.value) { $('unlock-message').textContent = 'Enter your passphrase.'; field.focus(); return; }
+  button.disabled = true; $('unlock-message').textContent = 'Opening your data…';
+  try {
+    lockState = await api('/api/lock/unlock', { passphrase: field.value });
+    field.value = ''; hideLockScreen(); lastActivity = Date.now();
+    document.dispatchEvent(new Event('session-ready')); await refresh(true);
+  } catch (error) { $('unlock-message').textContent = friendlyError(error); field.select(); }
+  finally { button.disabled = false; }
+});
+// Clicks and keys in this window count as use, so InboxPilot does not lock itself while you work in it. It is told at
+// most once a minute, and only when it can lock by itself.
+for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => {
+  if (!token || !lockState?.passphrase || !$('lock-screen').hidden || Date.now() - lastActivity < 60000) return;
+  lastActivity = Date.now();
+  api('/api/lock/active', {}).catch(() => {});
+}, { passive: true, capture: true });
+// It may have locked itself while the window sat unused: look every 30 seconds, and when the window is shown again.
+async function checkLock() {
+  if (!token || !lockState?.passphrase || !$('lock-screen').hidden) return;
+  try { const state = await api('/api/lock'); if (state.locked) showLockScreen(state); } catch {}
+}
+setInterval(checkLock, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkLock(); });
+function renderLock(state) {
+  lockState = state;
+  const on = state.passphrase;
+  $('lock-set').hidden = on; $('lock-manage').hidden = !on;
+  $('lock-summary').textContent = !on ? 'Passphrase: off. InboxPilot opens your data with your Windows sign-in alone.'
+    : state.autoLockMinutes ? `Passphrase: on. InboxPilot asks for it each time it starts, and locks itself after ${state.autoLockMinutes >= 60 ? `${state.autoLockMinutes / 60} hour${state.autoLockMinutes === 60 ? '' : 's'}` : `${state.autoLockMinutes} minutes`} without use.`
+    : 'Passphrase: on. InboxPilot asks for it each time it starts, and locks when you choose Lock now.';
+  if (on) $('lock-auto').value = String(state.autoLockMinutes);
+  if (state.audit) $('audit-check').textContent = state.audit.ok
+    ? `Activity log: ${state.audit.count} ${state.audit.count === 1 ? 'entry' : 'entries'}, checked just now. None was changed or removed.`
+    : `Activity log: entry ${state.audit.brokenAt} or one after it was changed or removed outside InboxPilot. InboxPilot keeps working; report this if you did not restore an older copy of your data.`;
+}
+async function loadLock() { try { renderLock(await api('/api/lock?audit=1')); } catch {} }
+async function lockAction(button, work) {
+  button.disabled = true;
+  try { await work(); } catch (error) { notify(friendlyError(error), true); } finally { button.disabled = false; }
+}
+const samePassphrase = (first, second) => {
+  if (first.value !== second.value) throw new Error('The two new passphrases are not the same. Type them again.');
+  return first.value;
+};
+$('lock-save').onclick = function () {
+  lockAction(this, async () => {
+    const passphrase = samePassphrase($('lock-new'), $('lock-confirm'));
+    renderLock(await api('/api/lock/passphrase', { passphrase }));
+    $('lock-new').value = $('lock-confirm').value = '';
+    notify('Passphrase set. InboxPilot now asks for it each time it starts. Keep it somewhere safe: nobody can recover it.');
+    loadLock();
+  });
+};
+$('lock-auto').onchange = function () {
+  lockAction(this, async () => { renderLock(await api('/api/lock/auto', { minutes: Number(this.value) })); notify('Saved.'); loadLock(); });
+};
+$('lock-now').onclick = function () {
+  lockAction(this, async () => { showLockScreen(await api('/api/lock/now', {})); });
+};
+$('lock-change').onclick = function () {
+  lockAction(this, async () => {
+    const passphrase = samePassphrase($('lock-change-new'), $('lock-change-confirm'));
+    renderLock(await api('/api/lock/passphrase', { passphrase, current: $('lock-current').value }));
+    for (const id of ['lock-current', 'lock-change-new', 'lock-change-confirm']) $(id).value = '';
+    notify('Passphrase changed. Use the new one from now on.');
+    loadLock();
+  });
+};
+$('lock-remove').onclick = function () {
+  lockAction(this, async () => {
+    if (!confirm('Remove the passphrase? InboxPilot will then open your data with your Windows sign-in alone.')) return;
+    renderLock(await api('/api/lock/passphrase/remove', { passphrase: $('lock-current').value }));
+    for (const id of ['lock-current', 'lock-change-new', 'lock-change-confirm']) $(id).value = '';
+    notify('Passphrase removed.');
+    loadLock();
+  });
+};
 async function init() {
   try {
     token = await connectSession();
@@ -456,7 +553,10 @@ async function init() {
     if (session.version) $('edition').textContent = `Version ${session.version}`;
     if (!token) throw Object.assign(new Error(desktopHost ? 'InboxPilot could not connect its window to its local service. Close InboxPilot and open it again.' : 'This page is not connected to InboxPilot. Open InboxPilot from the Start menu or its desktop shortcut.'), { status: 401 });
     await api('/api/update'); // Confirms the session before anything else loads.
-    document.dispatchEvent(new Event('session-ready')); loadUpdate();
+    loadUpdate();
+    lockState = await api('/api/lock');
+    if (lockState.locked) { $('status-label').textContent = 'Locked'; showLockScreen(lockState); return; }
+    document.dispatchEvent(new Event('session-ready'));
     await refresh(true);
   }
   catch (error) {

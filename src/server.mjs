@@ -1,11 +1,14 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { OllamaProvider } from './ollama.mjs';
 import { runWorkflow } from './workflows.mjs';
 import { AppError } from './errors.mjs';
-import { EncryptedStore, protectText } from './store.mjs';
+import { protectText } from './store.mjs';
+import { dataFolders, openStore, openVault } from './db/open.mjs';
+import { DB_FILE } from './db/database.mjs';
+import { DataLock } from './security/lock.mjs';
 import { GoogleClient } from './google.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
@@ -18,6 +21,7 @@ import { Session } from './security/session.mjs';
 import { installEgressGate } from './security/egress.mjs';
 import { installLogRedaction } from './security/redact.mjs';
 
+const exists = file => access(file).then(() => true, () => false);
 const publicDir = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -43,8 +47,23 @@ async function readJson(req,limit=40000) {
   catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null } = {}) {
-  let busy = false;
+// The passphrase lock's requests (security/lock.mjs). They work while InboxPilot is locked; Unlock is the only one that
+// opens anything.
+async function lockApi(path, req, lock, url) {
+  if (path === '/api/lock' && req.method === 'GET') return lock.status({ audit: url.searchParams.get('audit') === '1' });
+  if (req.method !== 'POST') return null;
+  const input = await readJson(req, 4000);
+  if (path === '/api/lock/unlock') return lock.unlock(input.passphrase);
+  if (path === '/api/lock/now') return lock.lock();
+  if (path === '/api/lock/active') { if (!lock.locked) lock.touch(); return { locked: lock.locked }; }
+  if (path === '/api/lock/passphrase') return lock.setPassphrase({ passphrase: input.passphrase, current: input.current });
+  if (path === '/api/lock/passphrase/remove') return lock.removePassphrase(input.passphrase);
+  if (path === '/api/lock/auto') return lock.setAutoLock(input.minutes);
+  return null;
+}
+
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null } = {}) {
+  let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
   const server = http.createServer(async (req, res) => {
@@ -84,6 +103,15 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       // A new one-time link, used to open the app in the browser from the desktop app or a second start.
       if (url.pathname === '/api/session/link' && req.method === 'POST') return json(200, { url: `${origin}/#claim=${session.claim()}` });
       if (url.pathname === '/api/network' && req.method === 'GET') return json(200, egress ? egress.publicState() : { since: '', entries: [], destinations: [] });
+      if (lock && (url.pathname === '/api/lock' || url.pathname.startsWith('/api/lock/'))) {
+        const result = await lockApi(url.pathname, req, lock, url);
+        if (result) return json(200, result);
+        throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
+      }
+      // While locked, nothing that uses your data answers; checking for updates still works.
+      if (lock?.locked && !url.pathname.startsWith('/api/update')) throw new AppError('LOCKED', 'InboxPilot is locked. Enter your passphrase to open it.', 423);
+      // Something you did in the window counts as use, for locking after minutes without use.
+      if (req.method === 'POST') lock?.touch();
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
       if (url.pathname === '/api/update' && req.method === 'GET') { updates?.seen(url.searchParams.get('visible') === '1'); return json(200, updates ? updates.publicState() : { current: VERSION, available: false }); }
       if (url.pathname === '/api/update/check' && req.method === 'POST') return json(200, updates ? await updates.check() : { current: VERSION, available: false });
@@ -99,7 +127,8 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
         const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
-        try{return json(200,await automationApi(url.pathname,input,automation));}finally{if(usesModel){busy=false;automation.modelBusy=false;}}
+        active++;
+        try{return json(200,await automationApi(url.pathname,input,automation));}finally{active--;if(usesModel){busy=false;automation.modelBusy=false;}}
       }
       if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
       if (req.method === 'POST' && ['/api/run', '/api/download', '/api/model/check'].includes(url.pathname)) {
@@ -150,7 +179,11 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   server.session = session;
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
-  server.on('close', () => {updates?.stop();automation?.stop();automation?.google.close();provider.stopOwnedRuntime?.();});
+  // A scan, a model task or a request that changes data is under way: locking waits for it.
+  server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy;
+  // Unlocking attaches the scanner and the model router that use the data; locking takes them away again.
+  server.attach = services => { ({ automation = null } = services); if (services.provider) provider = services.provider; };
+  server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();}provider.stopOwnedRuntime?.();});
   return server;
 }
 
@@ -183,9 +216,8 @@ async function main() {
   installLogRedaction();
   const egress = installEgressGate();
   const desktop = process.argv.includes('--desktop'), open = !desktop && process.argv.includes('--open');
-  // Keep the existing vault location so upgrades preserve profiles, resumes and pending sends.
-  const customData = !!(process.env.INBOXPILOT_DATA_DIR || process.env.OLLAMA_MAIL_DATA_DIR);
-  const dataDirectory=process.env.INBOXPILOT_DATA_DIR||process.env.OLLAMA_MAIL_DATA_DIR||join(process.env.APPDATA||process.cwd(),'OllamaMail');
+  // %LOCALAPPDATA%\InboxPilot Data, or the folder set in INBOXPILOT_DATA_DIR. Data from before 0.4 moves there (db/open.mjs).
+  const folders = dataFolders(), customData = folders.custom, dataDirectory = folders.directory;
   const fixedPort = !!process.env.PORT, port = Number(process.env.PORT || 3210);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
   // A second start reuses the running service: the desktop app attaches to it and the browser launcher opens it.
@@ -204,13 +236,42 @@ async function main() {
     }
     return;
   }
-  const store=await EncryptedStore.open(dataDirectory);
-  const cloud=new CloudProvider({store}),provider=new ModelRouter({local:new OllamaProvider(),cloud}),google=new GoogleClient(store),automation=new Automation({store,provider,google,cloud,notify:notifyWindows});
-  // Update notices follow the person's Windows notification setting.
-  // An automatic update waits while a scan or model task runs.
-  const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve(),isBusy:()=>automation.running||automation.modelBusy});
-  const session = new Session();
-  const server = createApp({provider,automation,updates,dataId:dataIdFor(dataDirectory),session,egress});
+  // InboxPilot 0.3 kept its data elsewhere. While an older version still runs on it, the data cannot move.
+  if (!customData && !(await exists(join(dataDirectory, DB_FILE))) && await findRunning(folders.legacy, { port, acceptLegacy: true })) {
+    console.error('An older version of InboxPilot is still running. Quit it from its icon in the notification area, then open InboxPilot again.');
+    process.exitCode = 1;
+    return;
+  }
+  const vault = await openVault(dataDirectory);
+  const local = new OllamaProvider(), session = new Session();
+  let server = null;
+  // Opening the data starts everything that uses it; closing stops it all, then closes the database.
+  const lock = new DataLock({
+    vault,
+    isBusy: () => !!server?.isBusy(),
+    open: async () => {
+      const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
+      try {
+        const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud }), google = new GoogleClient(store);
+        const automation = new Automation({ store, provider, google, cloud, notify: notifyWindows });
+        await automation.initialize();
+        automation.start();
+        server?.attach({ automation, provider });
+        if (store.migrated) console.log(`Your data moved to ${dataDirectory}. The old files are kept in ${store.migrated.backup}.`);
+        return { store, automation, provider, close: async () => {
+          server?.attach({ automation: null });
+          await automation.stop();
+          google.close();
+          await store.queue;
+          store.close();
+        } };
+      } catch (error) { store.close(); throw error; }
+    },
+  });
+  // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
+  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyWindows(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
+  await lock.start();
+  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock });
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
@@ -223,7 +284,6 @@ async function main() {
     await listen(server, 0);
   }
   server.on('error', error => console.error(`Local service error: ${error.code || error.message}`));
-  await automation.initialize();
   const actualPort = server.address().port, url = `http://127.0.0.1:${actualPort}`;
   // A second start (the desktop app, or the browser launcher) reads the secret from here; only this Windows account can decrypt it.
   const protectedSession = await protectText(session.token).catch(() => '');
@@ -231,8 +291,7 @@ async function main() {
   if (desktop) sendSessionToDesktop(session.token);
   console.log(`InboxPilot is running at ${url}`);
   console.log(desktop ? 'Opened by the InboxPilot desktop app; closing the app stops this service unless it runs in the background.' : 'Keep this window open or enable Start with Windows. Press Ctrl+C to stop.');
-  console.log('Automation data is stored encrypted for this Windows account.');
-  automation.start();
+  console.log(lock.locked ? 'Your data is locked. Enter your passphrase in the InboxPilot window to open it.' : 'Your data is stored encrypted for this Windows account.');
   updates.start();
   // The browser gets a one-time link; the page exchanges it for the session secret.
   if (open) openInBrowser(`${url}/#claim=${session.claim()}`);
@@ -243,6 +302,7 @@ async function main() {
     stopping = true;
     server.closeAllConnections();
     server.close();
+    lock.close().catch(error => console.error(`Could not close your data cleanly: ${error.code || error.message}`));
     removeServiceFile(dataDirectory);
     // Normally the process ends by itself once open work finishes; this only covers a stuck request.
     setTimeout(() => process.exit(0), 5000).unref();

@@ -278,8 +278,10 @@ export class Automation {
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
-  start() { this.timer=setInterval(()=>this.tick().catch(()=>{}),30000); this.timer.unref(); this.tick().catch(()=>{}); }
-  stop() { clearInterval(this.timer); }
+  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); }
+  // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
+  beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
+  async stop() { clearInterval(this.timer); this.timer=null; await this.beating; await this.refreshing; }
   async tick() {
     if(this.running) return;
     await this.remind();

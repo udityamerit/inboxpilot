@@ -15,7 +15,8 @@ test('OAuth uses state and PKCE, rejects wrong state, and saves only granted sco
   assert.equal((await fetch(redirect+'?state=wrong&code=code')).status,400);
   const result=await fetch(redirect+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:'code'}));assert.equal(result.status,200);
   assert.equal(createHash('sha256').update(exchanged.get('code_verifier')).digest('base64url'),auth.searchParams.get('code_challenge'));
-  assert.equal(store.read().accounts[0].tokens.refresh_token,'refresh');assert.deepEqual(store.read().accounts[0].scopes,[SCOPES.read]);
+  assert.deepEqual(store.read().accounts[0].tokens,{refresh_token:'refresh'},'the access token stays in memory');assert.deepEqual(store.read().accounts[0].scopes,[SCOPES.read]);
+  assert.equal(await google.accessToken(store.read().accounts[0].id),'access');
 });
 test('sign-in started from the desktop app returns to it through an inboxpilot:// link',async t=>{
   const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'sample.apps.googleusercontent.com',clientSecret:'secret'};});
@@ -31,14 +32,16 @@ test('simultaneous requests share a token refresh',async()=>{
   const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'id',clientSecret:'secret'};state.accounts=[{id:'account',tokens:{refresh_token:'refresh',expiresAt:0}}];});let count=0;
   const google=new GoogleClient(store,{fetchImpl:async()=>{count++;return json({access_token:'new',expires_in:3600});}});
   assert.deepEqual(await Promise.all([google.accessToken('account'),google.accessToken('account')]),['new','new']);assert.equal(count,1);
+  assert.deepEqual(store.read().accounts[0].tokens,{refresh_token:'refresh',expiresAt:0},'a refreshed access token is not written to the vault');
+  assert.equal(await google.accessToken('account'),'new');assert.equal(count,1,'it is reused from memory');
 });
 test('revoked tokens produce a reconnect error',async()=>{
   const google=new GoogleClient(new MemoryStore(),{fetchImpl:async()=>new Response(JSON.stringify({error:'invalid_grant'}),{status:400})});
   await assert.rejects(google.tokenRequest({}),{code:'AUTH_REVOKED'});
 });
 test('calendar conflict reconciles by deterministic event ID instead of creating another',async()=>{
-  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'account',tokens:{access_token:'token',expiresAt:Date.now()+1000000}}];});const calls=[];
-  const google=new GoogleClient(store,{fetchImpl:async(url,options)=>{calls.push({url,options});return options.method==='POST'?new Response('{}',{status:409}):json({id:'abc123'});}});
+  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'account',tokens:{refresh_token:'refresh'}}];});const calls=[];
+  const google=new GoogleClient(store,{fetchImpl:async(url,options)=>{calls.push({url,options});return options.method==='POST'?new Response('{}',{status:409}):json({id:'abc123'});}});google.access.set('account',{token:'token',expiresAt:Date.now()+1000000});
   assert.equal((await google.insertEvent('account',{id:'abc123'})).id,'abc123');assert.equal(calls.length,2);assert.match(calls[1].url,/abc123$/);
 });
 test('failed connection reports Google\'s reason instead of a generic failure',async t=>{
@@ -52,8 +55,8 @@ test('failed connection reports Google\'s reason instead of a generic failure',a
   await assert.rejects(failing.tokenRequest({}),{code:'GOOGLE_AUTH',message:/invalid_client: Unauthorized/});
 });
 test('a scan summary asks Gmail only for the sender, subject, labels and preview',async t=>{
-  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'a1',email:'alex@example.com',tokens:{access_token:'access',expiresAt:Date.now()+3600000}}];});let requested;
-  const google=new GoogleClient(store,{fetchImpl:async url=>{requested=new URL(url);return json({id:'m1',threadId:'t1',labelIds:['INBOX','CATEGORY_UPDATES'],snippet:'Don&#39;t miss &quot;Round 2&quot; &amp; more',payload:{headers:[{name:'From',value:'HR <hr@acme.example>'},{name:'Subject',value:'Interview'}]}});}});t.after(()=>google.close());
+  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'a1',email:'alex@example.com',tokens:{refresh_token:'refresh'}}];});let requested;
+  const google=new GoogleClient(store,{fetchImpl:async url=>{requested=new URL(url);return json({id:'m1',threadId:'t1',labelIds:['INBOX','CATEGORY_UPDATES'],snippet:'Don&#39;t miss &quot;Round 2&quot; &amp; more',payload:{headers:[{name:'From',value:'HR <hr@acme.example>'},{name:'Subject',value:'Interview'}]}});}});t.after(()=>google.close());google.access.set('a1',{token:'access',expiresAt:Date.now()+3600000});
   assert.deepEqual(await google.messageSummary('a1','m1'),{id:'m1',threadId:'t1',from:'HR <hr@acme.example>',subject:'Interview',snippet:'Don\'t miss "Round 2" & more',labels:['INBOX','CATEGORY_UPDATES']});
   assert.equal(requested.searchParams.get('format'),'metadata');assert.deepEqual(requested.searchParams.getAll('metadataHeaders'),['From','Subject']);
   assert.equal(decodeEntities('&#x41;&lt;b&gt;&unknown;&#0;'),'A<b>&unknown;&#0;');

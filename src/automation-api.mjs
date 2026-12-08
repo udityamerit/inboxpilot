@@ -6,6 +6,7 @@ import { setStartup } from './windows.mjs';
 import { randomUUID } from 'node:crypto';
 import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
+import { note, settingsChanges, listText } from './activity.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
 const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
@@ -31,7 +32,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/oauth/config') {
     if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(input.clientId||'')||typeof input.clientSecret!=='string'||input.clientSecret.length<5||input.clientSecret.length>300)throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');
     if(store.read().accounts.length)throw new AppError('OAUTH_CONFIG','Disconnect existing accounts before changing the OAuth application.');
-    await store.update(state=>{state.oauth={clientId:input.clientId,clientSecret:input.clientSecret};});return {saved:true};
+    await store.update(state=>{state.oauth={clientId:input.clientId,clientSecret:input.clientSecret};note(state,'security','A Google OAuth client was saved for connecting Gmail.');});return {saved:true};
   }
   if(path==='/api/oauth/connect')return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true});
   if(path==='/api/accounts/remove') {
@@ -39,7 +40,7 @@ export async function automationApi(path,input,engine) {
     const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
     // Google cancels InboxPilot's access first; the account is removed here either way.
     const revoked=await engine.google.revoke(account.tokens?.refresh_token);
-    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});return {removed:true,revoked};
+    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];note(state,'account',`${account.email} was disconnected and its emails and drafts removed from this computer. ${revoked?'Google cancelled InboxPilot\'s access.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`);});return {removed:true,revoked};
   }
   if(path==='/api/cloud/save') {
     const id=input.provider,provider=cloudProvider(id);if(!provider||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
@@ -48,14 +49,14 @@ export async function automationApi(path,input,engine) {
     if(input.consent!==true)throw new AppError('CLOUD_CONSENT',`Allow InboxPilot to send email and resume text to ${provider.label} first.`);
     // Prove the key works before storing it.
     let models;try{models=await engine.cloud.models(id,{apiKey});}catch(error){throw new AppError('CLOUD_KEY',error.status===401||error.status===403?`${provider.label} rejected this key. Create a new key and try again.`:error.message);}
-    await store.update(state=>{state.cloud={...state.cloud,[id]:{apiKey,consent:true,savedAt:new Date().toISOString()}};});
+    await store.update(state=>{const again=!!state.cloud?.[id];state.cloud={...state.cloud,[id]:{apiKey,consent:true,savedAt:new Date().toISOString()}};note(state,'security',`${again?'A new':/^[aeiou]/i.test(provider.label)?'An':'A'} ${provider.label} API key was saved. You allowed InboxPilot to send email and resume text to ${provider.label}.`);});
     engine.cloud.cache.set(id,{at:Date.now(),models});engine.cloud.cooldown.delete(id);
     return {saved:true,freeModels:models.length,best:models.slice(0,TOP_MODELS).map(model=>model.id)};
   }
   if(path==='/api/cloud/remove') {
     const id=input.provider;if(!cloudProvider(id))throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
     if(parseCloudModel(store.read().settings.model)?.provider===id)throw new AppError('CLOUD_IN_USE','Choose another model for scanning before removing this key.');
-    await store.update(state=>{if(state.cloud)delete state.cloud[id];});engine.cloud?.cache.delete(id);return {removed:true};
+    await store.update(state=>{if(state.cloud?.[id]){delete state.cloud[id];note(state,'security',`The ${cloudProvider(id).label} API key was removed.`);}});engine.cloud?.cache.delete(id);return {removed:true};
   }
   if(path==='/api/cloud/refresh') {
     const id=input.provider;if(!cloudProvider(id)||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
@@ -66,9 +67,9 @@ export async function automationApi(path,input,engine) {
     const settings=validateSettings(input,store.read().settings);
     if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
     if(settings.autoSend&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','Approve the selected resume before enabling automatic sending.');
-    await store.update(state=>{state.settings=settings;});return {saved:true};
+    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
   }
-  if(path==='/api/startup')return setStartup(input.enabled===true);
+  if(path==='/api/startup'){const result=await setStartup(input.enabled===true);await store.update(state=>note(state,'settings',`Start with Windows turned ${input.enabled===true?'on':'off'}.`));return result;}
   if(path==='/api/scan')return engine.scan(input.accountId);
   if(path==='/api/alerts/retry') {
     const alert=store.read().alerts.find(item=>item.id===input.id);if(!alert)throw new AppError('ALERT_MISSING','Email not found.');
@@ -77,10 +78,10 @@ export async function automationApi(path,input,engine) {
   }
   if(path==='/api/resumes/upload')return importResume(input,store);
   if(path==='/api/resumes/approve') {
-    await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');file.approved=true;if(input.makeDefault)state.settings.resumeId=file.id;});return {approved:true};
+    await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');file.approved=true;if(input.makeDefault)state.settings.resumeId=file.id;note(state,'resume',`Resume approved for applications: ${file.name}${input.makeDefault?' (default)':''}.`);});return {approved:true};
   }
   if(path==='/api/resumes/remove') {
-    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id){state.settings.resumeId='';state.settings.autoSend=false;}});return {removed:true};
+    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');const file=state.attachments.find(file=>file.id===input.id);state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id){state.settings.resumeId='';state.settings.autoSend=false;}if(file)note(state,'resume',`Resume removed from this computer: ${file.name}.`);});return {removed:true};
   }
   if(path==='/api/resumes/file') {
     const file=store.read().attachments.find(file=>file.id===input.id);if(!file)throw new AppError('FILE_MISSING','Resume not found.');return {name:file.name,data:file.data,mimeType:file.mimeType};
@@ -112,7 +113,7 @@ export async function automationApi(path,input,engine) {
     let url;try{url=new URL(input.url);}catch{throw new AppError('OVERLEAF_URL','Enter an Overleaf project URL.');}
     if(url.origin!=='https://www.overleaf.com'||!/^\/project\/[a-f0-9]{24}$/i.test(url.pathname))throw new AppError('OVERLEAF_URL','Use the exact https://www.overleaf.com/project/... URL.');
     if(input.authorized!==true)throw new AppError('OVERLEAF_PERMISSION','Authorize this project before saving its link.');
-    await store.update(state=>{state.overleaf={url:url.origin+url.pathname,authorizedAt:new Date().toISOString()};});return {url:url.origin+url.pathname};
+    await store.update(state=>{state.overleaf={url:url.origin+url.pathname,authorizedAt:new Date().toISOString()};note(state,'settings','An Overleaf project was linked for resume suggestions.');});return {url:url.origin+url.pathname};
   }
   if(path==='/api/drafts/update') {
     await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft||draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent review drafts can be edited.');if(!address(input.to)||typeof input.body!=='string'||input.body.length>12000||typeof input.subject!=='string'||/[\r\n]/.test(input.subject)||input.subject.length>300||!Array.isArray(input.attachmentIds)||input.attachmentIds.length>3)throw new AppError('DRAFT','Check recipient, subject, body and attachments.');if(input.to!==draft.to){draft.threadId='';draft.messageId='';}Object.assign(draft,{to:address(input.to),subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,approval:null});draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));});
