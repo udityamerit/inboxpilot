@@ -578,19 +578,25 @@ namespace InboxPilotSetup
             string previous = null;
             if (Directory.Exists(folder))
             {
-                if (App.IsEmptyOrMissing(folder)) Directory.Delete(folder);
-                else
+                var empty = App.IsEmptyOrMissing(folder);
+                var aside = folder + ".old-" + suffix;
+                for (int attempt = 1; ; attempt++)
                 {
-                    previous = folder + ".old-" + suffix;
-                    for (int attempt = 1; ; attempt++)
+                    try
                     {
-                        try { Directory.Move(folder, previous); break; }
-                        catch (Exception error)
-                        {
-                            if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
-                            if (attempt >= 12) throw new UserError("Windows is still using files in " + folder + ". Close InboxPilot and any window open in that folder, then try again.");
-                            Thread.Sleep(500);
-                        }
+                        if (empty) Directory.Delete(folder);
+                        else { Directory.Move(folder, aside); previous = aside; }
+                        break;
+                    }
+                    catch (Exception error)
+                    {
+                        if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                        // A program started in the folder keeps the folder itself in use while every file in it can still be
+                        // replaced: for example Ollama and its model runners when InboxPilot 0.3.3 or older started them.
+                        // Then the folder stays and its contents are swapped.
+                        if (attempt >= 4 && SwapContents(staging, folder, aside)) return;
+                        if (attempt >= 12) throw new UserError("Windows is still using files in " + folder + ". Close InboxPilot and any window open in that folder, then try again.");
+                        Thread.Sleep(500);
                     }
                 }
             }
@@ -601,6 +607,45 @@ namespace InboxPilotSetup
                 throw;
             }
             if (previous != null && !App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+        }
+
+        // Moves the folder's entries to previous, then the new version's entries into the folder. When an entry cannot be
+        // moved, every entry is moved back where it was and the result is false.
+        static bool SwapContents(string staging, string folder, string previous)
+        {
+            var moved = new List<KeyValuePair<string, string>>();
+            try
+            {
+                Directory.CreateDirectory(previous);
+                foreach (var entry in Directory.GetFileSystemEntries(folder)) MoveEntry(entry, Path.Combine(previous, Path.GetFileName(entry)), moved);
+                foreach (var entry in Directory.GetFileSystemEntries(staging)) MoveEntry(entry, Path.Combine(folder, Path.GetFileName(entry)), moved);
+            }
+            catch (Exception error)
+            {
+                Log.Write("Could not replace the contents of " + folder + ": " + error.Message);
+                for (int index = moved.Count - 1; index >= 0; index--)
+                {
+                    try { MoveEntry(moved[index].Value, moved[index].Key, null); }
+                    catch (Exception undo)
+                    {
+                        Log.Write("Could not move " + moved[index].Value + " back: " + undo.Message);
+                        throw new UserError("The update could not finish, and part of the previous version is in " + previous + ". Run the setup again.");
+                    }
+                }
+                try { Directory.Delete(previous); } catch { }
+                if (error is IOException || error is UnauthorizedAccessException) return false;
+                throw;
+            }
+            Log.Write("The folder " + folder + " was in use by another program, so its contents were replaced");
+            if (!App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+            return true;
+        }
+
+        static void MoveEntry(string source, string target, List<KeyValuePair<string, string>> moved)
+        {
+            if (Directory.Exists(source)) Directory.Move(source, target);
+            else File.Move(source, target);
+            if (moved != null) moved.Add(new KeyValuePair<string, string>(source, target));
         }
     }
 

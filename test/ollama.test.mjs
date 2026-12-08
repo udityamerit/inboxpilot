@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OllamaProvider, classifyModel, chooseModel, findOllama, validDownloadName } from '../src/ollama.mjs';
+import os from 'node:os';
+import { EventEmitter } from 'node:events';
+import { OllamaProvider, classifyModel, chooseModel, endProcessTree, findOllama, validDownloadName } from '../src/ollama.mjs';
 
 const GiB = 1024 ** 3;
 const memory = { total: 16 * GiB, free: 10 * GiB };
@@ -50,6 +52,39 @@ test('finds an installed runtime in a path with spaces', async () => {
 });
 test('reports installer needed when starting without an executable', async () => {
   await assert.rejects(providerFor({}, { find: async () => null }).start(), { code: 'NOT_INSTALLED' });
+});
+const fakeChild = (pid = 4242) => Object.assign(new EventEmitter(), { pid, exitCode: null, signalCode: null, kills: 0, kill() { this.kills++; } });
+test('starts Ollama outside the app folder and ends it together with its model runners', async () => {
+  const routes = {}, child = fakeChild(), ended = [];
+  let started;
+  const provider = providerFor(routes, {
+    spawnImpl: (file, args, options) => { started = { file, args, options }; Object.assign(routes, { '/api/version': { version: 'test' }, '/api/tags': { models: [] } }); return child; },
+    endTree: target => ended.push(target),
+  });
+  assert.equal((await provider.start()).running, true);
+  assert.deepEqual(started.args, ['serve']);
+  assert.equal(started.options.cwd, os.homedir());
+  assert.equal(started.options.env.OLLAMA_HOST, '127.0.0.1:11434');
+  provider.stopOwnedRuntime();
+  assert.deepEqual(ended, [child]);
+  provider.stopOwnedRuntime();
+  assert.equal(ended.length, 1, 'an Ollama InboxPilot did not start, or already ended, is left alone');
+});
+test('ends a whole process tree on Windows and falls back to ending the process', () => {
+  const calls = [], child = fakeChild();
+  endProcessTree(child, { platform: 'win32', systemRoot: 'C:\\Windows', run: (file, args, options) => { calls.push({ file, args, options }); return { status: 0 }; } });
+  assert.equal(calls[0].file, 'C:\\Windows\\System32\\taskkill.exe');
+  assert.deepEqual(calls[0].args, ['/PID', '4242', '/T', '/F']);
+  assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(child.kills, 0);
+  endProcessTree(child, { platform: 'win32', systemRoot: 'C:\\Windows', run: () => ({ status: 1 }) });
+  assert.equal(child.kills, 1, 'taskkill failed, so the process itself is ended');
+  endProcessTree(child, { platform: 'linux', run: () => { throw new Error('not used on Linux'); } });
+  assert.equal(child.kills, 2);
+  for (const ended of [{ ...fakeChild(), exitCode: 0 }, { ...fakeChild(), signalCode: 'SIGTERM' }, { ...fakeChild(), pid: undefined }]) {
+    endProcessTree(ended, { platform: 'win32', run: () => { throw new Error('an ended process is not touched'); } });
+    assert.equal(ended.kills, 0);
+  }
 });
 test('revalidates model metadata and blocks a cloud model disguised by tags', async () => {
   const provider = providerFor({ '/api/version': { version: 'test' }, '/api/tags': { models: [llama] }, '/api/show': { remote_host: 'https://ollama.com', capabilities: ['completion'] } });

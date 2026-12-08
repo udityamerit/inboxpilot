@@ -2,6 +2,14 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] - 2026-12-08
+
+### Fixed
+
+- **Updates no longer fail while Ollama runs.** InboxPilot started Ollama in its own program folder. Ollama, and every model it loaded, kept that folder in use, so Windows refused to replace it: setup stopped with "Windows is still using files". InboxPilot now starts Ollama in your user folder.
+- **No more leftover model processes.** When InboxPilot closed the Ollama it had started, the model runners (llama-server) kept running with the model in memory until Windows restarted. InboxPilot now ends Ollama together with its runners.
+- **Setup replaces a folder that is still in use.** When another program keeps the InboxPilot folder itself open, setup now swaps the folder's contents and puts everything back if a file cannot be moved. Updates from 0.3.3 and older, whose Ollama may still hold the folder, install too.
+
 ## [0.3.3] - 2026-12-08
 
 A security and production release. InboxPilot now meets the production standard: nothing in the app is a test, sample or preview.

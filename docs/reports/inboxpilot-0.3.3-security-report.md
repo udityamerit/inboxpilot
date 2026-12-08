@@ -184,6 +184,8 @@ flowchart LR
 
 **Not covered yet:** installing a later version from inside 0.3.3, which is first possible when 0.3.4 is released. The signature and download steps were checked against the published release; the install step is covered by the tests.
 
+**Found after the release:** installing 0.3.3 on the development PC failed at first, because an Ollama model runner that InboxPilot had left running kept the program folder in use. The same would have stopped updates installed from inside 0.3.3. [InboxPilot 0.3.4](inboxpilot-0.3.4-update-fix-report.md) removes the cause and lets setup replace a folder that is still in use.
+
 ## 11. What remains
 
 - **Malware running as you** can read anything you can. The plan's next phase adds an optional passphrase or Windows Hello lock (S4) and a sandboxed attachment parser (S5).

@@ -110,6 +110,18 @@ namespace InboxPilotDesktop
         public static readonly string WebView2Sdk = Path.Combine(AppFolder, "runtime", "webview2");
         public static readonly string Server = Path.Combine(AppFolder, "src", "server.mjs");
 
+        // Programs keep the folder they start in for as long as they run, and pass it on to the programs they start
+        // (the service, Ollama, a browser opened for sign-in). Started outside the app folder, none of them keeps it
+        // in use, so an update can replace it.
+        public static string WorkFolder
+        {
+            get
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                return !string.IsNullOrEmpty(home) && Directory.Exists(home) ? home : Path.GetTempPath();
+            }
+        }
+
         // The bundled runtime, or Node.js from PATH in a source checkout.
         public static string Node
         {
@@ -265,7 +277,7 @@ namespace InboxPilotDesktop
             }
             var start = new ProcessStartInfo(Paths.Node, "\"" + Paths.Server + "\" --desktop")
             {
-                WorkingDirectory = Paths.AppFolder,
+                WorkingDirectory = Paths.WorkFolder,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
@@ -851,6 +863,8 @@ namespace InboxPilotDesktop
         {
             var background = args.Any(arg => string.Equals(arg, "--background", StringComparison.OrdinalIgnoreCase));
             var devtools = args.Any(arg => string.Equals(arg, "--devtools", StringComparison.OrdinalIgnoreCase));
+            // Shortcuts and Start with Windows open InboxPilot in its own folder.
+            try { Directory.SetCurrentDirectory(Paths.WorkFolder); } catch { }
             bool created;
             using (var mutex = new Mutex(true, MutexName, out created))
             {

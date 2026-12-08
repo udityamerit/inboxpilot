@@ -1,10 +1,21 @@
 import os from 'node:os';
 import path from 'node:path';
 import { access } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { AppError } from './errors.mjs';
 
 const GIB = 1024 ** 3;
+
+/** Ends a process and every process it started. On Windows, ending `ollama serve` alone leaves its model runners
+ * (llama-server) running: they keep the model in memory and the folder Ollama was started in stays in use. */
+export function endProcessTree(child, { platform = process.platform, run = spawnSync, systemRoot = process.env.SystemRoot || 'C:\\Windows' } = {}) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (platform === 'win32') {
+    const result = run(path.join(systemRoot, 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10_000 });
+    if (result?.status === 0) return;
+  }
+  child.kill();
+}
 export function validDownloadName(name) {
   return typeof name === 'string' && name.length <= 150 && /^(?:[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(name) && !/(?:[:\-]cloud)(?:$|[:\-])/i.test(name);
 }
@@ -55,11 +66,12 @@ export async function findOllama({ env = process.env, platform = process.platfor
 /** Provider contract: inspect(), generate({model,messages,schema,signal}), download().
  * A future Bedrock provider must implement this contract; no implicit cloud fallback. */
 export class OllamaProvider {
-  constructor({ fetchImpl = fetch, memory = () => ({ total: os.totalmem(), free: os.freemem() }), find = findOllama, spawnImpl = spawn } = {}) {
+  constructor({ fetchImpl = fetch, memory = () => ({ total: os.totalmem(), free: os.freemem() }), find = findOllama, spawnImpl = spawn, endTree = endProcessTree } = {}) {
     this.fetch = fetchImpl;
     this.memory = memory;
     this.find = find;
     this.spawn = spawnImpl;
+    this.endTree = endTree;
     this.base = 'http://127.0.0.1:11434';
     this.starting = null;
     this.child = null;
@@ -120,8 +132,10 @@ export class OllamaProvider {
     const executable = await this.find();
     if (!executable) throw new AppError('NOT_INSTALLED', 'Install Ollama, then select Check again. Your existing models will be detected automatically.');
     // Never edit the user's Ollama settings or expose the service on the network.
+    // Ollama and its model runners keep the folder they start in for as long as they run. Started in InboxPilot's
+    // own folder, they would keep it in use and Windows could not replace it during an update.
     const child = this.spawn(executable, ['serve'], {
-      windowsHide: true, stdio: 'ignore',
+      cwd: os.homedir(), windowsHide: true, stdio: 'ignore',
       env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_NO_CLOUD: '1' },
     });
     this.child = child;
@@ -195,7 +209,8 @@ export class OllamaProvider {
   }
 
   stopOwnedRuntime() {
-    this.child?.kill();
+    const child = this.child;
     this.child = null;
+    if (child) this.endTree(child);
   }
 }
