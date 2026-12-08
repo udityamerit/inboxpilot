@@ -8,7 +8,7 @@ New foundations for the agent features of the [1.0 plan](docs/roadmap/inboxpilot
 
 ### Added
 
-- **Passphrase lock.** **Model & setup → Data protection** can add a passphrase. InboxPilot then locks by hand or after 5, 15, 30, 60 or 240 minutes without use; while locked it holds no key and does not scan. Wrong passphrases wait longer each time, up to 30 seconds.
+- **Passphrase lock.** **Model & setup → Data protection** can add a passphrase. InboxPilot then locks by hand or after 5, 15 or 30 minutes, 1 hour or 4 hours without use; while locked it holds no key and does not scan. Wrong passphrases wait longer each time, up to 30 seconds.
 - **Personal-mode Google apps.** Under **Connect Gmail**, **Or connect one account with its own Personal-mode app** connects an account through a Google app that only that account can sign in to: no publishing, no unverified-app screen, and the account stays connected. Each account can use its own app; the shared Google app still works.
 - **Audit log.** Sends, settings changes and security events are recorded in a chain of keyed hashes, so a changed, removed or inserted entry shows.
 - **Retries that survive a restart.** When Google cannot be reached as you disconnect an account, InboxPilot keeps asking it to cancel the access for about 3 days, even across restarts.
