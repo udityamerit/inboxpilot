@@ -184,7 +184,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are encrypted with AES-GCM in `%APPDATA%\OllamaMail`; Windows DPAPI protects the key. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
-- **Only the services you use.** Every connection passes a built-in allow list: Google (sign-in, Gmail, Calendar), GitHub for updates, the cloud model providers you added a key for, and Ollama on this computer. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
+- **Only the services you use.** Every connection passes a built-in allow list: Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), and Ollama on this computer. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
 - **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
 - **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
 - **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -260,7 +260,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 
 ## Roadmap
 
-The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a code-signed installer, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
+The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap), and each finished phase has a report in [`docs/reports`](docs/reports) that explains how it works. Open work includes a code-signed installer, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
 
 ## Brand
 

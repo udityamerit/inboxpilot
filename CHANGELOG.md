@@ -9,7 +9,7 @@ A security and production release. InboxPilot now meets the production standard:
 ### Security
 
 - **The local session secret is never served over HTTP.** Before, any program on the computer, including those of other Windows users, could read it from `/api/session` and use the local service. Now the desktop app reads it from the service's private output pipe and gives it only to its own window, and a browser tab gets it once through a one-time link that expires after 2 minutes. A second start reads it from `service.json`, where it is encrypted for your Windows account.
-- **Only the services InboxPilot needs.** Every connection passes an allow list (Google sign-in, Gmail and Calendar; GitHub for InboxPilot's releases; cloud model providers you added a key for; Ollama on this computer). Redirects are checked at each step and anything else is blocked.
+- **Only the services InboxPilot needs.** Every connection passes an allow list (Google sign-in, Gmail and Calendar; GitHub for InboxPilot's releases; the free cloud model providers OpenRouter, Groq and Google Gemini, which InboxPilot contacts only with a key you added; Ollama on this computer). Redirects are checked at each step and anything else is blocked.
 - **Network activity** in **Model & setup** lists every connection since InboxPilot started: time, service and address, never contents.
 - **Disconnecting an account revokes InboxPilot's access at Google**, so its tokens stop working everywhere. If Google cannot be reached, the app says so and links to your Google permissions page.
 - **Clean logs.** Tokens, keys, the session secret and email addresses are masked in `service.log`.
