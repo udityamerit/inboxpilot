@@ -1,13 +1,22 @@
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { spawnSandboxed } from './security/sandbox.mjs';
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { hash } from './mail.mjs';
 
 export const MIME = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv:'text/csv', txt:'text/plain', tex:'application/x-tex', ics:'text/calendar', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg' };
-export function readDocument(name, data) {
+const WORKER = fileURLToPath(new URL('./document-worker.mjs', import.meta.url));
+// Reads a document in the sandboxed reader. A scanned PDF has no text to read: unless `images` is false, its first
+// three pages are drawn as pictures in a second reader, the only one that may load the native canvas library, so a
+// vision model can read them.
+export async function readDocument(name, data, { images = true } = {}) {
+  const parsed = await runReader(name, data);
+  if (parsed.scanned && images) parsed.images = (await runReader(name, data, { render: true })).images;
+  return parsed;
+}
+function runReader(name, data, { render = false } = {}) {
   return new Promise((resolve, reject) => {
-    const worker=spawn(process.execPath,['--max-old-space-size=256',fileURLToPath(new URL('./document-worker.mjs',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+    const worker=spawnSandboxed(render?[WORKER,'--render']:[WORKER],{render});
     const timer = setTimeout(() => { worker.kill(); reject(new AppError('DOCUMENT_TIMEOUT', 'Document parsing exceeded its time limit. Use a smaller file.')); }, 20000);
     let output='';worker.stdout.on('data',chunk=>{output+=chunk;if(output.length>20*1024**2)worker.kill();});worker.stderr.resume();
     worker.once('error', () => { clearTimeout(timer); reject(new AppError('DOCUMENT_ERROR','The document could not be safely read.')); });

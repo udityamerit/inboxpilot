@@ -17,6 +17,15 @@ test('reads candidate IDs and source rows from Excel sheets',async()=>{
   const zip=zipSync({'[Content_Types].xml':strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>'),'xl/workbook.xml':strToU8('<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Candidates" sheetId="1" r:id="rId1"/></sheets></workbook>'),'xl/_rels/workbook.xml.rels':strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),'xl/worksheets/sheet1.xml':strToU8('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>ID</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Alex Example</t></is></c><c r="B2" t="inlineStr"><is><t>STU001</t></is></c></row></sheetData></worksheet>')});
   const parsed=await readDocument('list.xlsx',Buffer.from(zip).toString('base64'));assert.match(parsed.text,/Candidates!row 2: Alex Example \| STU001/);
 });
+test('a scanned PDF is drawn as pictures by the reader that may load the canvas library, and only when asked',async()=>{
+  const doc=await PDFDocument.create();doc.addPage([400,300]);
+  const data=Buffer.from(await doc.save()).toString('base64');
+  const quick=await readDocument('scan.pdf',data,{images:false});
+  assert.deepEqual([quick.scanned,quick.images.length],[true,0]);
+  const drawn=await readDocument('scan.pdf',data);
+  assert.equal(drawn.images.length,1);
+  assert.equal(Buffer.from(drawn.images[0],'base64').subarray(1,4).toString(),'PNG');
+});
 test('resume import starts unapproved and blocks unsupported files',async()=>{
   const store=new MemoryStore();await importResume({name:'resume.txt',data:Buffer.from('Alex Example Python').toString('base64')},store);assert.equal(store.read().attachments[0].approved,false);
   await assert.rejects(importResume({name:'run.exe',data:'aGVsbG8='},store),{code:'FILE_TYPE'});

@@ -406,8 +406,8 @@ export class Automation {
       if(/\.(png|jpe?g|gif|webp)$/i.test(file.name)){if(file.size>100*1024)unchecked=true;continue;}
       if(file.size>8*1024**2||!/\.(pdf|docx|xlsx|csv|txt)$/i.test(file.name)){unchecked=true;continue;}
       try {
-        const parsed=await readDocument(file.name,(await this.google.attachment(accountId,message.id,file.id)).toString('base64'));
-        if(parsed.images?.length||!String(parsed.text||'').trim()){unchecked=true;continue;}
+        const parsed=await readDocument(file.name,(await this.google.attachment(accountId,message.id,file.id)).toString('base64'),{images:false});
+        if(parsed.scanned||!String(parsed.text||'').trim()){unchecked=true;continue;}
         if(namesYou(parsed.text))return {message,read:true};
       } catch(error){if(FATAL.includes(error.code))throw error;unchecked=true;}
     }

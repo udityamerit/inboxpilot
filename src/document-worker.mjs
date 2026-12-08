@@ -1,7 +1,13 @@
+﻿// Reads one document. documents.mjs runs this in a sandboxed process (security/sandbox.mjs): with --render it draws
+// the first pages of a scanned PDF as pictures, and otherwise it reads text.
+import { lockDown } from './security/sandbox.mjs';
+const render = process.argv.includes('--render');
+lockDown({ render });
+
 let input='';for await(const chunk of process.stdin)input+=chunk;
 const workerData=JSON.parse(input);
 const bytes = Buffer.from(workerData.data, 'base64');
-let text = '',images=[];
+let text = '',images=[],scanned=false;
 // Hyperlinks hidden behind words like "Repository" are kept so letters can cite the real URLs.
 const links=new Map();
 const addLink=(label,url)=>{url=String(url||'').trim();if(/^https?:\/\/\S{4,500}$/i.test(url)&&!links.has(url)&&links.size<60)links.set(url,String(label||'').replace(/\s+/g,' ').trim().slice(0,120));};
@@ -9,9 +15,13 @@ try {
   const extension = workerData.name.split('.').pop().toLowerCase();
   if (extension === 'pdf') {
     const { PDFParse } = await import('pdf-parse');
-    const parser = new PDFParse({ data: bytes });
-    try { text = (await parser.getText()).text; try{const info=await parser.getInfo({parsePageInfo:true});for(const page of info.pages||[])for(const link of page.links||[])addLink(link.text,link.url);}catch{} if(text.replace(/--\s*\d+\s*of\s*\d+\s*--/g,'').trim().length<20){const rendered=await parser.getScreenshot({first:3,desiredWidth:1200,imageDataUrl:false});images=rendered.pages.map(page=>Buffer.from(page.data).toString('base64'));} } finally { await parser.destroy(); }
-  } else if (extension === 'docx') {
+    const parser = new PDFParse({ data: bytes, isEvalSupported: false });
+    try {
+      if (render) { const rendered=await parser.getScreenshot({first:3,desiredWidth:1200,imageDataUrl:false});images=rendered.pages.map(page=>Buffer.from(page.data).toString('base64')); }
+      else { text = (await parser.getText()).text; try{const info=await parser.getInfo({parsePageInfo:true});for(const page of info.pages||[])for(const link of page.links||[])addLink(link.text,link.url);}catch{} scanned=text.replace(/--\s*\d+\s*of\s*\d+\s*--/g,'').trim().length<20; }
+    } finally { await parser.destroy(); }
+  } else if (render) throw new Error('unsupported');
+  else if (extension === 'docx') {
     const mammoth = await import('mammoth'); text = (await mammoth.default.extractRawText({ buffer: bytes })).value;
     try{const html=(await mammoth.default.convertToHtml({buffer:bytes})).value;for(const [,url,label] of html.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g))addLink(label.replace(/<[^>]+>/g,''),url.replace(/&amp;/g,'&'));}catch{}
   } else if (extension === 'xlsx') {
@@ -26,5 +36,5 @@ try {
   } else if (['txt','csv','tex','ics'].includes(extension)) text = bytes.toString('utf8');
   else throw new Error('unsupported');
   if(links.size)text=`${text.trimEnd()}\n\nDocument links\n${[...links].map(([url,label])=>label&&label!==url?`${label}: ${url}`:url).join('\n')}\n`;
-  process.stdout.write('\nOMDOC:'+JSON.stringify({ text: text.slice(0,120000), truncated: text.length > 120000,images }));
-} catch { process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'The file could not be read. Password-protected, damaged and scanned PDFs may need a text export or a separately uploaded image.' })); }
+  process.stdout.write('\nOMDOC:'+JSON.stringify(render ? { images } : { text: text.slice(0,120000), truncated: text.length > 120000, images, scanned }));
+} catch (error) { process.stderr.write(String(error?.stack || error)); process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'The file could not be read. Password-protected, damaged and scanned PDFs may need a text export or a separately uploaded image.' })); }
