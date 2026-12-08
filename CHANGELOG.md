@@ -2,6 +2,25 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.5] - 2026-12-08
+
+Faster scans that show only what matters, and application drafts from lists of openings that give a recruiter's address.
+
+### Added
+
+- **Fetch: Important only** (the default) or **All emails**, next to **Scan now**. With Important only, new mail is sorted first by sender, subject and Gmail's preview: rules leave out job-board alerts and promotions, one model call sorts up to 25 emails, and only the emails picked are read in full. Emails skipped this way are read when you choose All emails. With real mail, 29 personal emails were sorted in about 17 seconds and 4 read in full, where reading every one took about 8 minutes.
+- **Lists of openings.** An email that lists job or internship posts with a recruiter's address under each, such as a placement office's, is split into one opening per address. Code finds and splits at the addresses; the model labels each post's role, company, skills and fit. The alert lists every opening with its recruiter and how well it fits your profile.
+- Openings that fit your profile at least partly get an application draft after the scan has read every important email; each letter sees only its own post. **Draft application** next to an opening drafts any other.
+- **Student or employee IDs** takes several IDs separated by commas, such as a register number and a placement portal ID. A register number that is part of a university email address counts as your ID too.
+
+### Changed
+
+- In a university or work inbox, the model picks only high-priority mail, and code looks inside the emails it left out: a list of openings with recruiters' addresses, or your name, email or ID in the email or an attached list, means the email is read. A selection list that does not name you is not read.
+- Drafts are prepared only for emails that give a recruiter's address.
+- Applications are sent from your personal Gmail, never from a university or work account. A draft from a university email is addressed from your personal Gmail and says so if that account cannot send yet.
+- Messages such as "Draft discarded" or "Model saved" appear as a short pop-up that closes after about 1.5 seconds; longer messages stay a little longer, and errors stay until you close them.
+- Email text is read up to 60,000 characters (was 16,000), so addresses at the end of long lists are found.
+
 ## [0.3.4] - 2026-12-08
 
 ### Fixed
@@ -154,6 +173,9 @@ First version in this repository.
 - InboxPilot brand identity, replacing the earlier Ollama Mail name while keeping existing data.
 
 [Unreleased]: https://github.com/udityamerit/inboxpilot/commits/main
+[0.3.5]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.5
+[0.3.4]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.4
+[0.3.3]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.3
 [0.3.2]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.2
 [0.3.1]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.1
 [0.3.0]: https://github.com/udityamerit/inboxpilot-releases/releases/tag/v0.3.0
