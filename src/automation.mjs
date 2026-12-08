@@ -267,10 +267,11 @@ async function mapLimit(items, limit, fn) {
 }
 
 export class Automation {
-  constructor({store,google,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; }
+  // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; }
   publicState() {
     const state=this.store.read();
-    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,...account})=>account),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
+    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
   }
   async audit(type,message) { await this.store.update(state=>{state.audit.push({id:randomUUID(),type,message,at:new Date(this.now()).toISOString()});state.audit=state.audit.slice(-500);}); }
   async initialize() {
@@ -313,7 +314,7 @@ export class Automation {
       const startedAt=account.scanCursor?.startedAt||this.now();
       const since=account.lastScan?Math.max(+new Date(account.lastScan)-2*86400000,this.now()-90*86400000):this.now()-state.settings.lookbackDays*86400000;
       const query=account.scanCursor?.query||`${state.settings.query} after:${Math.floor(since/1000)} before:${Math.floor(startedAt/1000)+1}`;
-      const page=await this.google.listMessages(accountId,query,account.scanCursor?.pageToken||'');
+      const page=await this.mail.listMessages(accountId,query,account.scanCursor?.pageToken||'');
       // Emails queued with "Queue another scan" are processed first, even when they are older than the scan window.
       const listed=page.messages||[],retry=new Set(account.retry||[]),queued=[...retry].filter(id=>!listed.some(item=>item.id===id)).map(id=>({id,queued:true}));
       // A queued email leaves the queue once it has been read again, whether it came from the queue or the listing.
@@ -327,7 +328,7 @@ export class Automation {
         const fresh=listed.filter(item=>!retry.has(item.id)&&!seen(item.id));checked=fresh.length;
         this.progress={accountId,phase:'sorting',done:0,total:fresh.length};
         const summaries=await mapLimit(fresh,6,async item=>{
-          try{return await this.google.messageSummary(accountId,item.id);}
+          try{return await this.mail.messageSummary(accountId,item.id);}
           catch(error){if(error.code==='GOOGLE_API')return null;throw error;}
           finally{this.progress.done++;}
         });
@@ -367,7 +368,7 @@ export class Automation {
         const key=`${accountId}:${item.id}`;
         if(seen(item.id)){this.progress.done++;await dequeue(item.id);continue;}
         let message;
-        try{message=fetched.get(item.id)||await this.google.message(accountId,item.id);fetched.delete(item.id);}
+        try{message=fetched.get(item.id)||await this.mail.message(accountId,item.id);fetched.delete(item.id);}
         catch(error){if(item.queued&&error.code==='GOOGLE_API'){this.progress.done++;await dequeue(item.id);continue;}throw error;}
         try {
           await this.processMessage(accountId,message,drafting); handled++;
@@ -396,7 +397,7 @@ export class Automation {
   // (your ID, email or name) in its text or, for a selection list, in an attached list; false when everything readable was
   // checked and it does neither; null when an attached list could not be checked (a scanned image needs the vision model).
   async lookInside(accountId,id,state) {
-    const message=await this.google.message(accountId,id),profile=state.profile,ids=yourIds(profile,state.accounts);
+    const message=await this.mail.message(accountId,id),profile=state.profile,ids=yourIds(profile,state.accounts);
     const namesYou=(text,options={})=>identityMatches(text,profile,options).length>0||mentionsId(text,ids);
     if(recruiterAddresses(message.text,state.accounts,profile).length>1||namesYou(message.text,{email:true,personalized:personalizedSender(message.from)}))return {message,read:true};
     if(!LIST_SUBJECT.test(message.subject))return {message,read:false};
@@ -406,7 +407,7 @@ export class Automation {
       if(/\.(png|jpe?g|gif|webp)$/i.test(file.name)){if(file.size>100*1024)unchecked=true;continue;}
       if(file.size>8*1024**2||!/\.(pdf|docx|xlsx|csv|txt)$/i.test(file.name)){unchecked=true;continue;}
       try {
-        const parsed=await readDocument(file.name,(await this.google.attachment(accountId,message.id,file.id)).toString('base64'),{images:false});
+        const parsed=await readDocument(file.name,(await this.mail.attachment(accountId,message.id,file.id)).toString('base64'),{images:false});
         if(parsed.scanned||!String(parsed.text||'').trim()){unchecked=true;continue;}
         if(namesYou(parsed.text))return {message,read:true};
       } catch(error){if(FATAL.includes(error.code))throw error;unchecked=true;}
@@ -431,7 +432,7 @@ export class Automation {
       if(file.size>8*1024**2){attachmentNotes.push(`${file.name}: exceeds 8 MB scan limit`);continue;}
       if(!/\.(pdf|docx|xlsx|csv|txt|png|jpe?g)$/i.test(file.name)){attachmentNotes.push(`${file.name}: format not supported`);continue;}
       try {
-        const bytes=await this.google.attachment(accountId,message.id,file.id);
+        const bytes=await this.mail.attachment(accountId,message.id,file.id);
         let parsed,wasImage=false;
         if(/\.(png|jpe?g)$/i.test(file.name)) {
           parsed={text:await transcribe(bytes.toString('base64'))};wasImage=true;
@@ -475,8 +476,8 @@ export class Automation {
   // Reads the sent folder only; keeps a few distinct letters the person wrote as style references.
   async learnStyle(accountId) {
     const account=this.store.read().accounts.find(item=>item.id===accountId);if(!account)throw new AppError('ACCOUNT_MISSING','Connect a Gmail account first.');
-    const page=await this.google.listMessages(accountId,'in:sent (application OR applying OR intern OR internship OR role OR position OR opportunity) newer_than:1y','');
-    const messages=[];for(const item of (page.messages||[]).slice(0,30))messages.push(await this.google.message(accountId,item.id));
+    const page=await this.mail.listMessages(accountId,'in:sent (application OR applying OR intern OR internship OR role OR position OR opportunity) newer_than:1y','');
+    const messages=[];for(const item of (page.messages||[]).slice(0,30))messages.push(await this.mail.message(accountId,item.id));
     const excluded=this.store.read().style?.excluded||[],style=learnStyle(messages,{excluded});
     if(!style.examples.length)throw new AppError('STYLE_NONE','No application emails were found in Sent mail from the last year.');
     // A signature the person edited is theirs; one learned earlier follows the new references.
@@ -521,7 +522,7 @@ export class Automation {
     if(!this.store.read().profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');
     const opening=recruiterEmail?(alert.openings||[]).find(item=>item.recruiterEmail===recruiterEmail):null;
     if(recruiterEmail&&!opening)throw new AppError('OPENING_MISSING','That opening is no longer listed. Refresh and try again.');
-    const message=await this.google.message(alert.accountId,alert.messageId);
+    const message=await this.mail.message(alert.accountId,alert.messageId);
     if(opening){const part=splitOpenings(message.text,alert.openings.map(item=>item.recruiterEmail)).find(item=>item.email===opening.recruiterEmail);return this.prepareDraft({...alert,...opening},openingJob(message,part,opening),{manual:true});}
     return this.prepareDraft(alert,message,{manual:true});
   }
@@ -562,14 +563,14 @@ export class Automation {
       draft.status='sending';draft.approval={hash:actual,mode:automatic?'rule':'review',at:new Date(this.now()).toISOString()};
     });
     try {
-      const sent=await this.google.send(payload.accountId,payload.raw,payload.threadId);
+      const sent=await this.mail.send(payload.accountId,payload.raw,payload.threadId);
       await this.store.update(state=>{const draft=state.drafts.find(item=>item.id===id);draft.status='sent';draft.sentId=sent.id;draft.sentAt=new Date(this.now()).toISOString();});
       await this.audit('sent','An approved application was accepted by Gmail.');return {sent:true};
     }catch(error){await this.store.update(state=>{const draft=state.drafts.find(item=>item.id===id);if(draft){draft.status='uncertain';draft.error='The outcome is uncertain. Reconcile with Sent mail before any further action.';}});throw new AppError('SEND_UNCERTAIN','Gmail did not confirm the send. Automatic retry is blocked to prevent duplicates.',502);}
   }
   async reconcile(id) {
     const draft=this.store.read().drafts.find(item=>item.id===id);if(!draft||draft.status!=='uncertain')throw new AppError('SEND_STATE','Only uncertain sends can be reconciled.');
-    const found=await this.google.findSent(draft.accountId,id);
+    const found=await this.mail.findSent(draft.accountId,id);
     if(found)await this.store.update(state=>{const current=state.drafts.find(item=>item.id===id);current.status='sent';current.sentId=found.id;current.error='';});
     return {found:!!found,message:found?'Found in Sent mail.':'Not found yet. The send remains uncertain; check Gmail manually. No retry was performed.'};
   }

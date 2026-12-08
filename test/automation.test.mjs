@@ -22,7 +22,7 @@ function fixture({auto=false}={}) {
   const store=new MemoryStore(state),calls={list:0,send:0,calendar:0};
   const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},messageSummary:async(_account,id)=>({id,from:message.from,subject:message.subject,snippet:message.text.slice(0,200),labels:['INBOX']}),message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;return {id:event.id,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
   const provider={inspect:async()=>({running:true,models:[]}),start:async()=>({}),generate:async request=>({text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'custom:local',durationMs:1})};
-  const engine=new Automation({store,google,provider,now:()=>now});return {store,google,provider,calls,engine};
+  const engine=new Automation({store,google,mail:google,provider,now:()=>now});return {store,google,provider,calls,engine};
 }
 test('encrypted persistence hides secrets and survives restart',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'ollama-vault-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -34,7 +34,7 @@ test('encrypted persistence hides secrets and survives restart',async t=>{
 test('schedule uses local time, coalesces due slots and survives engine restart',async()=>{
   const {engine,store,google,provider,calls}=fixture();assert.deepEqual(localClock(now,'Asia/Calcutta'),{date:'2026-12-06',time:'07:30'});
   await engine.tick();await engine.tick();assert.equal(calls.list,1);
-  const next=new Automation({store,google,provider,now:()=>now});await next.tick();assert.equal(calls.list,1);
+  const next=new Automation({store,google,mail:google,provider,now:()=>now});await next.tick();assert.equal(calls.list,1);
   assert.equal(store.read().drafts.length,1);
 });
 test('validates schedule, timezone and unattended send permissions',()=>{

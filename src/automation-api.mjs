@@ -8,6 +8,7 @@ import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
 import { note, settingsChanges, listText } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
+import { validClient } from './oauth-clients.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
 const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
@@ -31,11 +32,15 @@ export async function automationApi(path,input,engine) {
     profile.confirmed=true;await store.update(state=>{state.profile=profile;});return {saved:true};
   }
   if(path==='/api/oauth/config') {
-    if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(input.clientId||'')||typeof input.clientSecret!=='string'||input.clientSecret.length<5||input.clientSecret.length>300)throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');
-    if(store.read().accounts.length)throw new AppError('OAUTH_CONFIG','Disconnect existing accounts before changing the OAuth application.');
+    if(!validClient(input))throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');
+    // Accounts with their own Personal-mode client do not use the shared Google app.
+    if(store.read().accounts.some(account=>!account.oauth?.clientId))throw new AppError('OAUTH_CONFIG','Disconnect the accounts that use your Google app before changing it.');
     await store.update(state=>{state.oauth={clientId:input.clientId,clientSecret:input.clientSecret};note(state,'security','A Google OAuth client was saved for connecting Gmail.');});return {saved:true};
   }
-  if(path==='/api/oauth/connect')return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true});
+  if(path==='/api/oauth/connect') {
+    const personal=input.personal&&typeof input.personal==='object'?{clientId:input.personal.clientId,clientSecret:input.personal.clientSecret}:null;
+    return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true,accountId:typeof input.accountId==='string'?input.accountId:'',personal});
+  }
   if(path==='/api/accounts/remove') {
     if(engine.running)throw new AppError('BUSY','Wait for the current scan to finish before disconnecting.');
     const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');

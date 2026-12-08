@@ -11,6 +11,7 @@ import { DB_FILE } from './db/database.mjs';
 import { DataLock } from './security/lock.mjs';
 import { backgroundJobs } from './background.mjs';
 import { GoogleClient } from './google.mjs';
+import { GmailRest } from './mail/gmail-rest.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
 import { notifyWindows } from './windows.mjs';
@@ -254,7 +255,7 @@ async function main() {
       const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
       try {
         const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud }), google = new GoogleClient(store);
-        const automation = new Automation({ store, provider, google, cloud, notify: notifyWindows });
+        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyWindows });
         await automation.initialize();
         automation.start();
         const jobs = backgroundJobs({ store, google });

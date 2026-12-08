@@ -184,9 +184,12 @@ function renderAccounts() {
   if(automationState.authError)root.append(make('p',`Last connection attempt failed: ${automationState.authError}`,'review-warning'));
   for(const account of automationState.accounts) {
     const card=make('article',undefined,'record');card.append(make('h3',account.email),make('p',`Last complete scan: ${dateText(account.lastScan)}`,'meta'));
+    if(account.personalClient)card.append(make('p','Signs in with its own Personal-mode Google app.','field-hint'));
     if(account.scanCursor)card.append(make('p','More messages are queued for the next scan.'));
     if(account.lastError)card.append(make('p',account.lastError,'review-warning'));
-    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Disconnect account',async()=>{if(!confirm(`Disconnect ${account.email}? InboxPilot cancels its access to this account at Google and removes its summaries and drafts here. Nothing in Gmail changes.`))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
+    // Signing in again keeps the account's Google app and permissions, and adds any permission ticked above.
+    const scopes=account.scopes||[];
+    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Connect again',()=>startGoogleSignIn({accountId:account.id,calendar:$('grant-calendar').checked||scopes.includes(SCOPE.calendar),send:$('grant-send').checked||scopes.includes(SCOPE.send)})),action('Disconnect account',async()=>{if(!confirm(`Disconnect ${account.email}? InboxPilot cancels its access to this account at Google and removes its summaries and drafts here. Nothing in Gmail changes.`))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
   }
 }
 function renderSuggestions() {
@@ -237,12 +240,19 @@ function watchGoogleConnection() {
     const added=state.accounts.find(account=>!known.has(account.id+'|'+account.connectedAt));
     if(!added&&!state.authError)return;
     stopGoogleWatch();automationState=state;renderAutomation();
-    if(added)notify(`Gmail connected: ${added.email}.`);else notify(state.authError,true);
+    if(added){notify(`Gmail connected: ${added.email}.`);if(added.personalClient){$('personal-secret').value='';$('personal-details').open=false;}}else notify(state.authError,true);
     bringAppToFront();
   };
   googleCheck=check;googleWatch=setInterval(check,2500);document.addEventListener('app-activated',check);
 }
-$('connect-google').onclick=function(){perform(this,async()=>{const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked,desktop:!!desktopHost});window.open(result.url,'_blank','noopener,noreferrer');watchGoogleConnection();notify(desktopHost?'Finish signing in to Google in your browser. InboxPilot comes back here when you are done.':'Finish signing in to Google in the new tab. This page updates when you are done.');});};
+const SCOPE={calendar:'https://www.googleapis.com/auth/calendar.events',send:'https://www.googleapis.com/auth/gmail.send'};
+async function startGoogleSignIn(options) {
+  const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked,...options,desktop:!!desktopHost});
+  window.open(result.url,'_blank','noopener,noreferrer');watchGoogleConnection();
+  notify(desktopHost?'Finish signing in to Google in your browser. InboxPilot comes back here when you are done.':'Finish signing in to Google in the new tab. This page updates when you are done.');
+}
+$('connect-google').onclick=function(){perform(this,()=>startGoogleSignIn({}));};
+$('connect-personal').onclick=function(){perform(this,()=>startGoogleSignIn({personal:{clientId:$('personal-client').value.trim(),clientSecret:$('personal-secret').value.trim()}}));};
 // Opened again from the Start menu or the browser: show what changed while the window was in the background.
 document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});
 $('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};

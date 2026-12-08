@@ -76,7 +76,7 @@ function fixture({ letter, tailoredSend }) {
   const google = { send: async (_account, raw) => { sent.push(Buffer.from(raw, 'base64url').toString()); return { id: 's1' }; } };
   const provider = { generate: async () => ({ model: 'm', text: JSON.stringify({ subject: 'Application for Backend Intern - Alex Example', body: letter }) }) };
   const notices = [];
-  const engine = new Automation({ store, google, provider, notify: async title => notices.push(title), now: () => Date.parse('2026-12-07T00:00:00Z') });
+  const engine = new Automation({ store, google, mail: google, provider, notify: async title => notices.push(title), now: () => Date.parse('2026-12-07T00:00:00Z') });
   const alert = { id: 'al1', accountId: 'a1', company: 'Nimbus', role: 'Backend Intern', recruiterEmail: 'jobs@nimbus.example', skills: ['Flask'], resumeSuggestions: [] };
   const message = { id: 'm1', subject: 'Backend Intern at Nimbus', from: 'jobs@nimbus.example', replyTo: 'jobs@nimbus.example', text: 'Nimbus hires a Backend Intern. Email jobs@nimbus.example.', receivedAt: '2026-12-06' };
   return { engine, store, sent, notices, alert, message };
@@ -190,7 +190,7 @@ test('a removed letter stays out of the learned style, and a learned signature f
   const messages = { new1: { id: 'new1', ...sent('Full-Stack Intern', letter('Hiring Team', 'Kind regards,\nAlex Example'), '2026-12-06') }, old1: { id: 'old1', ...sent('Application for Data Intern - Alex Example', letter('Ms Iyer', 'Best regards,\nAlex Example\n+91 9000000000').replace(prose, prose2), '2026-12-02') } };
   const state = initialState(); state.accounts = [{ id: 'a1', email: 'alex@example.com', scopes: [], tokens: {} }];
   const store = new MemoryStore(state), google = { listMessages: async () => ({ messages: [{ id: 'new1' }, { id: 'old1' }] }), message: async (_account, id) => messages[id] };
-  const engine = new Automation({ store, google, provider: {}, now: () => Date.parse('2026-12-07T00:00:00Z') });
+  const engine = new Automation({ store, google, mail: google, provider: {}, now: () => Date.parse('2026-12-07T00:00:00Z') });
   await engine.learnStyle('a1');
   assert.equal(store.read().settings.signature, 'Kind regards,\nAlex Example');
   const result = await engine.excludeStyleLetter('a1', 'new1');

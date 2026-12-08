@@ -36,6 +36,12 @@ export function splitSecrets(state) {
       if (!account || typeof account !== 'object') return account;
       const { tokens, ...rest } = account;
       if (tokens?.refresh_token) secrets.set(`account/${account.id}/refresh_token`, tokens.refresh_token);
+      // An account's own Personal-mode client keeps its secret apart, like the shared client's.
+      if (rest.oauth && typeof rest.oauth === 'object') {
+        const { clientSecret, ...oauth } = rest.oauth;
+        if (clientSecret) secrets.set(`account/${account.id}/clientSecret`, clientSecret);
+        rest.oauth = oauth;
+      }
       return rest;
     });
   }
@@ -53,6 +59,8 @@ export function joinSecrets(state, secrets) {
     if (!account || typeof account !== 'object') continue;
     const refresh = secrets.get(`account/${account.id}/refresh_token`);
     account.tokens = refresh ? { refresh_token: refresh } : {};
+    const clientSecret = secrets.get(`account/${account.id}/clientSecret`);
+    if (clientSecret && account.oauth && typeof account.oauth === 'object') account.oauth = { ...account.oauth, clientSecret };
   }
   return state;
 }

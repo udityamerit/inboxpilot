@@ -1,19 +1,15 @@
 import http from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { AppError } from './errors.mjs';
-import { hash, parseMessage } from './mail.mjs';
+import { hash } from './mail.mjs';
 import { listText, note } from './activity.mjs';
+import { clientOf, validClient } from './oauth-clients.mjs';
+import { queueRevoke } from './background.mjs';
+import { GMAIL } from './mail/gmail-rest.mjs';
 
-const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+// Signing in to Google and Google Calendar. Gmail itself is reached through a mail gateway (mail/gateway.mjs).
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const escapeHtml = text => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
-// Gmail's preview text arrives HTML-escaped ("don&#39;t").
-const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-export const decodeEntities = text => String(text).replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (match, dec, hex, name) => {
-  const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
-  if (code !== null) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-  return NAMED[name.toLowerCase()] ?? match;
-});
 // The page Google sends the browser back to. Started from the desktop app, it hands control back to the app through the
 // inboxpilot:// link (the browser asks once whether to open InboxPilot); the app also notices the new account on its own.
 export function callbackPage({ ok, heading, detail, returnToApp }) {
@@ -27,6 +23,13 @@ export function callbackPage({ ok, heading, detail, returnToApp }) {
     + `<body><main><h1${ok ? '' : ' class="bad"'}>${escapeHtml(heading)}</h1><p>${escapeHtml(detail)}</p><p>${next}</p>${back ? `<a href="${back}">Open InboxPilot</a>` : ''}</main></body></html>`;
 }
 export const SCOPES = { read: 'https://www.googleapis.com/auth/gmail.readonly', send: 'https://www.googleapis.com/auth/gmail.send', calendar: 'https://www.googleapis.com/auth/calendar.events' };
+
+// Google's reasons for refusing a sign-in that you can act on.
+const CONSENT_ERRORS = {
+  access_denied: 'Google connection was cancelled.',
+  client_user_mismatch: 'Only the Google account that created a Personal-mode app can sign in with it. Sign in with that account, or connect this account with your Google app instead.',
+  org_internal: 'This Google app is limited to its own organisation, so this account cannot sign in with it.',
+};
 
 export class GoogleClient {
   // Access tokens are kept only in memory (`access`), never in the vault: they last an hour and are fetched again with the
@@ -50,8 +53,9 @@ export class GoogleClient {
     const cached = this.access.get(accountId);
     if (cached && cached.expiresAt > Date.now() + 60000) return cached.token;
     if (!this.refreshing.has(accountId)) this.refreshing.set(accountId, (async () => {
-      const { oauth } = this.store.read();
-      const value = await this.tokenRequest({ client_id: oauth.clientId, client_secret: oauth.clientSecret, grant_type: 'refresh_token', refresh_token: account.tokens?.refresh_token });
+      // A refresh token works only with the client that issued it: the account's own, or the shared Google app.
+      const client = clientOf(this.store.read(), account);
+      const value = await this.tokenRequest({ client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'refresh_token', refresh_token: account.tokens?.refresh_token });
       // Google sends a refresh token here only when it replaces the old one; that one is kept in the vault.
       await this.store.update(state => {
         const current = state.accounts.find(item => item.id === accountId); if (!current) throw new AppError('ACCOUNT_MISSING', 'Account was disconnected.');
@@ -75,9 +79,21 @@ export class GoogleClient {
     if (response.status === 204) return {};
     return response.json();
   }
-  async beginAuth({ calendar = false, send = false, returnToApp = false } = {}) {
-    const { oauth } = this.store.read();
-    if (!oauth.clientId || !oauth.clientSecret) throw new AppError('OAUTH_SETUP', 'Save your Google Desktop OAuth client ID and secret first.');
+  // Opens Google's sign-in. With `personal`, the account signs in with that Personal-mode client, which is saved with
+  // the account once the sign-in succeeds. With `accountId`, that account signs in again with the client it already
+  // uses. Otherwise the shared Google app is used.
+  async beginAuth({ calendar = false, send = false, returnToApp = false, accountId = '', personal = null } = {}) {
+    const data = this.store.read();
+    const existing = accountId ? data.accounts.find(account => account.id === accountId) : null;
+    if (accountId && !existing) throw new AppError('ACCOUNT_MISSING', 'This Gmail account is no longer connected.');
+    let client;
+    if (personal) {
+      client = { clientId: String(personal.clientId || '').trim(), clientSecret: String(personal.clientSecret || '').trim(), personal: true };
+      if (!validClient(client)) throw new AppError('OAUTH_CONFIG', 'Enter the client ID and secret of the Personal-mode app.');
+    } else {
+      client = existing ? clientOf(data, existing) : data.oauth || {};
+      if (!client.clientId || !client.clientSecret) throw new AppError('OAUTH_SETUP', 'Save your Google Desktop OAuth client ID and secret first.');
+    }
     // A new attempt starts clean, so the app can tell this attempt's failure from an earlier one.
     this.lastAuthError = '';
     const state = randomBytes(32).toString('base64url'), verifier = randomBytes(48).toString('base64url');
@@ -85,13 +101,14 @@ export class GoogleClient {
     let used = false, timer, redirect;
     const callback = http.createServer(async (req, res) => {
       res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-store'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'");
+      let replaced = null;
       try {
         const url = new URL(req.url, redirect);
         if (url.pathname !== '/callback' || used || url.searchParams.get('state') !== state || req.headers.host !== new URL(redirect).host) { res.writeHead(400); res.end('Invalid or expired connection attempt.'); return; }
         used = true;
-        if (url.searchParams.has('error')) throw new AppError('CONSENT_DECLINED','Google connection was cancelled.');
+        if (url.searchParams.has('error')) { const error = url.searchParams.get('error'); throw new AppError('CONSENT_DECLINED', CONSENT_ERRORS[error] || `Google did not allow the connection (${error.slice(0, 80)}).`); }
         const code = url.searchParams.get('code'); if (!code) throw new AppError('OAUTH_CODE', 'Google did not return an authorization code.');
-        const tokens = await this.tokenRequest({ client_id: oauth.clientId, client_secret: oauth.clientSecret, code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' });
+        const tokens = await this.tokenRequest({ client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' });
         const granted = (tokens.scope || '').split(' ');
         if (!granted.includes(SCOPES.read)) throw new AppError('MISSING_SCOPE','Gmail read permission was not granted.');
         const profileResponse = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000), redirect: 'error' });
@@ -105,12 +122,17 @@ export class GoogleClient {
         const id = hash(profile.emailAddress.toLowerCase()).slice(0,24);
         await this.store.update(data => {
           const previous = data.accounts.find(account => account.id === id);
-          const refreshToken = tokens.refresh_token || previous?.tokens.refresh_token;
+          const own = client.personal ? { clientId: client.clientId, clientSecret: client.clientSecret, personal: true } : null;
+          // A refresh token works only with the client that issued it, so an old one is kept only for the same client.
+          const sameClient = previous && clientOf(data, previous).clientId === client.clientId;
+          const refreshToken = tokens.refresh_token || (sameClient ? previous.tokens?.refresh_token : '');
           if (!refreshToken) throw new AppError('NO_REFRESH_TOKEN','Google did not grant offline access. Reconnect and approve consent.');
-          const account = { ...previous, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, lastError: '', connectedAt: new Date().toISOString() };
+          if (previous && !sameClient && previous.tokens?.refresh_token) replaced = structuredClone(previous);
+          const { oauth: previousClient, ...rest } = previous || {};
+          const account = { ...rest, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, ...(own ? { oauth: own } : {}), lastError: '', connectedAt: new Date().toISOString() };
           data.accounts = [...data.accounts.filter(item => item.id !== id), account];
           const allowed = [granted.includes(SCOPES.read) && 'read your mail', granted.includes(SCOPES.send) && 'send mail you approve', granted.includes(SCOPES.calendar) && 'add calendar events'].filter(Boolean);
-          note(data, 'account', `${profile.emailAddress} was connected${previous ? ' again' : ''}. Google allows InboxPilot to ${listText(allowed)}.`);
+          note(data, 'account', `${profile.emailAddress} was connected${previous ? ' again' : ''}${own ? ' with its own Personal-mode Google app' : ''}. Google allows InboxPilot to ${listText(allowed)}.`);
         });
         this.access.set(id, { token: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
         this.lastAuthError = '';
@@ -120,48 +142,32 @@ export class GoogleClient {
         this.lastAuthError = reason; console.error(`Gmail connection failed: ${reason}`);
         res.writeHead(400); res.end(callbackPage({ ok: false, heading: 'Connection not completed', detail: `${reason} Check your OAuth setup and permissions in InboxPilot, then connect again.`, returnToApp }));
       }
-      finally { if (used) { clearTimeout(timer); callback.close(); this.pending.delete(callback); } }
+      finally {
+        if (used) { clearTimeout(timer); callback.close(); this.pending.delete(callback); }
+        if (replaced) { this.retiring = this.retire(replaced).catch(() => {}); await this.retiring; }
+      }
     });
     await new Promise((resolve, reject) => { callback.once('error', reject); callback.listen(0,'127.0.0.1',resolve); });
     redirect = `http://127.0.0.1:${callback.address().port}/callback`;
     timer = setTimeout(() => { callback.close(); this.pending.delete(callback); }, 10 * 60000); timer.unref(); this.pending.add(callback);
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    url.search = new URLSearchParams({ client_id: oauth.clientId, redirect_uri: redirect, response_type: 'code', scope: scopes.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', access_type: 'offline', prompt: 'consent select_account' });
+    url.search = new URLSearchParams({ client_id: client.clientId, redirect_uri: redirect, response_type: 'code', scope: scopes.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', access_type: 'offline', prompt: 'consent select_account', ...(existing ? { login_hint: existing.email } : {}) });
     return { url: url.href };
   }
-  async listMessages(accountId, query, pageToken = '') {
-    const params = new URLSearchParams({ q: query, maxResults: '50', includeSpamTrash: 'false', ...(pageToken ? { pageToken } : {}) });
-    return this.request(accountId, GMAIL + '/messages?' + params);
-  }
-  // Only the sender, subject, Gmail's labels and its short preview: enough to sort a scan without reading every email.
-  async messageSummary(accountId, id) {
-    const params = new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'From'], ['metadataHeaders', 'Subject']]);
-    const raw = await this.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}?${params}`);
-    const header = name => (raw.payload?.headers || []).find(item => String(item.name).toLowerCase() === name)?.value || '';
-    return { id: raw.id || id, threadId: raw.threadId || '', from: header('from'), subject: header('subject'), snippet: decodeEntities(raw.snippet || ''), labels: Array.isArray(raw.labelIds) ? raw.labelIds : [] };
-  }
-  async message(accountId, id) {
-    const raw = await this.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}?format=full`);
-    const message = parseMessage(raw);
-    for (const file of message.attachments.filter(file => (file.mimeType === 'text/calendar' || /\.ics$/i.test(file.name)) && file.id && file.size <= 200000).slice(0,3)) {
-      const attachment = await this.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(file.id)}`);
-      message.calendars.push(Buffer.from(attachment.data || '', 'base64url').toString('utf8'));
-    }
-    return message;
-  }
-  async attachment(accountId,messageId,attachmentId) {
-    const result=await this.request(accountId,GMAIL+`/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`);
-    const data=Buffer.from(result.data||'','base64url');if(data.length>8*1024**2)throw new AppError('FILE_SIZE','Attachment exceeds the 8 MB scan limit.');return data;
+  // An account now signs in with another client, so the access it gave the old client is cancelled. Google ends only
+  // that client's grant; the new one is not affected.
+  async retire(previous) {
+    const email = previous.email;
+    if (await this.revoke(previous.tokens.refresh_token)) return this.store.update(state => note(state, 'account', `Google cancelled the access ${email} had given the Google app it used before.`));
+    const queued = queueRevoke(this.store, previous, { replaced: true });
+    return this.store.update(state => note(state, queued ? 'account' : 'account-error', queued
+      ? `Google could not be reached to cancel the access ${email} had given the Google app it used before. InboxPilot keeps trying in the background.`
+      : `Google could not be reached to cancel the access ${email} had given the Google app it used before. Remove it at myaccount.google.com/permissions.`));
   }
   async insertEvent(accountId, event) {
     const result = await this.request(accountId, CALENDAR + '?sendUpdates=none', { method:'POST', body:event, allowedStatuses:[409] });
     if (result.httpStatus === 409) return this.request(accountId, CALENDAR + '/' + event.id);
     return result;
-  }
-  async send(accountId, raw, threadId) { return this.request(accountId, GMAIL + '/messages/send', { method: 'POST', body: { raw, ...(threadId ? { threadId } : {}) } }); }
-  async findSent(accountId, draftId) {
-    const result = await this.listMessages(accountId, `in:sent rfc822msgid:${draftId}@ollama-mail.local`);
-    return result.messages?.[0] || null;
   }
   // Cancels InboxPilot's access to the account at Google, so a copy of the token kept anywhere stops working.
   // Returns false when Google could not be reached; the account is then disconnected here only.
