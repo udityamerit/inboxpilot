@@ -28,6 +28,7 @@ const TIME = /\b(?:(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)(?![a-z]
 const ISO = /\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g;
 
 const CHANGE = /\b(?:postponed|rescheduled|re-scheduled|preponed|deferred|moved|shifted|changed|revised|pushed)\b/i;
+const MOVED = /\b(?:postponed|rescheduled|re-scheduled|preponed|deferred|change in schedule|schedule change|revised (?:schedule|date|time|timings?))\b|\b(?:moved|shifted|changed|pushed)\s+to\b/i;
 const CANCEL = /\b(?:cancel(?:l?ed|ling|lation)|called off|withdrawn|stands cancelled|will not (?:be held|take place)|has been dropped)\b/i;
 const PREVIOUS = /\b(?:planned|scheduled|originally|earlier|previously|was (?:to be )?(?:held|conducted)|instead of|from)\b[^.!?\n]{0,60}$/i;
 const NEW_TIME = /\b(?:now|new (?:date|time|schedule)|will (?:now )?be (?:held|conducted)|moved to|rescheduled to|postponed to|shifted to|changed to|revised to)\b|\bto\s*$/i;
@@ -178,9 +179,11 @@ export function eventFromText({ subject = '', text = '' }, { sentAt = Date.now()
   const end = chosen.end ?? chosen.start + 3600000;
   // An event that was already over when the email was sent is a record, not something to plan for.
   if (end <= sentAt - 60000) return null;
+  // A change names the earlier time, or says plainly in its subject or in the sentence with the new time that it moved.
+  const moved = previous ? CHANGE.test(all) || CANCEL.test(all) : MOVED.test(subject) || MOVED.test(chosen.sentence);
   return {
     start: new Date(chosen.start).toISOString(), end: new Date(end).toISOString(), kind, quote: chosen.quote, endAssumed: !chosen.end,
-    status: previous && (CHANGE.test(all) || CANCEL.test(all)) ? 'rescheduled' : 'scheduled', previousStart: previous?.start != null ? new Date(previous.start).toISOString() : null, previousDate: previous?.date || null,
+    status: moved ? 'rescheduled' : 'scheduled', previousStart: previous?.start != null ? new Date(previous.start).toISOString() : null, previousDate: previous?.date || null,
     upcoming: +new Date(chosen.start) > now, source: 'date in email',
   };
 }

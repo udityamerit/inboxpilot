@@ -70,8 +70,12 @@ function renderAlerts() {
     if(alert.genuine){card.append(make('p',alert.genuine.verdict==='likely-scam'?'Likely scam. You asked to read it anyway; do not pay, share documents or reply before you check:':'Check this before you act:','review-warning'));for(const reason of alert.genuine.reasons||[])card.append(make('p',reason,'review-warning'));}
     for(const note of alert.attachmentNotes||[])card.append(make('p',note,'review-warning'));
     if(alert.openings?.length)card.append(openingsList(alert));
-    if(alert.change?.status==='cancelled')card.append(make('p',`Cancelled${alert.change.previousStart?`: it was planned for ${dateText(alert.change.previousStart)}`:''}.`,'review-warning'));
-    if(alert.event)card.append(make('p',`${alert.event.status==='rescheduled'?'Moved: now ':'Event: '}${dateText(alert.event.start)} – ${dateText(alert.event.end)}${alert.event.endAssumed?' (no end time given)':''}${alert.event.previousStart?`, was ${dateText(alert.event.previousStart)}`:''}. Calendar: ${alert.calendarStatus}.`));
+    if(alert.change?.status==='cancelled')card.append(make('p',`Cancelled${alert.change.previousStart?`: it was planned for ${dateText(alert.change.previousStart)}`:''}.${alert.change.linkedTo?.length?' The earlier email about it is marked cancelled, and so is its calendar entry if it had one.':''}`,'review-warning'));
+    if(alert.linkQuestion)card.append(linkQuestion(alert));
+    const calendarText={added:'added','not-added':'not added',moved:'moved to the new time',cancelled:'marked cancelled'};
+    if(alert.event?.status==='moved')card.append(make('p',`Moved to ${dateText(alert.event.movedTo)} by a later email. This time no longer applies.`,'review-warning'));
+    else if(alert.event?.status==='cancelled')card.append(make('p',`Cancelled by a later email. It was planned for ${dateText(alert.event.start)}.`,'review-warning'));
+    else if(alert.event)card.append(make('p',`${alert.event.status==='rescheduled'?'Moved: now ':'Event: '}${dateText(alert.event.start)} – ${dateText(alert.event.end)}${alert.event.endAssumed?' (no end time given)':''}${alert.event.previousStart?`, was ${dateText(alert.event.previousStart)}`:''}. Calendar: ${calendarText[alert.calendarStatus]||alert.calendarStatus}.`));
     else if(alert.timeOptions?.length)card.append(make('p',`Several times are given (${alert.timeOptions.map(option=>dateText(option.start)).join('; ')}). Check the email for yours.`,'review-warning'));
     else if(['interview','test','shortlist'].includes(alert.category))card.append(make('p','Review the original message for the exact date, time and time zone before creating a calendar event.','review-warning'));
     if(alert.deadline)card.append(make('p',`Deadline: ${alert.deadline.timeGiven?dateText(alert.deadline.at):new Date(alert.deadline.at).toLocaleDateString()} (“${alert.deadline.quote}”).`,'meta'));
@@ -80,12 +84,21 @@ function renderAlerts() {
     // The Message-ID finds exactly this email; older summaries fall back to its subject.
     const rfc822=String(alert.rfc822Id||'').replace(/^<|>$/g,''),search=rfc822?`rfc822msgid:${rfc822}`:alert.subject;
     const link=make('a','Open original email','button secondary');link.href=`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account?.email||'')}#search/${encodeURIComponent(search)}`;link.target='_blank';link.rel='noreferrer';actions.append(link);
-    if(alert.event&&alert.calendarStatus!=='added')actions.append(action('Add to Calendar',async()=>{await api('/api/calendar/add',{id:alert.id});notify('Calendar event created.');}));
+    if(alert.event&&!['moved','cancelled'].includes(alert.event.status)&&!alert.linkQuestion&&alert.calendarStatus!=='added')actions.append(action('Add to Calendar',async()=>{await api('/api/calendar/add',{id:alert.id});notify('Calendar event created.');}));
     if(alert.category==='job'&&!alert.openings?.length&&!automationState.drafts.some(draft=>draft.alertId===alert.id))actions.append(action('Draft application',async()=>{notify('Writing an application for this job in your style. This can take a minute or two.');const draft=await api('/api/drafts/create',{alertId:alert.id});notify(draft.reviewNotes?.length?`Draft ready with ${draft.reviewNotes.length} item(s) to check.`:'Draft ready for your review.');}));
     if(alert.category==='job')actions.append(action('Suggest resume changes',async()=>{const resume=automationState.settings.resumeId||automationState.attachments.find(file=>file.approved)?.id;if(!resume)throw new Error('Upload and approve a resume first.');await api('/api/resumes/suggest',{resumeId:resume,alertId:alert.id});showView('profile');notify('Suggestions are ready for review. Your approved resume has not changed.');}));
     if(alert.attachmentNotes?.length)actions.append(account?.retry?.includes(alert.messageId)?make('span','Queued for the next scan','reviewed-label'):action('Queue another scan',async()=>{await api('/api/alerts/retry',{id:alert.id});notify('Queued. Select Scan now to read it again, or wait for the next scheduled scan.');}));
     actions.append(alert.read?make('span','✓ Reviewed','reviewed-label'):action('Mark reviewed',()=>api('/api/alerts/read',{id:alert.id})));card.append(actions);root.append(card);
   }
+}
+// A change email that could refer to more than one earlier event: you choose which, or none.
+function linkQuestion(alert) {
+  const box=make('div',undefined,'link-question'),verb=alert.linkQuestion.status==='cancelled'?'cancels':'moves';
+  box.append(make('p',`Which event does this email ${verb}? InboxPilot found more than one from this company.`,'review-warning'));
+  const choices=make('div',undefined,'actions');
+  for(const option of alert.linkQuestion.candidates)choices.append(action(`${option.title}, ${dateText(option.start)}`,async()=>{await api('/api/alerts/link',{id:alert.id,target:option.alertId});notify(verb==='moves'?'The event and its calendar entry now show the new time.':'The event is marked cancelled.');}));
+  choices.append(action('None of these',async()=>{await api('/api/alerts/link',{id:alert.id,target:''});notify('Kept as a separate event.');},'secondary'));
+  box.append(choices);return box;
 }
 // What InboxPilot left out or held back, newest first, with the reason and a way to have it read anyway.
 function renderFiltered() {

@@ -90,3 +90,12 @@ test('things that are not dates', () => {
   // No kind of event: a water cut is not an interview.
   assert.equal(event('Water supply will be interrupted on 5 December 2026 from 10 AM to 1 PM.'), null);
 });
+
+test('a postponement that names only the new time is still a change', () => {
+  const moved = eventFromText({ subject: 'Acme online test postponed', text: 'The Acme online test is postponed to 9 December 2026, 10 AM IST.' }, { sentAt: Date.parse('2026-12-06T02:00:00Z') });
+  assert.equal(moved.status, 'rescheduled');
+  assert.equal(moved.previousStart, null);
+  assert.equal(moved.start, '2026-12-09T04:30:00.000Z');
+  const fresh = eventFromText({ subject: 'Acme: online test', text: 'The Acme online test is on 9 December 2026, 10 AM IST. The venue has changed.' }, { sentAt: Date.parse('2026-12-06T02:00:00Z') });
+  assert.equal(fresh.status, 'scheduled', 'a changed venue is not a new time');
+});

@@ -59,7 +59,10 @@ export function setup(set, { provider, model, letters = true, autoSend = false }
     lookbackDays: Math.min(90, Math.ceil((now - oldest) / DAY) + 1), autoDraft: letters, autoSend, allowedRecruiters: autoSend ? listed : [],
   };
   const store = new MemoryStore(state), mailbox = new SyntheticMailbox(set), events = [], model_ = instrument(provider);
-  const google = { insertEvent: async (accountId, event) => { events.push({ accountId, ...event }); return { id: event.id, htmlLink: '' }; } };
+  const google = {
+    insertEvent: async (accountId, event) => { events.push({ accountId, ...event }); return { id: event.id, htmlLink: '' }; },
+    updateEvent: async (accountId, eventId, changes) => { const found = events.find(item => item.id === eventId); if (found) Object.assign(found, changes); return { id: eventId, htmlLink: '' }; },
+  };
   const engine = new Automation({ store, google, mail: mailbox, provider: model_, now: () => now });
   return { store, mailbox, events, engine, model: model_ };
 }

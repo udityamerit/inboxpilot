@@ -20,7 +20,7 @@ function fixture({auto=false}={}) {
   const bytes=Buffer.from('Alex Example\nPython, SQL\nBuilt a reporting tool.');
   state.attachments=[{id:'r1',name:'resume.txt',mimeType:'text/plain',data:bytes.toString('base64'),size:bytes.length,text:bytes.toString(),sha256:hash(bytes),approved:true,tags:'Python'}];
   const store=new MemoryStore(state),calls={list:0,send:0,calendar:0};
-  const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},messageSummary:async(_account,id)=>({id,from:message.from,subject:message.subject,snippet:message.text.slice(0,200),labels:['INBOX']}),message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;return {id:event.id,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
+  const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},messageSummary:async(_account,id)=>({id,from:message.from,subject:message.subject,snippet:message.text.slice(0,200),labels:['INBOX']}),message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;(calls.events||=[]).push(event);return {id:event.id,htmlLink:'https://calendar.google.com/event'};},updateEvent:async(accountId,eventId,changes)=>{(calls.updates||=[]).push({accountId,eventId,changes});return {id:eventId,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
   const provider={inspect:async()=>({running:true,models:[]}),start:async()=>({}),generate:async request=>({text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'custom:local',durationMs:1})};
   const engine=new Automation({store,google,mail:google,provider,now:()=>now});return {store,google,provider,calls,engine};
 }
@@ -500,4 +500,45 @@ test('dates in the email become the event, a deadline is kept, and a past time i
   assert.equal(alert.event.start,'2026-12-07T04:30:00.000Z');assert.equal(alert.event.end,'2026-12-07T05:30:00.000Z');assert.equal(alert.event.title,'Interview: Acme');
   assert.equal(alert.deadline.quote,'5 December 2026');
   assert.equal(f.calls.calendar,now<Date.parse('2026-12-07T04:30:00Z')?1:0);
+});
+test('a reschedule moves the earlier event and its calendar entry, without adding a second one',async()=>{
+  const f=fixture();f.store.data.settings.calendar=true;
+  const first={...message,id:'e1',subject:'Interview for Python Developer at Acme',text:'We would like to invite you to a technical interview on 9 December 2026 from 10:00 AM IST to 11:00 AM IST.',receivedAt:new Date(now-3600000).toISOString()};
+  const moved={...message,id:'e2',subject:'Interview rescheduled - Acme',text:'Your technical interview planned for 9 December 2026 at 10:00 AM IST has been rescheduled. It will now be held on 11 December 2026 from 2:00 PM IST to 3:00 PM IST.'};
+  await f.engine.processMessage('a1',first);
+  assert.equal(f.calls.calendar,1);
+  const created=f.calls.events[0].id;
+  await f.engine.processMessage('a1',moved);
+  const [old,current]=f.store.read().alerts;
+  assert.equal(f.calls.calendar,1,'no second calendar entry');
+  assert.equal(f.calls.updates.length,1);
+  assert.equal(f.calls.updates[0].eventId,created);
+  assert.equal(f.calls.updates[0].changes.start.dateTime,'2026-12-11T08:30:00.000Z');
+  assert.equal(old.event.status,'moved');assert.equal(old.event.movedTo,'2026-12-11T08:30:00.000Z');assert.equal(old.supersededBy,current.id);assert.equal(old.calendarStatus,'moved');
+  assert.equal(current.calendarStatus,'added');assert.equal(current.calendarEventId,created);assert.deepEqual(current.change.linkedTo,[old.id]);
+  assert.equal(current.event.previousStart,'2026-12-09T04:30:00.000Z');
+  // Reading the change again changes nothing, and the old time can no longer be added or reminded.
+  await f.engine.processMessage('a1',moved);
+  assert.equal(f.calls.calendar,1);assert.equal(f.calls.updates.length,1);
+  await assert.rejects(f.engine.addCalendar(old.id),/moved or cancelled/);
+});
+test('a cancellation that could mean several events asks which; a cancelled drive covers them all',async()=>{
+  const f=fixture();f.store.data.settings.calendar=true;
+  const at=(id,day,hours=1)=>({...message,id,subject:'Interview for Python Developer at Acme',text:`We would like to invite you to a technical interview on ${day} December 2026 from 10:00 AM IST to 11:00 AM IST.`,receivedAt:new Date(now-hours*3600000).toISOString()});
+  await f.engine.processMessage('a1',at('e1',9,2));await f.engine.processMessage('a1',at('e3',10,1));
+  await f.engine.processMessage('a1',{...message,id:'e4',subject:'Acme interview cancelled',text:'We regret that your Acme interview has been cancelled. We will write again with a new date.'});
+  let alerts=f.store.read().alerts,change=alerts.find(alert=>alert.messageId==='e4');
+  assert.equal(change.linkQuestion.candidates.length,2);
+  assert.ok(alerts.filter(alert=>alert.event).every(alert=>alert.event.status==='scheduled'),'nothing is changed before you answer');
+  const tenth=alerts.find(alert=>alert.messageId==='e3');
+  await assert.rejects(f.engine.chooseLink(change.id,'someone-else'),/listed events/);
+  await f.engine.chooseLink(change.id,tenth.id);
+  alerts=f.store.read().alerts;
+  assert.equal(alerts.find(alert=>alert.messageId==='e3').event.status,'cancelled');
+  assert.equal(alerts.find(alert=>alert.messageId==='e1').event.status,'scheduled');
+  assert.equal(f.calls.updates.at(-1).changes.summary,'Cancelled: Interview: Acme');assert.equal(f.calls.updates.at(-1).changes.transparency,'transparent');
+  assert.equal(alerts.find(alert=>alert.messageId==='e4').linkQuestion,undefined);
+  // A whole drive called off: every remaining Acme event is cancelled without a question.
+  await f.engine.processMessage('a1',{...message,id:'e5',subject:'Cancelled: Acme drive',text:'Acme has cancelled its campus drive due to a hiring freeze. Registered students need not take any action.'});
+  assert.equal(f.store.read().alerts.find(alert=>alert.messageId==='e1').event.status,'cancelled');
 });

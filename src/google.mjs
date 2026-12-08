@@ -169,6 +169,11 @@ export class GoogleClient {
     if (result.httpStatus === 409) return this.request(accountId, CALENDAR + '/' + event.id);
     return result;
   }
+  // Changes an event InboxPilot created: a new time for a postponed test, or "Cancelled" in its title. Guests are never notified.
+  async updateEvent(accountId, eventId, changes) {
+    if (!/^[a-v0-9]{5,1024}$/.test(eventId)) throw new AppError('CALENDAR_EVENT', 'That calendar event cannot be changed.');
+    return this.request(accountId, `${CALENDAR}/${eventId}?sendUpdates=none`, { method:'PATCH', body:changes });
+  }
   // Cancels InboxPilot's access to the account at Google, so a copy of the token kept anywhere stops working.
   // Returns false when Google could not be reached; the account is then disconnected here only.
   async revoke(refreshToken) {

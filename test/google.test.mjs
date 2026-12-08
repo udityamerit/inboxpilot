@@ -45,6 +45,13 @@ test('calendar conflict reconciles by deterministic event ID instead of creating
   const google=new GoogleClient(store,{fetchImpl:async(url,options)=>{calls.push({url,options});return options.method==='POST'?new Response('{}',{status:409}):json({id:'abc123'});}});google.access.set('account',{token:'token',expiresAt:Date.now()+1000000});
   assert.equal((await google.insertEvent('account',{id:'abc123'})).id,'abc123');assert.equal(calls.length,2);assert.match(calls[1].url,/abc123$/);
 });
+test('a moved event is changed in place, guests are never notified, and only a calendar event ID is accepted',async()=>{
+  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'account',tokens:{refresh_token:'refresh'}}];});const calls=[];
+  const google=new GoogleClient(store,{fetchImpl:async(url,options)=>{calls.push({url,options});return json({id:'abc123'});}});google.access.set('account',{token:'token',expiresAt:Date.now()+1000000});
+  await google.updateEvent('account','abc123',{start:{dateTime:'2026-12-11T08:30:00.000Z'}});
+  assert.equal(calls[0].options.method,'PATCH');assert.match(calls[0].url,/\/events\/abc123\?sendUpdates=none$/);
+  await assert.rejects(google.updateEvent('account','../calendarList',{}),{code:'CALENDAR_EVENT'});assert.equal(calls.length,1);
+});
 test('failed connection reports Google\'s reason instead of a generic failure',async t=>{
   const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'sample.apps.googleusercontent.com',clientSecret:'secret'};});
   const google=new GoogleClient(store,{fetchImpl:async url=>url.includes('/token')?json({access_token:'access',refresh_token:'refresh',expires_in:3600,scope:SCOPES.read}):new Response(JSON.stringify({error:{code:403,message:'Gmail API has not been used in project 123 before or it is disabled.'}}),{status:403})});t.after(()=>google.close());

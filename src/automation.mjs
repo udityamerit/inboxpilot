@@ -5,6 +5,7 @@ import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
 import { mustRead, senderRole, withoutAssistantText } from './pipeline/rules.mjs';
 import { checkGenuine } from './pipeline/genuine.mjs';
 import { postFields, subjectFields } from './pipeline/structure.mjs';
+import { earlierEvents, active } from './pipeline/link.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -288,6 +289,8 @@ export function addFiltered(data, entry, now) {
 // A calendar title such as "Interview: Juniper Edtech", from what code found; the subject when nothing better is known.
 const KIND_TITLES = { interview: 'Interview', test: 'Test', talk: 'Talk', meeting: 'Meeting' };
 const eventTitle = (kind, company, subject) => KIND_TITLES[kind] ? `${KIND_TITLES[kind]}${company ? `: ${company}` : ''}` : String(subject || 'Event').slice(0, 200);
+// The description of a calendar entry: where it came from, the words it was read from, and the email's links.
+const calendarText = (alert, lead = 'Created by InboxPilot from') => [`${lead} ${alert.subject}. Verify against the original email.`, alert.event.quote ? `The email says: ${alert.event.quote}` : '', alert.event.endAssumed ? 'The email gives no end time, so one hour is shown.' : '', ...(alert.links || [])].filter(Boolean).join('\n');
 
 // Runs fn over items with at most `limit` running at once, keeping the order of the results.
 async function mapLimit(items, limit, fn) {
@@ -512,9 +515,12 @@ export class Automation {
     const event=invitation||(timing?.start?{start:timing.start,end:timing.end,uid:'',title:eventTitle(timing.kind,analysis.company,message.subject),source:'date in email',kind:timing.kind,quote:timing.quote,endAssumed:timing.endAssumed,status:timing.status,previousStart:timing.previousStart}:null);
     const deadline=deadlineFromText(message,when);
     const alert={id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,...analysis,matches,attachmentNotes,links:safeLinks(message.text),event,read:false,calendarStatus:existing?.calendarStatus||'not-added',createdAt:existing?.createdAt||new Date(this.now()).toISOString()};
+    // Reading an email again keeps what was learned since: its calendar entry, and a later email that moved or cancelled it.
+    for(const key of ['calendarEventId','calendarAccountId','calendarUrl','supersededBy','cancelledBy','linkQuestion'])if(existing?.[key])alert[key]=existing[key];
+    if(event&&existing?.event&&!active(existing))alert.event={...event,status:existing.event.status,movedTo:existing.event.movedTo};
     if(deadline)alert.deadline=deadline;
     if(timing?.status==='unclear')alert.timeOptions=timing.options;
-    if(timing?.status==='cancelled'||timing?.status==='rescheduled')alert.change={status:timing.status,kind:timing.kind,previousStart:timing.previousStart,previousDate:timing.previousDate};
+    if(timing?.status==='cancelled'||timing?.status==='rescheduled')alert.change={status:timing.status,kind:timing.kind,previousStart:timing.previousStart,previousDate:timing.previousDate,...(existing?.change?.linkedTo?{linkedTo:existing.change.linkedTo}:{})};
     // Your ID, or your details inside an attached list, are what matter; a name in the email text alone is only shown.
     const listed=matches.some(match=>match.confidence==='exact-id'||match.source)||analysis.category==='shortlist';
     if(listed)alert.importance='high';
@@ -537,7 +543,9 @@ export class Automation {
       if(grounded.stray.length)alert.attachmentNotes.push(`Other addresses in this email are not part of a post: ${grounded.stray.join(', ')}.`);
     }
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
-    if(settings.calendar&&event&&!alert.genuine&&+new Date(event.start)>this.now())await this.addCalendar(id);
+    // A change updates the event it changes, and its calendar entry, instead of adding a second one.
+    const linked=alert.change&&!alert.genuine?await this.linkChange(id):null;
+    if(settings.calendar&&event&&!alert.genuine&&active(alert)&&!['asked','calendar-moved'].includes(linked)&&+new Date(event.start)>this.now())await this.addCalendar(id);
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
@@ -545,7 +553,7 @@ export class Automation {
       :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)).map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
       :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
     for(const [view,job] of jobs){const write=()=>this.prepareDraft(view,job);if(drafting)drafting.push(write);else await write();}
-    if(!existing&&settings.notifications&&alert.importance==='high')await this.notify('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
+    if(!existing&&settings.notifications&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.notify('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
     return alert;
   }
   // Reads the sent folder only; keeps a few distinct letters the person wrote as style references.
@@ -604,17 +612,83 @@ export class Automation {
   async addCalendar(alertId) {
     const state=this.store.read(),alert=state.alerts.find(item=>item.id===alertId);
     if(!alert?.event)throw new AppError('EVENT_AMBIGUOUS','This event needs an explicit confirmed date and time first.');
+    if(!active(alert))throw new AppError('EVENT_CHANGED','This event was moved or cancelled by a later email. Use that email instead.');
     if(alert.calendarStatus==='added')return alert;
     const account=state.accounts.find(item=>item.id===alert.accountId);
     if(!account?.scopes.includes(SCOPES.calendar))throw new AppError('CALENDAR_SCOPE','Reconnect this account with Calendar permission.');
     const eventId=hash(`${alert.accountId}|${alert.event.uid||alert.id}|${alert.event.start}`).slice(0,40);
-    const result=await this.google.insertEvent(alert.accountId,{id:eventId,summary:alert.event.title||alert.subject,start:{dateTime:alert.event.start},end:{dateTime:alert.event.end},description:[`Created by InboxPilot from ${alert.subject}. Verify against the original email.`,alert.event.quote?`The email says: ${alert.event.quote}`:'',alert.event.endAssumed?'The email gives no end time, so one hour is shown.':'',...alert.links].filter(Boolean).join('\n'),reminders:{useDefault:false,overrides:[{method:'popup',minutes:state.settings.reminderMinutes}]}});
-    await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alertId);if(current){current.calendarStatus='added';current.calendarUrl=result.htmlLink||'';}});
+    const result=await this.google.insertEvent(alert.accountId,{id:eventId,summary:alert.event.title||alert.subject,start:{dateTime:alert.event.start},end:{dateTime:alert.event.end},description:calendarText(alert),reminders:{useDefault:false,overrides:[{method:'popup',minutes:state.settings.reminderMinutes}]}});
+    await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alertId);if(current){current.calendarStatus='added';current.calendarUrl=result.htmlLink||'';current.calendarEventId=eventId;current.calendarAccountId=alert.accountId;}});
     return result;
+  }
+  // Links a change email to the event it moves or cancels, and changes that event's calendar entry in place (a cancelled
+  // one keeps its entry, titled "Cancelled", and shows as free). Returns null when no earlier event was found, 'asked'
+  // when several could match, 'calendar-moved' when the earlier calendar entry now shows the new time, and 'linked'.
+  async linkChange(alertId,chosen=null) {
+    const state=this.store.read(),alert=state.alerts.find(item=>item.id===alertId);
+    if(!alert?.change)return null;
+    if(alert.change.linkedTo)return alert.calendarStatus==='added'?'calendar-moved':'linked';
+    let targets=chosen;
+    if(!targets) {
+      const found=earlierEvents(state.alerts,alert,{timeZone:state.settings.timezone});
+      if(!found.targets.length)return null;
+      if(found.targets.length>1&&!found.whole) {
+        const question={status:alert.change.status,candidates:found.targets.slice(0,5).map(other=>({alertId:other.id,title:other.event.title||other.subject,start:other.event.start,subject:other.subject}))};
+        await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alertId);if(current)current.linkQuestion=question;});
+        return 'asked';
+      }
+      targets=found.targets;
+    }
+    const moving=alert.change.status==='rescheduled'&&!!alert.event?.start;
+    if(moving)targets=targets.slice(0,1);
+    // The calendar is changed first: if Google cannot be reached nothing is recorded, and the email is read again on the next scan.
+    const calendar={},notes=[];
+    for(const target of targets.filter(item=>item.calendarStatus==='added')) {
+      const accountId=target.calendarAccountId||target.accountId,account=state.accounts.find(item=>item.id===accountId);
+      if(!account?.scopes.includes(SCOPES.calendar)){notes.push('The calendar entry for the earlier time was not changed: reconnect that account with Calendar permission, then change it yourself.');continue;}
+      const eventId=target.calendarEventId||hash(`${target.accountId}|${target.event.uid||target.id}|${target.event.start}`).slice(0,40);
+      const changes=moving?{summary:alert.event.title||target.event.title||alert.subject,start:{dateTime:alert.event.start},end:{dateTime:alert.event.end},description:calendarText(alert,'Moved by InboxPilot after')}
+        :{summary:`Cancelled: ${target.event.title||target.subject}`,transparency:'transparent',description:`Cancelled, according to the email "${alert.subject}". Verify against the original email.`};
+      try{const result=await this.google.updateEvent(accountId,eventId,changes);calendar[target.id]={eventId,accountId,url:result.htmlLink||target.calendarUrl||''};}
+      catch(error){if(FATAL.includes(error.code))throw error;notes.push('The calendar entry for the earlier time could not be changed. Check your calendar.');}
+    }
+    await this.store.update(data=>{
+      const current=data.alerts.find(item=>item.id===alertId);if(!current)return;
+      current.change={...current.change,linkedTo:targets.map(item=>item.id)};delete current.linkQuestion;
+      if(notes.length)current.attachmentNotes=[...(current.attachmentNotes||[]),...notes];
+      for(const target of targets) {
+        const old=data.alerts.find(item=>item.id===target.id);if(!old?.event)continue;
+        if(moving) {
+          current.event={...current.event,previousStart:current.event.previousStart||old.event.start};
+          old.event={...old.event,status:'moved',movedTo:current.event.start};old.supersededBy=current.id;
+          if(calendar[old.id]){old.calendarStatus='moved';Object.assign(current,{calendarStatus:'added',calendarEventId:calendar[old.id].eventId,calendarAccountId:calendar[old.id].accountId,calendarUrl:calendar[old.id].url});}
+        } else {
+          old.event={...old.event,status:'cancelled'};old.cancelledBy=current.id;
+          if(calendar[old.id])old.calendarStatus='cancelled';
+        }
+      }
+    });
+    if(state.settings.notifications)await this.notify(moving?'Event moved':'Event cancelled',moving?'An interview, test or meeting was moved. Open InboxPilot for the new time.':'An interview, test or meeting was cancelled. Open InboxPilot for details.');
+    return Object.keys(calendar).length&&moving?'calendar-moved':'linked';
+  }
+  // Your answer when a change could refer to several events: one of them, or none ('' adds it as a new event).
+  async chooseLink(alertId,targetId) {
+    const state=this.store.read(),alert=state.alerts.find(item=>item.id===alertId);
+    if(!alert?.linkQuestion)throw new AppError('LINK_STATE','This email no longer needs an answer. Refresh and try again.');
+    let result='linked';
+    if(targetId) {
+      if(!alert.linkQuestion.candidates.some(item=>item.alertId===targetId))throw new AppError('LINK_TARGET','Choose one of the listed events.');
+      const target=state.alerts.find(item=>item.id===targetId);
+      if(!active(target))throw new AppError('LINK_TARGET','That event was already moved or cancelled. Refresh and try again.');
+      result=await this.linkChange(alertId,[target]);
+    } else await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alertId);if(current){delete current.linkQuestion;current.change={...current.change,linkedTo:[]};}});
+    const current=this.store.read().alerts.find(item=>item.id===alertId);
+    if(result!=='calendar-moved'&&state.settings.calendar&&active(current)&&!current.genuine&&+new Date(current.event.start)>this.now())await this.addCalendar(alertId);
+    return this.store.read().alerts.find(item=>item.id===alertId);
   }
   async remind() {
     const state=this.store.read();if(!state.settings.notifications)return;
-    for(const alert of state.alerts.filter(item=>item.event&&!item.reminded)) {
+    for(const alert of state.alerts.filter(item=>active(item)&&!item.reminded)) {
       const due=+new Date(alert.event.start)-state.settings.reminderMinutes*60000;
       if(this.now()>=due&&this.now()<=+new Date(alert.event.end)) {
         await this.notify('Upcoming event','An interview, test or meeting is approaching. Open InboxPilot for details.');
