@@ -151,7 +151,17 @@ export class OllamaProvider {
     throw new AppError('START_FAILED', 'Ollama could not start. Open the Ollama app, check its logs, then select Check again.', 503);
   }
 
+  // A scan asks the model dozens of times in a row; checking every installed model before each call cost about a dozen
+  // requests to Ollama. A model that passed stays trusted for a minute, or until a call to it fails.
   async validateModel(name) {
+    const cached = this.validated?.get(name);
+    if (cached && cached.until > Date.now()) return cached.value;
+    const value = await this.checkModel(name);
+    (this.validated ??= new Map()).set(name, { value, until: Date.now() + 60_000 });
+    return value;
+  }
+
+  async checkModel(name) {
     const state = await this.inspect(name);
     if (!state.running) throw new AppError('OLLAMA_OFFLINE', state.error, 503);
     const selected = state.models.find(model => model.name === name);
@@ -166,6 +176,11 @@ export class OllamaProvider {
   // Long structured outputs (such as a whole resume profile) pass a larger context and output budget.
   async generate({ model, messages, schema, signal, numCtx = 4096, numPredict = 700, timeoutMs = 180_000 }) {
     const selected = await this.validateModel(model);
+    try { return await this.chat({ model, messages, schema, signal, numCtx, numPredict, timeoutMs, selected }); }
+    catch (error) { this.validated?.delete(model); throw error; }
+  }
+
+  async chat({ model, messages, schema, signal, numCtx, numPredict, timeoutMs, selected }) {
     const thinking = selected.capabilities.includes('thinking');
     const effortOnly = selected.family === 'gpt-oss';
     const response = await this.request('/api/chat', {

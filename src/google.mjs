@@ -6,6 +6,13 @@ import { hash, parseMessage } from './mail.mjs';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const escapeHtml = text => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+// Gmail's preview text arrives HTML-escaped ("don&#39;t").
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+export const decodeEntities = text => String(text).replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (match, dec, hex, name) => {
+  const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
+  if (code !== null) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  return NAMED[name.toLowerCase()] ?? match;
+});
 // The page Google sends the browser back to. Started from the desktop app, it hands control back to the app through the
 // inboxpilot:// link (the browser asks once whether to open InboxPilot); the app also notices the new account on its own.
 export function callbackPage({ ok, heading, detail, returnToApp }) {
@@ -116,6 +123,13 @@ export class GoogleClient {
   async listMessages(accountId, query, pageToken = '') {
     const params = new URLSearchParams({ q: query, maxResults: '50', includeSpamTrash: 'false', ...(pageToken ? { pageToken } : {}) });
     return this.request(accountId, GMAIL + '/messages?' + params);
+  }
+  // Only the sender, subject, Gmail's labels and its short preview: enough to sort a scan without reading every email.
+  async messageSummary(accountId, id) {
+    const params = new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'From'], ['metadataHeaders', 'Subject']]);
+    const raw = await this.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}?${params}`);
+    const header = name => (raw.payload?.headers || []).find(item => String(item.name).toLowerCase() === name)?.value || '';
+    return { id: raw.id || id, threadId: raw.threadId || '', from: header('from'), subject: header('subject'), snippet: decodeEntities(raw.snippet || ''), labels: Array.isArray(raw.labelIds) ? raw.labelIds : [] };
   }
   async message(accountId, id) {
     const raw = await this.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}?format=full`);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { GoogleClient,SCOPES } from '../src/google.mjs';
+import { GoogleClient,SCOPES,decodeEntities } from '../src/google.mjs';
 import { MemoryStore } from '../src/store.mjs';
 const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
 test('OAuth uses state and PKCE, rejects wrong state, and saves only granted scopes',async t=>{
@@ -50,4 +50,11 @@ test('failed connection reports Google\'s reason instead of a generic failure',a
   assert.match(google.lastAuthError,/Gmail API is enabled/);assert.equal(store.read().accounts.length,0);
   const failing=new GoogleClient(store,{fetchImpl:async()=>new Response(JSON.stringify({error:'invalid_client',error_description:'Unauthorized'}),{status:401})});
   await assert.rejects(failing.tokenRequest({}),{code:'GOOGLE_AUTH',message:/invalid_client: Unauthorized/});
+});
+test('a scan summary asks Gmail only for the sender, subject, labels and preview',async t=>{
+  const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'a1',email:'alex@example.com',tokens:{access_token:'access',expiresAt:Date.now()+3600000}}];});let requested;
+  const google=new GoogleClient(store,{fetchImpl:async url=>{requested=new URL(url);return json({id:'m1',threadId:'t1',labelIds:['INBOX','CATEGORY_UPDATES'],snippet:'Don&#39;t miss &quot;Round 2&quot; &amp; more',payload:{headers:[{name:'From',value:'HR <hr@acme.example>'},{name:'Subject',value:'Interview'}]}});}});t.after(()=>google.close());
+  assert.deepEqual(await google.messageSummary('a1','m1'),{id:'m1',threadId:'t1',from:'HR <hr@acme.example>',subject:'Interview',snippet:'Don\'t miss "Round 2" & more',labels:['INBOX','CATEGORY_UPDATES']});
+  assert.equal(requested.searchParams.get('format'),'metadata');assert.deepEqual(requested.searchParams.getAll('metadataHeaders'),['From','Subject']);
+  assert.equal(decodeEntities('&#x41;&lt;b&gt;&unknown;&#0;'),'A<b>&unknown;&#0;');
 });

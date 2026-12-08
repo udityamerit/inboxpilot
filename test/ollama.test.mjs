@@ -136,3 +136,13 @@ test('older tag listings are enriched with capability metadata before selection'
   const provider = providerFor({ '/api/version': {}, '/api/tags': { models: [{ name: 'nomic-embed-text:latest', size: 3e8 }] }, '/api/show': { capabilities: ['embedding'], details: { family: 'nomic-bert' } } });
   const state = await provider.inspect(); assert.equal(state.models[0].eligible, false); assert.equal(state.selected, null);
 });
+test('a scan does not re-check every installed model before each call, but re-checks after a failed call', async () => {
+  let tags = 0, fail = false;
+  const provider = providerFor({ '/api/version': {}, '/api/tags': () => { tags++; return response({ models: [llama] }); }, '/api/show': { capabilities: llama.capabilities, details: llama.details },
+    '/api/chat': () => fail ? response({ error: 'boom' }) : response({ done: true, message: { content: '{}' } }) });
+  for (let call = 0; call < 3; call++) await provider.generate({ model: llama.name, messages: [], schema: {} });
+  assert.equal(tags, 1, 'checked once for three calls');
+  fail = true; await assert.rejects(provider.generate({ model: llama.name, messages: [], schema: {} }), { code: 'GENERATION_FAILED' });
+  fail = false; await provider.generate({ model: llama.name, messages: [], schema: {} });
+  assert.equal(tags, 2, 'checked again after the failure');
+});

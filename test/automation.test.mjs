@@ -4,7 +4,7 @@ import { mkdtemp,readFile,rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryStore,EncryptedStore,initialState } from '../src/store.mjs';
-import { Automation,localClock,validateSettings,personalizedSender } from '../src/automation.mjs';
+import { Automation,localClock,validateSettings,personalizedSender,quickSort,accountKind,triageEmails } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash,approvalHash,mimeMessage,calendarEvent,parseMessage,address } from '../src/mail.mjs';
@@ -15,12 +15,12 @@ const message={id:'m1',threadId:'t1',subject:'Python Developer at Acme',from:'re
 const analysis={category:'job',importance:'high',summary:'Acme is hiring a Python Developer.',company:'Acme',role:'Python Developer',recruiterEmail:'recruiter@example.com',skills:['Python'],resumeSuggestions:['Highlight the existing Python project.']};
 function fixture({auto=false}={}) {
   const state=initialState();state.profile={name:'Alex Example',email:'alex@example.com',identity:'STU001',persona:'student',skills:'Python, SQL',projects:'Built a reporting tool.',interests:'Developer roles',confirmed:true};
-  state.settings={...state.settings,enabled:true,model:'custom:local',autoSend:auto,allowedRecruiters:auto?['recruiter@example.com']:[],resumeId:'r1',notifications:false};
+  state.settings={...state.settings,scanMode:'all',enabled:true,model:'custom:local',autoSend:auto,allowedRecruiters:auto?['recruiter@example.com']:[],resumeId:'r1',notifications:false};
   state.accounts=[{id:'a1',email:'alex@example.com',enabled:true,scopes:Object.values(SCOPES),tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}}];
   const bytes=Buffer.from('Alex Example\nPython, SQL\nBuilt a reporting tool.');
   state.attachments=[{id:'r1',name:'resume.txt',mimeType:'text/plain',data:bytes.toString('base64'),size:bytes.length,text:bytes.toString(),sha256:hash(bytes),approved:true,tags:'Python'}];
   const store=new MemoryStore(state),calls={list:0,send:0,calendar:0};
-  const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;return {id:event.id,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
+  const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},messageSummary:async(_account,id)=>({id,from:message.from,subject:message.subject,snippet:message.text.slice(0,200),labels:['INBOX']}),message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;return {id:event.id,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
   const provider={inspect:async()=>({running:true,models:[]}),start:async()=>({}),generate:async request=>({text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'custom:local',durationMs:1})};
   const engine=new Automation({store,google,provider,now:()=>now});return {store,google,provider,calls,engine};
 }
@@ -237,4 +237,85 @@ test('adding the missing recipient or resume clears the matching review note',as
   assert.deepEqual(store.read().drafts[0].reviewNotes,['Check these numbers; they are not in your resume, profile or the job email: 40.','No approved resume matched this job; attach one before sending.']);
   await automationApi('/api/drafts/update',{id:draft.id,to:'hr@example.com',subject:draft.subject,body:draft.body,attachmentIds:['r1']},engine);
   assert.deepEqual(store.read().drafts[0].reviewNotes,['Check these numbers; they are not in your resume, profile or the job email: 40.']);
+});
+
+// Important-only scans: sort by sender, subject and preview, then read only what matters.
+const inbox={
+  job:{id:'job',from:'Acme Careers <recruiter@example.com>',subject:'Interview schedule for Python Developer',snippet:'Your interview is on Monday at 10:00.',labels:['INBOX','CATEGORY_UPDATES']},
+  board:{id:'board',from:'Naukri <jobs@naukri.com>',subject:'30 new jobs match your profile',snippet:'Apply now',labels:['INBOX']},
+  boardCall:{id:'boardCall',from:'Internshala <student@internshala.com>',subject:'Interview invitation from Orbit Labs',snippet:'Orbit Labs invited you',labels:['INBOX']},
+  promo:{id:'promo',from:'Shop <deals@shop.example>',subject:'50% off today',snippet:'Sale',labels:['INBOX','CATEGORY_PROMOTIONS']},
+  news:{id:'news',from:'Weekly <news@letter.example>',subject:'This week in tech',snippet:'Top stories',labels:['INBOX','CATEGORY_UPDATES']},
+};
+function sortingFixture(picks) {
+  const f=fixture();f.calls.triage=[];f.calls.read=[];
+  f.store.data.settings.scanMode='important';
+  f.google.listMessages=async()=>({messages:Object.keys(inbox).map(id=>({id}))});
+  f.google.messageSummary=async(_account,id)=>structuredClone(inbox[id]);
+  f.google.message=async(_account,id)=>{f.calls.read.push(id);return {...structuredClone(message),id,subject:inbox[id].subject,from:inbox[id].from};};
+  f.provider.generate=async request=>{
+    if(request.schema.properties.important){const text=request.messages[1].content;f.calls.triage.push(text);return {text:JSON.stringify({important:picks(JSON.parse(text).emails)})};}
+    return {text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'};
+  };
+  return f;
+}
+test('the rules leave out job boards and promotions, but never an interview or test subject',()=>{
+  assert.equal(quickSort(inbox.board),'job-board');assert.equal(quickSort(inbox.promo),'promotion');
+  assert.equal(quickSort({...inbox.news,labels:['INBOX','CATEGORY_SOCIAL']}),'promotion');
+  assert.equal(quickSort(inbox.boardCall),'','an interview invitation through a job board goes to the model');
+  assert.equal(quickSort({...inbox.promo,subject:'Your online assessment link'}),'');
+  assert.equal(quickSort({from:'Placement Cell <placements@joinsuperset.com>',subject:'Drive: Acme',labels:['INBOX']}),'','a campus placement portal is sorted by the model');
+  assert.equal(quickSort(inbox.news),'');assert.equal(quickSort(inbox.job),'');
+  assert.equal(accountKind('alex@gmail.com'),'personal');assert.equal(accountKind('alex.23@university.ac.in'),'university');
+});
+test('an important-only scan reads in full just the emails the model picked',async()=>{
+  const {engine,store,calls}=sortingFixture(emails=>emails.split('\n').map((line,index)=>/Interview/.test(line)?index+1:0).filter(Boolean));
+  const result=await engine.scan('a1');
+  assert.equal(calls.triage.length,1,'one model call sorts the whole page');
+  const sorted=JSON.parse(calls.triage[0]).emails;
+  assert.doesNotMatch(sorted,/naukri|50% off/,'rule-dropped emails never reach the model');
+  assert.deepEqual(calls.read.sort(),['boardCall','job']);
+  assert.deepEqual(store.read().alerts.map(alert=>alert.messageId).sort(),['boardCall','job']);
+  for(const id of ['board','promo','news'])assert.equal(store.read().processed[`a1:${id}`].skipped,true);
+  assert.deepEqual({checked:result.checked,skipped:result.skipped,handled:result.handled,mode:result.mode},{checked:5,skipped:3,handled:2,mode:'important'});
+  assert.match(store.read().audit.at(-1).message,/Sorted 5 new messages and read 2 important ones/);
+  const again=await engine.scan('a1');assert.equal(again.checked,0,'sorted emails are not sorted again');assert.equal(calls.triage.length,1);
+});
+test('choosing All later reads the emails an important-only scan left out',async()=>{
+  const {engine,store,calls}=sortingFixture(()=>[]);
+  await engine.scan('a1');assert.equal(store.read().alerts.length,0);assert.deepEqual(calls.read,[]);
+  await automationApi('/api/settings',{scanMode:'all'},engine);
+  const result=await engine.scan('a1');
+  assert.equal(result.handled,5);assert.equal(store.read().alerts.length,5);assert.equal(calls.triage.length,1);
+  assert.throws(()=>validateSettings({scanMode:'everything'},store.read().settings),/Important or All/);
+});
+test('your ID in a subject is always read, and a failed sort reads every candidate instead of losing mail',async()=>{
+  const withId=sortingFixture(()=>[]);
+  inbox.news.subject='Results for STU001';
+  try{await withId.engine.scan('a1');assert.deepEqual(withId.calls.read,['news']);}
+  finally{inbox.news.subject='This week in tech';}
+  const broken=sortingFixture(()=>[]);
+  broken.provider.generate=async request=>({text:request.schema.properties.important?'not json':JSON.stringify(analysis),model:'test'});
+  await broken.engine.scan('a1');
+  assert.deepEqual(broken.calls.read.sort(),['boardCall','job','news'],'the rule-filtered candidates are read in full');
+});
+test('a sorting call that cannot reach the model stops the scan without marking emails sorted',async()=>{
+  const {AppError}=await import('../src/errors.mjs');
+  const {engine,store,provider}=sortingFixture(()=>[]);
+  provider.generate=async()=>{throw new AppError('OLLAMA_OFFLINE','Ollama is not running.');};
+  await assert.rejects(engine.scan('a1'),/not running/);
+  assert.deepEqual(store.read().processed,{});
+});
+test('sorting sends at most 25 emails per model call and ignores numbers that are not on the list',async()=>{
+  const summaries=Array.from({length:30},(_,index)=>({id:'e'+(index+1),from:'a@b.example',subject:'Notice '+(index+1),snippet:'',labels:[]}));
+  const requests=[];
+  const provider={generate:async request=>{requests.push(request);const count=JSON.parse(request.messages[1].content).emails.split('\n').length;return {text:JSON.stringify({important:requests.length===1?[1,25,26,0,'3']:[count]})};}};
+  const picked=await triageEmails(provider,'m',summaries,{persona:'student',skills:'Python',interests:''},'university');
+  assert.equal(requests.length,2);assert.deepEqual([...picked].sort(),['e1','e25','e3','e30'].sort());
+  assert.match(requests[0].messages[0].content,/university or work inbox/);
+  const personal=[];await triageEmails({generate:async request=>{personal.push(request);return {text:'{"important":[]}'};}},'m',summaries.slice(0,2),{},'personal');
+  assert.match(personal[0].messages[0].content,/personal inbox[^]*only genuine interview/);
+  let attempts=0;
+  await assert.rejects(triageEmails({generate:async()=>{attempts++;return {text:'{"wrong":true}'};}},'m',summaries.slice(0,2),{},'personal'),{code:'TRIAGE_INVALID'});
+  assert.equal(attempts,2,'one correction attempt, then it gives up');
 });

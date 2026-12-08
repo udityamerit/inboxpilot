@@ -7,7 +7,7 @@ import { AppError } from './errors.mjs';
 export const initialState = () => ({
   version: 2, oauth: {}, cloud: {}, style: { examples: [], signature: '', learnedAt: '' }, accounts: [], attachments: [], alerts: [], drafts: [], suggestions: [], processed: {}, slots: {}, audit: [],
   profile: { name: '', email: '', identity: '', persona: 'student', skills: '', projects: '', interests: '', confirmed: false },
-  settings: { enabled: false, times: ['07:00', '09:00', '12:00'], timezone: 'Asia/Calcutta', query: 'in:inbox', lookbackDays: 7, model: '', calendar: false, notifications: true, reminderMinutes: 30, name: '', resumeFacts: '', resumeId: '', autoDraft: true, autoSend: false, autoSendTailored: false, signature: '', allowedRecruiters: [], template: 'Hello,\n\nI am interested in the {role} opportunity at {company}. Please find my resume attached for your review.\n\nThank you,\n{name}' },
+  settings: { enabled: false, times: ['07:00', '09:00', '12:00'], timezone: 'Asia/Calcutta', query: 'in:inbox', scanMode: 'important', lookbackDays: 7, model: '', calendar: false, notifications: true, reminderMinutes: 30, name: '', resumeFacts: '', resumeId: '', autoDraft: true, autoSend: false, autoSendTailored: false, signature: '', allowedRecruiters: [], template: 'Hello,\n\nI am interested in the {role} opportunity at {company}. Please find my resume attached for your review.\n\nThank you,\n{name}' },
 });
 
 export function powershell(script, input = '') {

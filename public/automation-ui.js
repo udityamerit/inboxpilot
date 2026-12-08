@@ -21,14 +21,20 @@ function renderAutomation() {
   $('onboarding-note').hidden=s.profile.confirmed&&s.accounts.length>0;
   renderScanStatus();if(s.running)watchScan();
   const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(new Option('Choose a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=selectedAccount||s.accounts[0]?.id||'';
-  $('scan-now').disabled=s.running||!s.accounts.length;
+  $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
   renderAlerts();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used · encrypted local storage · 8 MB per file`;
 }
 function renderScanStatus() {
   const s=automationState;
-  $('automation-status').textContent=s.running?`Scanning your mail…${s.progress?.total?` ${s.progress.done} of ${s.progress.total} emails checked`:''}`:s.settings.enabled?`Automatic scans: ${s.settings.times.join(', ')} (${s.settings.timezone})`:'Automatic scanning is paused. Set up your accounts and schedule.';
+  $('automation-status').textContent=s.running?scanProgressText(s.progress):s.settings.enabled?`Automatic scans: ${s.settings.times.join(', ')} (${s.settings.timezone})`:'Automatic scanning is paused. Set up your accounts and schedule.';
+}
+// Important-only scans first sort the new emails, then read the important ones in full.
+function scanProgressText(p) {
+  if(p?.phase==='sorting')return p.total?`Sorting your new mail: ${p.done} of ${p.total} checked…`:'Sorting your new mail…';
+  if(p?.phase==='reading'&&p.mode==='important')return p.total?`Reading the important emails: ${p.done} of ${p.total} (${p.checked} new ${p.checked===1?'email':'emails'} sorted)…`:'Finishing the scan…';
+  return p?.total?`Scanning your mail… ${p.done} of ${p.total} emails read`:'Scanning your mail…';
 }
 // While a scan runs, update only the status line and the alert list so open panels and forms elsewhere stay as they are.
 async function refreshScanProgress() {
@@ -186,12 +192,16 @@ $('begin-profile').onclick=()=>showView('profile');
 $('automation-refresh').onclick=()=>loadAutomation(false);$('refresh-accounts').onclick=()=>loadAutomation(true);$('alert-filter').onchange=renderAlerts;
 async function runScan(accountId) {
   if(!accountId)throw new Error('Choose a Gmail account to scan.');
-  $('automation-status').textContent='Scanning your mail…';$('scan-now').disabled=true;notify('Scanning your mail. New alerts appear on Daily assistant as each email is read.');
+  const important=$('scan-mode').value!=='all';
+  $('automation-status').textContent=important?'Sorting your new mail…':'Scanning your mail…';$('scan-now').disabled=true;notify(important?'Sorting your new mail. Only the important emails are read and shown here.':'Reading every new email in full. This takes longer.');
   // Show progress and new alerts while the scan runs; a cloud model can take about half a minute per email.
   watchScan();
-  const result=await api('/api/scan',{accountId});notify(result.handled?`Scanned ${result.handled} new ${result.handled===1?'email':'emails'}${result.more?'; more are queued for the next scan':''}.`:result.more?'Older emails are still being read; more are queued for the next scan.':'No new emails since your last scan.');
+  const result=await api('/api/scan',{accountId});
+  if(result.mode==='important'&&result.checked)return notify(`Sorted ${result.checked} new ${result.checked===1?'email':'emails'}: ${result.handled?`${result.handled} important ${result.handled===1?'one is':'ones are'} on your brief`:'nothing important'}${result.more?'. More are queued for the next scan':''}.`);
+  notify(result.handled?`Scanned ${result.handled} new ${result.handled===1?'email':'emails'}${result.more?'; more are queued for the next scan':''}.`:result.more?'Older emails are still being read; more are queued for the next scan.':'No new emails since your last scan.');
 }
 $('scan-now').onclick=function(){perform(this,()=>runScan($('scan-account').value));};
+$('scan-mode').onchange=function(){const mode=this.value;perform(this,async()=>{try{await api('/api/settings',{scanMode:mode});}catch(error){this.value=mode==='all'?'important':'all';throw error;}automationState.settings.scanMode=mode;notify(mode==='all'?'Scans now read every email in full.':'Scans now show only important emails.');});};
 $('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resume-upload').files[0];if(!file)throw new Error('Choose a resume file first.');if(file.size>8*1024**2)throw new Error('Choose a file smaller than 8 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=65536)binary+=String.fromCharCode(...bytes.subarray(i,i+65536));await api('/api/resumes/upload',{name:file.name,data:btoa(binary),tags:$('resume-tags').value});$('resume-upload').value='';notify('Resume saved locally. Review and approve it before use.');});};
 $('save-profile').onclick=function(){perform(this,async()=>{const profile=Object.fromEntries(['name','email','identity','skills','projects','interests','persona'].map(key=>[key,$('profile-'+key).value]));await api('/api/profile',{...profile,confirmed:$('profile-confirmed').checked});notify('Confirmed profile saved.');});};
 $('save-oauth').onclick=function(){perform(this,async()=>{await api('/api/oauth/config',{clientId:$('oauth-client').value.trim(),clientSecret:$('oauth-secret').value.trim()});$('oauth-secret').value='';notify('Google app settings saved securely. Connect an account next.');});};
