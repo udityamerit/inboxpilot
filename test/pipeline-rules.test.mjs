@@ -71,3 +71,31 @@ test('genuine calls pass; fees, card details, chat-app interviews and stacked wa
   assert.equal(checkGenuine({ from: 'recruiter.acme@gmail.com', subject: 'Interview', text: 'Your interview is on 9 December at 11 AM.' }, { applied: new Set(['recruiter.acme@gmail.com']) }).verdict, 'genuine');
   assert.equal(checkGenuine({ from: 'statements@bank.example', subject: 'Your statement', text: 'Pay Rs 4,000 by 10 December to avoid charges.' }).verdict, 'not-a-call');
 });
+
+import { postFields } from '../src/pipeline/structure.mjs';
+test('code reads the company, role and eligibility of a post in the usual layouts', () => {
+  assert.deepEqual(postFields('1. Company: Acme Labs\nRole: NLP Engineer Intern\nEligibility: B.Tech, 2027 batch, CGPA 7.0 and above\nSend your resume to jobs@acme.example'), { company: 'Acme Labs', role: 'NLP Engineer Intern', eligibility: 'B.Tech, 2027 batch, CGPA 7.0 and above' });
+  assert.deepEqual(postFields('Opening 2\nArclight Software is hiring a NLP Engineer Intern.\nHow to apply: email your CV to careers@arclight.example.'), { company: 'Arclight Software', role: 'NLP Engineer Intern', eligibility: '' });
+  assert.deepEqual(postFields('* Tidewater Robotics | MLOps Intern\n  Requirements: Python, Docker\n  Apply: share your resume at jobs@tidewater.example'), { company: 'Tidewater Robotics', role: 'MLOps Intern', eligibility: '' });
+  assert.deepEqual(postFields('(3) Data Analyst Intern at Orbitra Networks\nSend applications to hiring@orbitra.example'), { company: 'Orbitra Networks', role: 'Data Analyst Intern', eligibility: '' });
+  assert.deepEqual(postFields('Acme Labs\tData Intern\tjobs@acme.example'), { company: 'Acme Labs', role: 'Data Intern', eligibility: '' }, 'a spreadsheet row');
+  // A header row, an address on its own, or free text: nothing is invented.
+  assert.deepEqual(postFields('Company | Role | Email'), { company: '', role: '', eligibility: '' });
+  assert.deepEqual(postFields('For any queries, write to placement@uni.example.'), { company: '', role: '', eligibility: '' });
+});
+
+import { subjectFields } from '../src/pipeline/structure.mjs';
+test('code reads the company and role from the usual subject shapes, and nothing from other subjects', () => {
+  assert.deepEqual(subjectFields('Acme Labs: technical interview schedule'), { company: 'Acme Labs', role: '' });
+  assert.deepEqual(subjectFields('Change in schedule - Acme Labs'), { company: 'Acme Labs', role: '' });
+  assert.deepEqual(subjectFields('Acme Labs test postponed'), { company: 'Acme Labs', role: '' });
+  assert.deepEqual(subjectFields('Cancelled: Acme Labs drive'), { company: 'Acme Labs', role: '' });
+  assert.deepEqual(subjectFields('Placement drive: Acme Labs'), { company: 'Acme Labs', role: '' });
+  assert.deepEqual(subjectFields('Registration open: Acme Labs (NLP Engineer Intern)'), { company: 'Acme Labs', role: 'NLP Engineer Intern' });
+  assert.deepEqual(subjectFields('Online assessment for Data Intern - Acme Labs'), { company: 'Acme Labs', role: 'Data Intern' });
+  assert.deepEqual(subjectFields('Interview invitation: Data Intern at Acme Labs'), { company: 'Acme Labs', role: 'Data Intern' });
+  assert.deepEqual(subjectFields('Re: Acme Labs - next step for your Data Intern application'), { company: 'Acme Labs', role: 'Data Intern' });
+  assert.deepEqual(subjectFields('New job posted: Acme Labs - Data Intern'), { company: 'Acme Labs', role: 'Data Intern' });
+  for (const subject of ['Update on your application', 'Weekly newsletter', 'Placement drive update', 'Hall tickets available for download', 'MBA placement drive: Acme']) assert.equal(subjectFields(subject).company === 'MBA', false, subject);
+  assert.deepEqual(subjectFields('Update on your application'), { company: '', role: '' });
+});

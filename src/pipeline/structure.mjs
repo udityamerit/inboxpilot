@@ -1,0 +1,71 @@
+// Code-first reading of a job post: the company and the role as the post writes them, and its eligibility line.
+// Placement offices and recruiters lay posts out in a handful of ways; code reads those exactly, so the model only has to
+// judge fit and skills, and a company or role is never invented. Anything code does not recognise is left to the model.
+
+const clean = value => String(value || '').replace(/\s+/g, ' ').replace(/^[\s"'“”‘’*•·\-–—:]+|[\s"'“”‘’*•·.,;:\-–—]+$/g, '').trim();
+const plausible = value => value.length >= 2 && value.length <= 90 && /\p{L}/u.test(value) && !/@|https?:\/\//i.test(value);
+const LEAD = '(?:^|\\n)[ \\t]*(?:\\(?\\d{1,2}[.)]|[*•·\\-–]|opening\\s+\\d+[:.]?)?[ \\t]*';
+// The line labels used for each field.
+const LABEL = {
+  company: '(?:company|company name|organi[sz]ation|employer|firm|recruiter)',
+  role: '(?:role|position|designation|job title|job role|profile|post|opening)',
+  eligibility: '(?:eligibility|eligible|who can apply|criteria)',
+};
+const labelled = (text, field) => text.match(new RegExp(`${LEAD}${LABEL[field]}\\s*[:\\-–]\\s*([^\\n]+)`, 'i'))?.[1];
+
+// The company and role a subject line names, in the shapes placement offices, test platforms and recruiters use:
+// "Acme: online test", "Change in schedule - Acme", "Online assessment for ML Intern - Acme",
+// "Interview invitation: ML Intern at Acme", "Acme - next step for your ML Intern application". Used only to fill what
+// the model left blank.
+const GENERIC = /^(?:re|fwd?|update|reminder|important|urgent|notice|announcement|info|hello|hi|dear|congratulations|students|all|the|your|our|a|an|new|final|today|tomorrow|placement|campus|hiring|recruitment|pool|off-?campus|on-?campus|mba|b\.?\s?tech|m\.?\s?tech|mca|bba|b\.?\s?sc|m\.?\s?sc|registration)$/i;
+const SUBJECT_FORMS = [
+  [/^(?:placement|campus|hiring|pool|off-?campus|on-?campus)?\s*(?:hiring )?drive\s*[:\-–]\s*(.+)$/i, m => ({ company: m[1] })],
+  [/^registration (?:open|opens|is open|closes|closing)\s*[:\-–]\s*(.+?)\s*\((.+?)\)\s*$/i, m => ({ company: m[1], role: m[2] })],
+  [/^(?:new job posted|job posted|new opening|new job|job opening)\s*[:\-–]\s*(.+?)\s+[-–|]\s+(.+)$/i, m => ({ company: m[1], role: m[2] })],
+  [/^(?:online assessment|assessment|online test|coding test|coding challenge|interview invitation|interview|invitation to interview)\s*(?:for|:)\s*(.+?)\s+(?:at|[-–|])\s+(.+)$/i, m => ({ role: m[1], company: m[2] })],
+  [/^(.+?)\s+[-–]\s+next steps? (?:for|on) your (.+?) application$/i, m => ({ company: m[1], role: m[2] })],
+  [/^(?:scheduling|schedule) your (?:interview|test|assessment) with (.+)$/i, m => ({ company: m[1] })],
+  [/^(?:change in schedule|schedule change|revised schedule|rescheduled|postponed|cancell?ed|selection list|shortlist(?:ed students)?|final selects|results?)\s*[:\-–]\s*(.+?)(?:\s+(?:campus )?(?:drive|test|interview))?$/i, m => ({ company: m[1] })],
+  [/^(.+?)\s+(?:online test|test|interview|campus drive|drive)\s+(?:postponed|rescheduled|preponed|cancell?ed|withdrawn)$/i, m => ({ company: m[1] })],
+  [/^(.+?)\s*:\s*(?:technical interview|hr interview|online test|aptitude test|interview|test|coding round|hr round|pre-?placement talk|shortlisted students|selection list|results?|final selects)\b/i, m => ({ company: m[1] })],
+  [/^congratulations!?\s+(.+?)\s+(?:final selects|selection list|shortlist|selects)\b/i, m => ({ company: m[1] })],
+  [/^(.+?)\s+(?:hiring drive|campus drive|placement drive|drive)\b/i, m => ({ company: m[1] })],
+];
+export function subjectFields(subject) {
+  const line = String(subject || '').replace(/^(?:\s*(?:re|fwd?|fw)\s*:\s*)+/i, '').trim();
+  for (const [pattern, pick] of SUBJECT_FORMS) {
+    const match = line.match(pattern);
+    if (!match) continue;
+    const found = pick(match), company = clean(found.company), role = clean(found.role);
+    if (company && (!plausible(company) || GENERIC.test(company) || company.split(' ').length > 6)) continue;
+    return { company: company || '', role: role && plausible(role) ? role : '' };
+  }
+  return { company: '', role: '' };
+}
+
+// Returns { company, role, eligibility }, each '' when code could not read it.
+export function postFields(text) {
+  const source = String(text || '').replace(/\r/g, '');
+  let company = clean(labelled(source, 'company')), role = clean(labelled(source, 'role'));
+  const eligibility = clean(labelled(source, 'eligibility')).slice(0, 200);
+  const first = (pattern, pick) => { const match = source.match(pattern); return match ? pick(match) : null; };
+  const forms = [
+    // Acme Labs | ML Intern   (a heading line, or a table row from a spreadsheet)
+    () => first(new RegExp(`${LEAD}([^|\\t\\n]{2,80}?)[ \\t]*[|\\t][ \\t]*([^|\\t\\n]{2,90}?)[ \\t]*(?:[|\\t][^\\n]*)?(?=\\n|$)`, 'i'), m => ({ company: m[1], role: m[2] })),
+    // Acme Labs is hiring a ML Intern.   /   Acme Labs is looking for an ML Intern
+    () => first(/(?:^|\n|\.\s)[ \t]*([A-Z][\w&.,'’ -]{1,70}?)\s+(?:is|are)\s+(?:hiring|looking for|recruiting|inviting applications for)\s+(?:an?\s+|the\s+|for\s+(?:an?\s+|the\s+)?)?([^.\n]{2,90}?)(?:\s+(?:role|position|post))?\s*(?:[.,;]|\n|$)/, m => ({ company: m[1], role: m[2] })),
+    // (1) ML Intern at Acme Labs   /   ML Intern - Acme Labs on a numbered heading line
+    () => first(new RegExp(`${LEAD}([^\\n]{2,80}?)\\s+(?:at|with|@)\\s+([A-Z][^\\n]{1,70}?)[ \\t]*(?=\\n|$)`, ''), m => ({ role: m[1], company: m[2] })),
+  ];
+  for (const form of forms) {
+    if (company && role) break;
+    const found = form();
+    if (!found) continue;
+    const [c, r] = [clean(found.company), clean(found.role)];
+    if (!plausible(c) || !plausible(r)) continue;
+    // A label word on its own ("Company", "Role") is a header row, not a post.
+    if (/^(?:company|organi[sz]ation|employer|role|position|designation|s\.?\s?no\.?)$/i.test(c) || /^(?:role|position|designation|company)$/i.test(r)) continue;
+    company ||= c; role ||= r;
+  }
+  return { company: plausible(company) ? company : '', role: plausible(role) ? role : '', eligibility };
+}

@@ -106,7 +106,8 @@ function openingsList(alert) {
   const box=make('div',undefined,'openings');box.append(make('p',`${alert.openings.length} openings in this email`,'meta'));
   const list=make('ul');
   for(const opening of alert.openings) {
-    const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail} · ${FIT_TEXT[opening.fit]||''}`,'meta'));
+    const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail} · ${FIT_TEXT[opening.fit]||'fit not judged'}`,'meta'));
+    if(opening.eligibility||opening.deadline)item.append(make('span',[opening.eligibility?` · Eligibility: ${opening.eligibility}`:'',opening.deadline?` · Apply by ${opening.deadline.timeGiven?dateText(opening.deadline.at):new Date(opening.deadline.at).toLocaleDateString()}`:''].join(''),'meta'));
     const drafted=automationState.drafts.some(draft=>draft.alertId===alert.id&&draft.to===opening.recruiterEmail);
     if(drafted)item.append(make('span',' · Draft ready','reviewed-label'));
     else if(opening.applyByEmail)item.append(action('Draft application',async()=>{notify('Writing an application for this opening in your style. This can take a minute or two.');await api('/api/drafts/create',{alertId:alert.id,recruiterEmail:opening.recruiterEmail});notify('Draft ready to review under Applications to review.');},'text-button'));

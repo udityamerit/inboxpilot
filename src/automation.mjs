@@ -4,6 +4,7 @@ import { address, hash, calendarEvent, safeLinks, approvalHash, mimeMessage } fr
 import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
 import { mustRead, senderRole, withoutAssistantText } from './pipeline/rules.mjs';
 import { checkGenuine } from './pipeline/genuine.mjs';
+import { postFields, subjectFields } from './pipeline/structure.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -251,6 +252,19 @@ export async function labelOpenings(provider, model, parts, profile) {
   }
   return openings;
 }
+// Each opening's company and role as its post writes them, read by code where the layout allows (the model's labels
+// fill the rest), with its eligibility line and deadline. An address with neither a company nor a role is no post.
+export function groundOpenings(openings, parts, when) {
+  const kept = [], stray = [];
+  for (const opening of openings) {
+    const part = parts.find(item => item.email === opening.recruiterEmail), code = postFields(part?.text || '');
+    const company = code.company || opening.company, role = code.role || opening.role;
+    if (!company && !role) { stray.push(opening.recruiterEmail); continue; }
+    const deadline = part ? deadlineFromText({ text: part.text }, when) : null;
+    kept.push({ ...opening, company, role, ...(code.eligibility ? { eligibility: code.eligibility } : {}), ...(deadline ? { deadline } : {}) });
+  }
+  return { openings: kept, stray };
+}
 // The job an application answers: one opening's own post, named by its role and company instead of the email's subject.
 const openingJob = (message, part, opening) => ({ ...message, subject: [opening.role || 'Opening', opening.company].filter(Boolean).join(' at '), text: part?.text || message.text });
 // Applications go out from the personal Gmail. A university or work account only receives.
@@ -488,6 +502,8 @@ export class Automation {
       }catch(error){attachmentNotes.push(`${file.name}: ${error instanceof AppError?error.message:'could not be read; inspect the original'}`);}
     }
     const analysis=await analyzeEmail(this.provider,settings.model,message,profile,documentText);
+    // What the model left blank, code fills from the subject's usual shapes or a labelled post ("Company: …").
+    if(!analysis.company||!analysis.role){const fromSubject=subjectFields(message.subject),fromPost=postFields(message.text);analysis.company||=fromSubject.company||fromPost.company;analysis.role||=fromSubject.role||fromPost.role;if(namesSendingBoard(analysis.company,message.from))analysis.company='';}
     if(matches.length&&/candidate list|shortlist|selected students|placement test/i.test(message.subject+' '+message.text))analysis.category='shortlist';
     const id=hash(accountId+':'+message.id).slice(0,32),existing=state.alerts.find(alert=>alert.id===id);
     // Times come from a calendar invitation, or from the email's own words, read by code (never by the model).
@@ -513,8 +529,12 @@ export class Automation {
     const recruiters=recruiterAddresses(message.text+'\n'+documentText,state.accounts,profile);let parts=[];
     if(recruiters.length>1&&(analysis.category==='job'||applicationRequested)) {
       parts=splitOpenings(message.text+'\n'+documentText,recruiters);
-      try{alert.openings=await labelOpenings(this.provider,settings.model,parts,profile);}
-      catch(error){if(FATAL.includes(error.code))throw error;alert.attachmentNotes.push('The openings in this email could not be listed; open the original to apply.');}
+      let labelled;
+      try{labelled=await labelOpenings(this.provider,settings.model,parts,profile);}
+      catch(error){if(FATAL.includes(error.code))throw error;alert.attachmentNotes.push('The model could not judge the openings in this email, so none is drafted automatically. Check each post yourself.');labelled=parts.map(part=>({recruiterEmail:part.email,company:'',role:'',skills:[],applyByEmail:false,fit:''}));}
+      const grounded=groundOpenings(labelled,parts,when);
+      alert.openings=grounded.openings;
+      if(grounded.stray.length)alert.attachmentNotes.push(`Other addresses in this email are not part of a post: ${grounded.stray.join(', ')}.`);
     }
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
     if(settings.calendar&&event&&!alert.genuine&&+new Date(event.start)>this.now())await this.addCalendar(id);
@@ -522,7 +542,7 @@ export class Automation {
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
     const jobs=!settings.autoDraft||!recruiters.length||alert.genuine?[]
-      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&opening.fit!=='none').map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
+      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)).map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
       :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
     for(const [view,job] of jobs){const write=()=>this.prepareDraft(view,job);if(drafting)drafting.push(write);else await write();}
     if(!existing&&settings.notifications&&alert.importance==='high')await this.notify('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
