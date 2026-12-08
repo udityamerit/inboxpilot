@@ -86,6 +86,11 @@ export async function automationApi(path,input,engine) {
     // The next scan reads this email again, even when it is older than the scan window.
     await store.update(state=>{delete state.processed[`${alert.accountId}:${alert.messageId}`];const account=state.accounts.find(item=>item.id===alert.accountId);if(account)account.retry=[...new Set([...(account.retry||[]),alert.messageId])].slice(-200);});return {queued:true};
   }
+  if(path==='/api/filtered/read') {
+    // An email left out or held back is read in full at the next scan, even a likely scam, which is then shown with its warning.
+    const entry=(store.read().filtered||[]).find(item=>item.id===input.id);if(!entry)throw new AppError('FILTERED_MISSING','That email is no longer in the Filtered list.');
+    await store.update(state=>{delete state.processed[`${entry.accountId}:${entry.messageId}`];state.filtered=(state.filtered||[]).filter(item=>item.id!==entry.id);const account=state.accounts.find(item=>item.id===entry.accountId);if(account){account.retry=[...new Set([...(account.retry||[]),entry.messageId])].slice(-200);if(entry.reason==='Likely scam')account.readAnyway=[...new Set([...(account.readAnyway||[]),entry.messageId])].slice(-200);}});return {queued:true};
+  }
   if(path==='/api/resumes/upload')return importResume(input,store);
   if(path==='/api/resumes/approve') {
     await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');file.approved=true;if(input.makeDefault)state.settings.resumeId=file.id;note(state,'resume',`Resume approved for applications: ${file.name}${input.makeDefault?' (default)':''}.`);});return {approved:true};

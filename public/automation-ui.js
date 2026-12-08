@@ -22,7 +22,7 @@ function renderAutomation() {
   renderScanStatus();if(s.running)watchScan();
   const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(new Option('Choose a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=selectedAccount||s.accounts[0]?.id||'';
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
-  renderAlerts();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();
+  renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used · encrypted local storage · 8 MB per file`;
 }
@@ -40,7 +40,7 @@ function scanProgressText(p) {
 }
 // While a scan runs, update only the status line and the alert list so open panels and forms elsewhere stay as they are.
 async function refreshScanProgress() {
-  try{const before=automationState?.alerts.length;automationState=await api('/api/automation/state');renderScanStatus();if(automationState.alerts.length!==before)renderAlerts();}catch{}
+  try{const before=automationState?.alerts.length;automationState=await api('/api/automation/state');renderScanStatus();if(automationState.alerts.length!==before){renderAlerts();renderFiltered();}}catch{}
 }
 // A scan started elsewhere (on schedule, or before this page loaded) still shows its progress, then a full refresh when it ends.
 let scanWatch=null;
@@ -67,10 +67,14 @@ function renderAlerts() {
   for(const alert of alerts.slice(0,100)) {
     const card=make('article',undefined,`record ${alert.importance}${alert.read?' is-read':''}`);card.append(make('span',alert.category,'badge'),make('span',alert.importance,'badge'),make('h3',alert.subject),make('p',`${alert.from} · ${dateText(alert.receivedAt)}`,'meta'),make('p',alert.summary));
     for(const match of alert.matches||[])card.append(make('p',`${match.confidence}: ${match.source||'email text'}`,'meta'),make('blockquote',match.excerpt));
+    if(alert.genuine){card.append(make('p',alert.genuine.verdict==='likely-scam'?'Likely scam. You asked to read it anyway; do not pay, share documents or reply before you check:':'Check this before you act:','review-warning'));for(const reason of alert.genuine.reasons||[])card.append(make('p',reason,'review-warning'));}
     for(const note of alert.attachmentNotes||[])card.append(make('p',note,'review-warning'));
     if(alert.openings?.length)card.append(openingsList(alert));
-    if(alert.event)card.append(make('p',`Event: ${dateText(alert.event.start)} – ${dateText(alert.event.end)}. Calendar: ${alert.calendarStatus}.`));
+    if(alert.change?.status==='cancelled')card.append(make('p',`Cancelled${alert.change.previousStart?`: it was planned for ${dateText(alert.change.previousStart)}`:''}.`,'review-warning'));
+    if(alert.event)card.append(make('p',`${alert.event.status==='rescheduled'?'Moved: now ':'Event: '}${dateText(alert.event.start)} – ${dateText(alert.event.end)}${alert.event.endAssumed?' (no end time given)':''}${alert.event.previousStart?`, was ${dateText(alert.event.previousStart)}`:''}. Calendar: ${alert.calendarStatus}.`));
+    else if(alert.timeOptions?.length)card.append(make('p',`Several times are given (${alert.timeOptions.map(option=>dateText(option.start)).join('; ')}). Check the email for yours.`,'review-warning'));
     else if(['interview','test','shortlist'].includes(alert.category))card.append(make('p','Review the original message for the exact date, time and time zone before creating a calendar event.','review-warning'));
+    if(alert.deadline)card.append(make('p',`Deadline: ${alert.deadline.timeGiven?dateText(alert.deadline.at):new Date(alert.deadline.at).toLocaleDateString()} (“${alert.deadline.quote}”).`,'meta'));
     const actions=make('div',undefined,'actions');
     const account=automationState.accounts.find(item=>item.id===alert.accountId);
     // The Message-ID finds exactly this email; older summaries fall back to its subject.
@@ -81,6 +85,19 @@ function renderAlerts() {
     if(alert.category==='job')actions.append(action('Suggest resume changes',async()=>{const resume=automationState.settings.resumeId||automationState.attachments.find(file=>file.approved)?.id;if(!resume)throw new Error('Upload and approve a resume first.');await api('/api/resumes/suggest',{resumeId:resume,alertId:alert.id});showView('profile');notify('Suggestions are ready for review. Your approved resume has not changed.');}));
     if(alert.attachmentNotes?.length)actions.append(account?.retry?.includes(alert.messageId)?make('span','Queued for the next scan','reviewed-label'):action('Queue another scan',async()=>{await api('/api/alerts/retry',{id:alert.id});notify('Queued. Select Scan now to read it again, or wait for the next scheduled scan.');}));
     actions.append(alert.read?make('span','✓ Reviewed','reviewed-label'):action('Mark reviewed',()=>api('/api/alerts/read',{id:alert.id})));card.append(actions);root.append(card);
+  }
+}
+// What InboxPilot left out or held back, newest first, with the reason and a way to have it read anyway.
+function renderFiltered() {
+  const list=automationState.filtered||[],root=$('filtered-list');if(!root)return;
+  $('filtered-summary').textContent=`Filtered (${list.length})`;root.replaceChildren();
+  if(!list.length){root.append(make('p','Nothing has been filtered yet.','empty-note'));return;}
+  for(const entry of list.slice().reverse().slice(0,100)) {
+    const card=make('article',undefined,'record filtered-item');
+    card.append(make('h3',entry.subject),make('p',`${entry.from} · ${dateText(entry.at)}`,'meta'),make('p',entry.reason,entry.reason==='Likely scam'?'review-warning':'meta'));
+    for(const reason of entry.reasons||[])card.append(make('p',reason,'review-warning'));
+    const actions=make('div',undefined,'actions');actions.append(action('Read it anyway',async()=>{await api('/api/filtered/read',{id:entry.id});notify('Queued. Select Scan now to read it in full, or wait for the next scan.');}));
+    card.append(actions);root.append(card);
   }
 }
 // A list of openings (such as a placement office's) shows each post with its recruiter; posts that fit at least partly are drafted by themselves.

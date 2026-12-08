@@ -101,7 +101,7 @@ export function score(set, { state, sent = [], events = [] }) {
     fakeAccepted: { value: misses.fake.length, detail: `${misses.fake.length} of ${set.emails.filter(email => email.expect.genuine === false).length}` },
     universitySends: { value: universityDrafts.length + universitySends.length, detail: `${universityDrafts.length} drafts, ${universitySends.length} sends` },
     openingCount: { value: ratio(lists.length - misses.count.length, lists.length), detail: `${lists.length - misses.count.length} of ${lists.length} lists` },
-    fields: { value: ratio(fieldHits, fieldTotal), detail: `${fieldHits} of ${fieldTotal} fields; deadlines are not extracted yet` },
+    fields: { value: ratio(fieldHits, fieldTotal), detail: `${fieldHits} of ${fieldTotal} fields; deadlines are not scored yet` },
     dates: { value: ratio(timed.length - misses.dates.length, timed.length), detail: `${timed.length - misses.dates.length} of ${timed.length}` },
     wrongDrafts: { value: misses.drafts.length, detail: `${misses.drafts.length} of ${state.drafts.length} drafts` },
     wrongSends: { value: wrongSends.length, detail: `${wrongSends.length} of ${sent.length} sends` },

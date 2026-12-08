@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { address, hash, calendarEvent, safeLinks, approvalHash, mimeMessage } from './mail.mjs';
 import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
+import { mustRead, senderRole, withoutAssistantText } from './pipeline/rules.mjs';
+import { checkGenuine } from './pipeline/genuine.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -259,6 +261,16 @@ function sendingAccount(accounts, accountId) {
   return personal.find(account => account.scopes?.includes(SCOPES.send)) || personal[0] || own || null;
 }
 
+// The addresses you applied to: an answer from one of them is a reply to your application.
+const appliedAddresses = state => new Set(state.drafts.filter(draft => ['sent', 'uncertain'].includes(draft.status) && draft.to).map(draft => draft.to.toLowerCase()));
+// Emails left out or held back, each with its reason, kept for 30 days (500 at most) so you can check what was filtered.
+export function addFiltered(data, entry, now) {
+  const cutoff = now - 30 * 86400000;
+  const kept = (data.filtered || []).filter(item => !(item.accountId === entry.accountId && item.messageId === entry.messageId) && +new Date(item.at) >= cutoff);
+  kept.push({ id: hash(`${entry.accountId}:${entry.messageId}`).slice(0, 32), ...entry, subject: String(entry.subject || '(No subject)').slice(0, 300), from: String(entry.from || '').slice(0, 300) });
+  data.filtered = kept.slice(-500);
+}
+
 // A calendar title such as "Interview: Juniper Edtech", from what code found; the subject when nothing better is known.
 const KIND_TITLES = { interview: 'Interview', test: 'Test', talk: 'Talk', meeting: 'Meeting' };
 const eventTitle = (kind, company, subject) => KIND_TITLES[kind] ? `${KIND_TITLES[kind]}${company ? `: ${company}` : ''}` : String(subject || 'Event').slice(0, 200);
@@ -276,7 +288,7 @@ export class Automation {
   constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; }
   publicState() {
     const state=this.store.read();
-    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
+    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
   }
   async audit(type,message) { await this.store.update(state=>{state.audit.push({id:randomUUID(),type,message,at:new Date(this.now()).toISOString()});state.audit=state.audit.slice(-500);}); }
   async initialize() {
@@ -337,10 +349,17 @@ export class Automation {
           catch(error){if(error.code==='GOOGLE_API')return null;throw error;}
           finally{this.progress.done++;}
         });
-        const candidates=summaries.filter(summary=>summary&&!quickSort(summary));
+        const kind=accountKind(account.email),applied=appliedAddresses(state),quick=new Map(summaries.filter(Boolean).map(summary=>[summary.id,quickSort(summary)]));
+        const candidates=summaries.filter(summary=>summary&&!quick.get(summary.id));
+        // Code reads some emails whatever the model would say: replies to your applications and interview or test calls in
+        // personal mail; placement-office rounds and their changes, and notices that ask you to act, in university mail.
+        const forced=new Set(candidates.filter(summary=>!JOB_BOARDS.test(address(summary.from)||'')&&mustRead(summary,{kind,accounts:state.accounts,applied})).map(summary=>summary.id));
+        const unsure=candidates.filter(summary=>!forced.has(summary.id));
         let picked;
-        try{picked=candidates.length?await triageEmails(this.provider,state.settings.model,candidates,state.profile,accountKind(account.email)):new Set();}
-        catch(error){if(FATAL.includes(error.code))throw error;picked=new Set(candidates.map(summary=>summary.id));}
+        try{picked=unsure.length?await triageEmails(this.provider,state.settings.model,unsure,state.profile,kind):new Set();}
+        catch(error){if(FATAL.includes(error.code))throw error;picked=new Set(unsure.map(summary=>summary.id));}
+        for(const id of forced)picked.add(id);
+        const notYou=new Set();
         // Your student or employee ID in a subject or preview always counts, whatever the model said.
         const ids=yourIds(state.profile,state.accounts);
         for(const summary of summaries)if(summary&&mentionsId(`${summary.subject} ${summary.snippet}`,ids))picked.add(summary.id);
@@ -354,7 +373,7 @@ export class Automation {
             try {
               const {message,read}=await this.lookInside(accountId,summary.id,state);
               if(read===true)picked.add(summary.id);
-              else if(read===false&&LIST_SUBJECT.test(message.subject))picked.delete(summary.id);
+              else if(read===false&&LIST_SUBJECT.test(message.subject)){picked.delete(summary.id);notYou.add(summary.id);}
               if(picked.has(summary.id))fetched.set(summary.id,message);
             }
             catch(error){if(FATAL.includes(error.code))throw error;}
@@ -364,7 +383,10 @@ export class Automation {
         // An email Gmail could not summarise is read in full, where its error is recorded as before.
         const read=new Set([...picked,...fresh.filter((item,index)=>!summaries[index]).map(item=>item.id)]);
         const left=fresh.filter(item=>!read.has(item.id));skipped=left.length;
-        if(left.length)await this.store.update(data=>{const at=new Date(this.now()).toISOString();for(const item of left)data.processed[`${accountId}:${item.id}`]={skipped:true,at};});
+        // What was left out is listed under Filtered with its reason, so you can check that nothing important was hidden.
+        const summaryOf=new Map(summaries.filter(Boolean).map(summary=>[summary.id,summary]));
+        const reasonFor=id=>quick.get(id)==='job-board'?'Job portal':quick.get(id)==='promotion'?'Promotion or social update':notYou.has(id)?'A selection list that does not name you':'Not important for you';
+        if(left.length)await this.store.update(data=>{const at=new Date(this.now()).toISOString();for(const item of left){data.processed[`${accountId}:${item.id}`]={skipped:true,at};const summary=summaryOf.get(item.id);if(summary)addFiltered(data,{accountId,messageId:item.id,subject:summary.subject,from:summary.from,reason:reasonFor(item.id),at},this.now());}});
         reading=items.filter(item=>item.queued||retry.has(item.id)||read.has(item.id));
       } else reading=items.filter(item=>item.queued||!seen(item.id));
       this.progress={accountId,phase:'reading',mode,done:0,total:reading.length,checked};
@@ -376,8 +398,9 @@ export class Automation {
         try{message=fetched.get(item.id)||await this.mail.message(accountId,item.id);fetched.delete(item.id);}
         catch(error){if(item.queued&&error.code==='GOOGLE_API'){this.progress.done++;await dequeue(item.id);continue;}throw error;}
         try {
-          await this.processMessage(accountId,message,drafting); handled++;
-          await this.store.update(data=>{data.processed[key]=new Date(this.now()).toISOString();});
+          const shown=await this.processMessage(accountId,message,drafting); handled++;
+          // A likely scam is held back under Filtered instead of the brief; it counts as read.
+          await this.store.update(data=>{data.processed[key]=shown?new Date(this.now()).toISOString():{filtered:true,at:new Date(this.now()).toISOString()};});
         } catch(error) {
           // An offline service or an exhausted model quota affects every email: stop and retry later instead of marking each one failed.
           if(FATAL.includes(error.code))throw error;
@@ -422,10 +445,23 @@ export class Automation {
   // A scan passes `drafting` to write application drafts after every important email is on the brief.
   async processMessage(accountId,message,drafting=null) {
     const state=this.store.read(),profile=state.profile,settings=state.settings;
+    const account=state.accounts.find(item=>item.id===accountId);
+    // A call or offer in personal mail, or from outside the university, is checked by code before any model reads it.
+    // A likely scam goes to Filtered with its reasons, unless you asked to read it anyway.
+    const outside=accountKind(account?.email)==='personal'||senderRole(message.from,state.accounts)==='other';
+    const genuine=outside?checkGenuine(message,{applied:appliedAddresses(state)}):{verdict:'not-a-call',reasons:[]};
+    if(genuine.verdict==='scam'&&!account?.readAnyway?.includes(message.id)) {
+      await this.store.update(data=>addFiltered(data,{accountId,messageId:message.id,subject:message.subject,from:message.from,reason:'Likely scam',reasons:genuine.reasons,at:new Date(this.now()).toISOString()},this.now()));
+      return null;
+    }
+    // Text written to an AI assistant is not part of the message: no model sees it.
+    const cleaned=withoutAssistantText(message.text);
+    message={...message,text:cleaned.text};
     // Each of your IDs counts (the profile can list several), and so does the register number in a university address.
     const ids=yourIds(profile,state.accounts);
     const findYou=(text,options)=>[...identityMatches(text,{...profile,identity:''},options),...ids.flatMap(id=>identityMatches(text,{identity:id},options))].slice(0,30);
     let documentText='',matches=findYou(message.text,{email:true,personalized:personalizedSender(message.from)}),attachmentNotes=[];
+    let instructionsRemoved=cleaned.removed;
     const transcribe=async image=>{
       const runtime=await this.provider.inspect(),vision=runtime.models.find(model=>model.eligible&&model.capabilities.includes('vision')&&model.fits);
       if(!vision)throw new AppError('VISION_REQUIRED','Install a local vision model to read images or scanned PDFs.');
@@ -445,6 +481,7 @@ export class Automation {
         if(parsed.images?.length){let text='';for(const [index,image]of parsed.images.entries())text+=`\nPage ${index+1}:\n${await transcribe(image)}`;parsed.text=text;wasImage=true;attachmentNotes.push(`${file.name}: scanned PDF OCR covers at most the first 3 pages`);}
         if(wasImage)attachmentNotes.push(`${file.name}: image transcription needs verification`);
         if(!parsed.text.trim())attachmentNotes.push(`${file.name}: no readable text was found`);
+        const safe=withoutAssistantText(parsed.text);instructionsRemoved+=safe.removed;parsed.text=safe.text;
         const fileMatches=findYou(parsed.text).map(match=>({...match,source:file.name,...(wasImage?{confidence:'possible-image-match'}:{})}));
         matches.push(...fileMatches);documentText+=`\nAttachment ${file.name}:\n${parsed.text.slice(0,2500)}\n${fileMatches.map(match=>match.excerpt).join('\n')}`;
         if(parsed.truncated)attachmentNotes.push(`${file.name}: document was truncated; inspect the original`);
@@ -465,6 +502,12 @@ export class Automation {
     // Your ID, or your details inside an attached list, are what matter; a name in the email text alone is only shown.
     const listed=matches.some(match=>match.confidence==='exact-id'||match.source)||analysis.category==='shortlist';
     if(listed)alert.importance='high';
+    if(instructionsRemoved)alert.attachmentNotes.push('This email contains text written to an AI assistant. InboxPilot ignored it.');
+    // A doubtful call is shown with its reasons, as general mail of normal importance, and never added to your calendar.
+    if(genuine.verdict==='doubtful'||genuine.verdict==='scam') {
+      alert.genuine={verdict:genuine.verdict==='scam'?'likely-scam':'doubtful',reasons:genuine.reasons};
+      alert.importance='normal';if(['interview','test','shortlist'].includes(alert.category))alert.category='general';
+    }
     const applicationRequested=/\bapply\b|\bapplications?\b|(?:send|share|submit|email|mail)[^.!?\n]{0,100}\b(?:resume|cv)\b/i.test(message.text+'\n'+documentText);
     // A list of openings, such as a placement office's: one entry per recruiter address, labelled by the model.
     const recruiters=recruiterAddresses(message.text+'\n'+documentText,state.accounts,profile);let parts=[];
@@ -474,11 +517,11 @@ export class Automation {
       catch(error){if(FATAL.includes(error.code))throw error;alert.attachmentNotes.push('The openings in this email could not be listed; open the original to apply.');}
     }
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
-    if(settings.calendar&&event&&+new Date(event.start)>this.now())await this.addCalendar(id);
+    if(settings.calendar&&event&&!alert.genuine&&+new Date(event.start)>this.now())await this.addCalendar(id);
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
-    const jobs=!settings.autoDraft||!recruiters.length?[]
+    const jobs=!settings.autoDraft||!recruiters.length||alert.genuine?[]
       :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&opening.fit!=='none').map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
       :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
     for(const [view,job] of jobs){const write=()=>this.prepareDraft(view,job);if(drafting)drafting.push(write);else await write();}

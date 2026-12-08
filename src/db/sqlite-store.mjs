@@ -12,7 +12,7 @@ import { JobQueue } from './jobs.mjs';
 //   everything else (profile, settings, style...)               -> sections, one encrypted row per part
 //   refresh tokens, client secrets and cloud API keys           -> secrets, each with its own key
 // Google access tokens are never written: they live only in memory and are fetched again after a restart.
-const LISTS = new Set(['accounts', 'attachments', 'alerts', 'drafts', 'suggestions', 'audit']);
+const LISTS = new Set(['accounts', 'attachments', 'alerts', 'drafts', 'suggestions', 'filtered', 'audit']);
 const MAPS = new Set(['processed', 'slots']);
 
 // Takes the secrets out of a copy of the state. Returns the state without them and a map of secret name to value.
