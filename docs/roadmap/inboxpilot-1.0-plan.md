@@ -123,7 +123,7 @@ InboxPilot 0.3.2 already has solid foundations, and the plan builds on them rath
 
 - An External app that is **published (In production)** has no 7-day expiry either, and one client serves every account you connect. Until it is verified, Google shows a "Google hasn't verified this app" screen and allows up to 100 users, which is far more than one person needs. Publishing needs a home page and a privacy policy link on the Branding page.
 
-**Decision (from 0.3.3):** every user publishes their own Google app (**In production**) and connects all their accounts through it. Your project was published this way on 8 December 2026, and your university account (vitbhopal.ac.in) reaches Google's consent screen, so the university does not block it. The app, the website and the README describe only this path: Testing status, test users and the weekly reconnect are gone from every instruction. Accounts that first connected while the app was in Testing are connected again once.
+**Decision (from 0.3.3):** every user publishes their own Google app (**In production**) and connects all their accounts through it. Your project was published this way on 8 December 2026, and your university account reaches Google's consent screen, so the university does not block it. The app, the website and the README describe only this path: Testing status, test users and the weekly reconnect are gone from every instruction. Accounts that first connected while the app was in Testing are connected again once.
 
 **Later (Phase 0):** InboxPilot stores one OAuth client per account, so each account can use its own Personal-mode client instead, which removes the unverified-app screen. If a university ever blocks the published app, its placement mail is forwarded to your personal account (4.4).
 
@@ -811,7 +811,7 @@ Phase 5 has a fixed date. If the Phase 0 spike shows that MCP needs large change
 
 Until you answer a question, the phase that needs it uses the default shown, and the phase report says so.
 
-1. **University mailbox:** decided. It is Google (vitbhopal.ac.in), and it reaches Google's consent screen through your published app (4.2).
+1. **University mailbox:** decided. It is a Google account, and it reaches Google's consent screen through your published app (4.2).
 2. **Campus drives:** for drives announced by the placement office (ICDC), should the agent **only** give you the registration link and deadline reminders, and never email the company? (Recommended: yes, unless the email itself says to email someone.)
 3. **Automatic mode:** keep the 10-minute undo window, or send immediately? Is a cap of 15 applications a day right? (Default: 10 minutes and 15 a day.)
 4. **Sending account:** decided. Always your personal account, never your university account (your rules in section 1).
