@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const base = process.env.APP_URL || 'http://127.0.0.1:3210';
+// APP_URL is the one-time link the service prints when started from a terminal (Open InboxPilot: http://127.0.0.1:3210/#claim=…).
+const link = new URL(process.env.APP_URL || 'http://127.0.0.1:3210'), base = link.origin;
+const claim = new URLSearchParams(link.hash.slice(1)).get('claim');
+if (!claim) throw new Error('Set APP_URL to the one-time link that "npm start" prints (Open InboxPilot: …/#claim=…).');
+const claimed = await fetch(base + '/api/session/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: claim }) });
+if (!claimed.ok) throw new Error('That link has expired or was already used. Start the service again for a new one.');
 const report = { createdAt: new Date().toISOString(), syntheticOnly: true, checks: [] };
-const session = await (await fetch(base + '/api/session')).json();
-const headers = { 'Content-Type': 'application/json', 'X-App-Token': session.token };
+const headers = { 'Content-Type': 'application/json', 'X-App-Token': (await claimed.json()).token };
 async function request(route, body) {
   const response = await fetch(base + route, { headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(200_000) });
   const value = await response.json();

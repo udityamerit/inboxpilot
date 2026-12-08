@@ -35,7 +35,7 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow">Free Windows app · Developer preview</p>
+          <p class="eyebrow">Free Windows app · Open source</p>
           <h1>Your inbox. A clear next step.</h1>
           <p class="lead">InboxPilot reads your Gmail on your own computer, brings the important messages forward and prepares the next step: a reminder, a calendar event or an application ready for your review.</p>
           <div class="actions">
@@ -122,7 +122,7 @@
     <section id="connect" class="section">
       <div class="wrap">
         <h2>Connect your Gmail</h2>
-        <p class="section-lead">During the developer preview, InboxPilot signs in to Gmail through a Google app of your own. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
+        <p class="section-lead">InboxPilot signs in to Gmail through a Google app of your own, so your mail travels only between Google and your computer. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
         <div class="guide-grid">
           <article class="guide">
             <h3>Once: create your Google app</h3>
@@ -171,6 +171,14 @@
             <p>Calendar events and emails need permissions you grant. Application drafts wait for your review, unless you set up automatic sending to recruiter addresses you approved.</p>
           </article>
           <article class="card">
+            <h3>Only the services you use</h3>
+            <p>InboxPilot connects only to Google, to GitHub for updates, to cloud models you added a key for and to Ollama on your PC. Anything else is blocked, and the app lists every connection it made.</p>
+          </article>
+          <article class="card">
+            <h3>Signed updates</h3>
+            <p>Every release is signed. The app installs an update only when its signature matches InboxPilot's release key, and disconnecting an account cancels its Google access.</p>
+          </article>
+          <article class="card">
             <h3>Open source</h3>
             <p>The full source is on <a href="https://github.com/udityamerit/inboxpilot">GitHub</a> under the Apache 2.0 license.</p>
           </article>
@@ -185,7 +193,7 @@
           <ul class="checklist">
             <li>Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime, which Windows 11 already includes.</li>
             <li><a href="https://ollama.com/download">Ollama</a> with at least one text model, or a free cloud API key.</li>
-            <li>A Google account. During the developer preview you also create your own Google app once, as described in <a href="#connect">Connect your Gmail</a>.</li>
+            <li>A Google account, and your own Google app, which you create once as described in <a href="#connect">Connect your Gmail</a>.</li>
           </ul>
         </div>
         <div>

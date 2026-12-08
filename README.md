@@ -14,8 +14,8 @@ and prepares the next step: a reminder, a calendar event or an application ready
 <br>
 
 [![Website](https://img.shields.io/badge/website-udityamerit.github.io%2Finboxpilot-173F50?style=flat-square)](https://udityamerit.github.io/inboxpilot/)
-[![Version](https://img.shields.io/badge/version-0.3.2-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
-[![Status](https://img.shields.io/badge/status-developer%20preview-2C8C83?style=flat-square)](#limits-and-known-gaps)
+[![Version](https://img.shields.io/badge/version-0.3.3-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
+[![Signed updates](https://img.shields.io/badge/updates-signed-2C8C83?style=flat-square)](SECURITY.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Privacy](https://img.shields.io/badge/privacy-local--first-2C8C83?style=flat-square)](#privacy-and-security)
@@ -94,7 +94,7 @@ The portable `InboxPilot-<version>-windows-x64.zip` is still published: extract 
 
 InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases) shortly after it starts and twice a day; **Check for updates** in the sidebar checks now. The check asks GitHub for the latest version number only; no account or mail data is sent. When a newer version exists, a banner appears and Windows shows one notification.
 
-Choose **Update now**: InboxPilot downloads the new installer, checks it against the checksum published with the release, installs it and opens again. Your profile, resumes, accounts and **Start with Windows** setting are kept. Tick **Install updates automatically** (under **Check for updates**) to have InboxPilot do this by itself: it downloads each update in the background, shows a two-minute notice with **Install now** and **Not now**, and waits while a scan is running. If an update cannot be installed, InboxPilot keeps the previous version, opens again and says so.
+Choose **Update now**: InboxPilot downloads the new installer, checks its checksum and InboxPilot's release signature, installs it and opens again. Your profile, resumes, accounts and **Start with Windows** setting are kept. Tick **Install updates automatically** (under **Check for updates**) to have InboxPilot do this by itself: it downloads each update in the background, shows a two-minute notice with **Install now** and **Not now**, and waits while a scan is running. If an update cannot be installed, InboxPilot keeps the previous version, opens again and says so.
 
 Versions before 0.3.2 cannot update themselves: download the installer once and open it. Updating from a portable ZIP copy works the same way; afterwards, use the Start menu shortcut and delete the old ZIP folder. A copy run from source (`npm start`) shows a download link instead.
 
@@ -121,7 +121,7 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 
 ## Connect Gmail
 
-During the developer preview, InboxPilot signs in to Gmail through a Google app of your own. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click. The same steps are in the app's **Google app setup** panel and on the [website](https://udityamerit.github.io/inboxpilot/#connect).
+InboxPilot signs in to Gmail through a Google app of your own, so your mail travels only between Google and your computer. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click. The same steps are in the app's **Google app setup** panel and on the [website](https://udityamerit.github.io/inboxpilot/#connect).
 
 **Once: create your Google app**
 
@@ -179,10 +179,15 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 
 ## Privacy and security
 
-- **Local by default.** The desktop window talks to a local service that binds only to `127.0.0.1`, with Host and origin checks, an API token, `no-store` responses and a content security policy. The window opens only InboxPilot's own pages; every other address goes to your default browser.
+- **Local by default.** The desktop window talks to a local service that binds only to `127.0.0.1`, with Host and origin checks, `no-store` responses and a content security policy. The window opens only InboxPilot's own pages; every other address goes to your default browser.
+- **A private session.** The local service accepts requests only with a secret made fresh at each start. It is never served over the network: the desktop app receives it on a private pipe, and a browser tab gets it once through a one-time link. Other programs and other Windows users on the computer cannot use the service.
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are encrypted with AES-GCM in `%APPDATA%\OllamaMail`; Windows DPAPI protects the key. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
+- **Only the services you use.** Every connection passes a built-in allow list: Google (sign-in, Gmail, Calendar), GitHub for updates, the cloud model providers you added a key for, and Ollama on this computer. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
+- **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
+- **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
+- **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
 - **Untrusted input stays data.** Email content is never treated as instructions, and models never receive tools.
 - **Bounded parsing.** Attachments run in a separate process with a timeout and a capped JavaScript heap: six files per message, 8 MB per file and 120,000 extracted characters.
 
@@ -191,7 +196,7 @@ These controls do not protect against malware running as your Windows user. Dele
 ## Limits and known gaps
 
 <details>
-<summary><b>What this preview does not do yet</b></summary>
+<summary><b>What InboxPilot does not do yet</b></summary>
 <br>
 
 - Scans run only while Windows is awake and the local service is running. Missed same-day slots are combined into one catch-up scan on resume.
@@ -200,8 +205,9 @@ These controls do not protect against malware running as your Windows user. Dele
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
 - Automatic calendar dates require a UTC calendar invitation or explicit ISO timestamps with offsets. Ambiguous dates, recurring invitations and cancellations need review.
 - Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
-- The package is unsigned Windows x64 software, not a signed installer. Clean-machine certification, self-installing updates (today the app announces a new version and you install it), direct Overleaf automation, other mail providers and Amazon Bedrock are pending.
-- Public distribution needs a maintained OAuth configuration and any applicable Google verification. Real consent, sending and Calendar insertion require live acceptance testing with an authorized account.
+- The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
+- Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
+- Direct Overleaf automation, other mail providers and Amazon Bedrock are not supported yet.
 
 </details>
 
@@ -211,7 +217,7 @@ Requires Windows and Node.js 22 or later.
 
 | Command | Purpose |
 | --- | --- |
-| `npm start` | Runs the server at <http://127.0.0.1:3210>, or at a free port when another program uses 3210 |
+| `npm start` | Runs the server at <http://127.0.0.1:3210>, or at a free port when another program uses 3210, and prints a one-time link that opens it |
 | `npm test` | Unit tests with the built-in `node:test` runner |
 | `npm run check` | Syntax check of the entry points |
 | `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
@@ -254,7 +260,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 
 ## Roadmap
 
-The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a signed installer with self-installing updates, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
+The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap). Open work includes a code-signed installer, other mail providers and a verified public OAuth app. See the [changelog](CHANGELOG.md) for what has shipped.
 
 ## Brand
 

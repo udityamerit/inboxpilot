@@ -125,7 +125,8 @@ test('the release-page fallback offers nothing without a release, a matching fil
 });
 
 // ---- In-app updates ----
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { releaseMessage, verifyRelease, RELEASE_PUBLIC_KEY } from '../src/security/release-key.mjs';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -135,13 +136,18 @@ const SETUP = 'InboxPilot-0.4.0-windows-x64-setup.exe';
 const SETUP_URL = `https://github.com/${RELEASE_REPO}/releases/download/v0.4.0/${SETUP}`;
 const payload = Buffer.from('MZ pretend installer bytes '.repeat(400));
 const digest = createHash('sha256').update(payload).digest('hex');
+// A release key made for these tests; the real one never leaves the maintainer's computer.
+const testKeys = generateKeyPairSync('ed25519');
+const testPublicKey = testKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+const signFor = (name, sha256, privateKey = testKeys.privateKey) => sign(null, Buffer.from(releaseMessage(name, sha256)), privateKey).toString('base64');
 const installerRelease = { tag_name: 'v0.4.0', draft: false, prerelease: false, body: '', html_url: `https://github.com/${RELEASE_REPO}/releases/tag/v0.4.0`, assets: [{ name: SETUP, size: payload.length, browser_download_url: SETUP_URL }] };
-// Serves the release, its checksum file and the installer; counts installer downloads.
-function updateServer({ hash = `${digest}  ${SETUP}\n`, body = payload, hashStatus = 200 } = {}) {
+// Serves the release, its checksum and signature files and the installer; counts installer downloads.
+function updateServer({ hash = `${digest}  ${SETUP}\n`, body = payload, hashStatus = 200, signature = signFor(SETUP, digest) + '\n', signatureStatus = 200 } = {}) {
   const served = { installer: 0 };
   const fetchImpl = async url => {
     if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify(installerRelease), { status: 200 });
     if (url === `${SETUP_URL}.sha256`) return new Response(hash, { status: hashStatus });
+    if (url === `${SETUP_URL}.sig`) return new Response(signature, { status: signatureStatus });
     if (url === SETUP_URL) { served.installer++; return new Response(body, { status: 200 }); }
     return new Response('', { status: 404 });
   };
@@ -163,7 +169,7 @@ async function updater(t, options = {}) {
   t.after(() => rm(home, { recursive: true, force: true }));
   const { fetchImpl, served } = updateServer(options.server);
   const { spawnImpl, runs } = fakeSpawn(options.spawn);
-  const checker = new UpdateChecker({ fetchImpl, spawnImpl, current: '0.3.2', arch: 'x64', canInstall: true, folder: join(home, 'updates'), settingsFile: join(home, 'update-settings.json'), installDelay: 20, retryDelay: 20, ...options.checker });
+  const checker = new UpdateChecker({ fetchImpl, spawnImpl, current: '0.3.2', arch: 'x64', canInstall: true, folder: join(home, 'updates'), settingsFile: join(home, 'update-settings.json'), installDelay: 20, retryDelay: 20, publicKey: testPublicKey, ...options.checker });
   return { checker, served, runs, home };
 }
 const until = async (condition, ms = 2000) => { const end = Date.now() + ms; while (!condition()) { if (Date.now() > end) throw new Error('timed out'); await new Promise(resolve => setTimeout(resolve, 5)); } };
@@ -188,7 +194,8 @@ test('Update now downloads the installer, checks its checksum and starts a silen
 });
 
 test('a download that does not match the published checksum is deleted and not installed', async t => {
-  const { checker, runs, home } = await updater(t, { server: { hash: `${'0'.repeat(64)}  ${SETUP}` } });
+  // A correctly signed checksum, but the file that arrives is not the one it describes.
+  const { checker, runs, home } = await updater(t, { server: { hash: `${'0'.repeat(64)}  ${SETUP}`, signature: signFor(SETUP, '0'.repeat(64)) } });
   await checker.check();
   await assert.rejects(checker.download(), /did not match its published checksum/);
   assert.equal(runs.length, 0);
@@ -275,4 +282,29 @@ test('on start, the last update is reported, a failed one is not retried by itse
   assert.equal(failed.runs.length, 0, 'a failed update does not keep restarting the app');
   assert.equal(failed.served.installer, 0);
   assert.match(failed.checker.state.installError, /could not install/);
+});
+
+test('an update without a valid release signature is never downloaded or installed', async t => {
+  const other = generateKeyPairSync('ed25519').privateKey;
+  const cases = [
+    ['no signature file', { signatureStatus: 404 }],
+    ['signed with another key', { signature: signFor(SETUP, digest, other) }],
+    ['signature for another file', { signature: signFor('InboxPilot-0.3.9-windows-x64-setup.exe', digest) }],
+    ['signature for other contents', { signature: signFor(SETUP, '1'.repeat(64)) }],
+    ['not a signature', { signature: 'hello' }],
+  ];
+  for (const [name, server] of cases) {
+    const { checker, runs, served } = await updater(t, { server });
+    await checker.check();
+    await assert.rejects(checker.download(), { code: 'UPDATE_SIGNATURE' }, name);
+    await assert.rejects(checker.install(), { code: 'UPDATE_SIGNATURE' }, name);
+    assert.equal(served.installer, 0, `${name}: nothing downloaded`);
+    assert.equal(runs.length, 0, `${name}: nothing installed`);
+    assert.match(checker.state.installError, /not signed/, name);
+  }
+});
+
+test('the release key built into the app is a valid Ed25519 public key', () => {
+  assert.match(RELEASE_PUBLIC_KEY, /^MCowBQYDK2VwAyEA[\w+/]{43}=$/);
+  assert.equal(verifyRelease(SETUP, digest, 'A'.repeat(88)), false);
 });

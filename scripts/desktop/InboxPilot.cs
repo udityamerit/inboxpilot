@@ -15,13 +15,17 @@
 //
 // Only one copy runs per Windows sign-in. Opening InboxPilot again brings the open window to the front.
 // Links to other sites (Google sign-in, Gmail, GitHub, API key pages) open in the default browser.
-// Service output goes to %LOCALAPPDATA%\InboxPilot\logs\service.log.
+// Service output goes to %LOCALAPPDATA%\InboxPilot\logs\service.log, except the line with the session secret.
+//
+// The session secret: the local service accepts requests only with a secret it makes at each start. It writes the secret
+// to its output pipe, which only this app reads, and this app gives it to its own window and to no other page.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -239,6 +243,7 @@ namespace InboxPilotDesktop
         Process process;
         bool ready, stopping;
         public string Url { get; private set; }
+        public string Token { get; private set; }
         public bool Owned { get; private set; }
         public event Action<string> Ready = delegate { };
         public event Action<string> Failed = delegate { };
@@ -251,6 +256,7 @@ namespace InboxPilotDesktop
             ready = false;
             stopping = false;
             Url = null;
+            Token = null;
             Owned = false;
             if (!File.Exists(Paths.Server))
             {
@@ -304,6 +310,13 @@ namespace InboxPilotDesktop
         void OnLine(Process source, string line)
         {
             if (line == null) return;
+            // The session secret is kept, never written to the log.
+            if (line.StartsWith("session:", StringComparison.Ordinal))
+            {
+                var secret = line.Substring(8).Trim();
+                if (Regex.IsMatch(secret, "^[a-f0-9]{64}$")) Post(() => { if (source == process) Token = secret; });
+                return;
+            }
             Log.Write(line);
             var match = ReadyLine.Match(line);
             if (!match.Success) return;
@@ -401,7 +414,7 @@ namespace InboxPilotDesktop
         readonly WebView2 web;
         readonly Splash splash;
         bool webStarted, webReady, pageShown;
-        string appUrl;
+        string appUrl, appToken, sessionScriptId;
         public bool CloseToTray;
         public bool Quitting;
         public event Action Hidden = delegate { };
@@ -433,11 +446,32 @@ namespace InboxPilotDesktop
             splash.BringToFront();
         }
 
-        public void ShowApp(string url)
+        public void ShowApp(string url, string token)
         {
             appUrl = url;
-            if (webReady) web.CoreWebView2.Navigate(url);
+            appToken = token;
+            if (webReady) LoadApp();
             else if (Visible) StartWebView();
+        }
+
+        // Gives the session secret to InboxPilot's page, and only to it: the script runs in each page this window loads,
+        // but sets the value only at the app's own address (the window never loads other sites anyway).
+        async void LoadApp()
+        {
+            var core = web.CoreWebView2;
+            try
+            {
+                if (sessionScriptId != null) { core.RemoveScriptToExecuteOnDocumentCreated(sessionScriptId); sessionScriptId = null; }
+                if (appToken != null && Regex.IsMatch(appToken, "^[a-f0-9]{64}$"))
+                {
+                    var origin = new Uri(appUrl).GetLeftPart(UriPartial.Authority);
+                    sessionScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                        "if (location.origin === '" + origin + "' && window === window.top) Object.defineProperty(window, 'inboxpilotSession', { value: '" + appToken + "' });");
+                }
+                else Log.Write("The local service did not provide a session; the window cannot connect to it");
+            }
+            catch (Exception error) { Log.Write("Could not prepare the window's session: " + error.Message); }
+            core.Navigate(appUrl);
         }
 
         protected override void OnShown(EventArgs e)
@@ -485,7 +519,7 @@ namespace InboxPilotDesktop
                 core.ProcessFailed += OnProcessFailed;
                 Try(() => { core.ContextMenuRequested += OnContextMenuRequested; });
                 webReady = true;
-                if (appUrl != null) core.Navigate(appUrl);
+                if (appUrl != null) LoadApp();
             }
             catch (WebView2RuntimeNotFoundException)
             {
@@ -697,7 +731,7 @@ namespace InboxPilotDesktop
             tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) Show(); };
 
             service = new Service(window);
-            service.Ready += url => window.ShowApp(url);
+            service.Ready += url => window.ShowApp(url, service.Token);
             service.Failed += OnServiceFailed;
             service.Stopped += OnServiceStopped;
             service.Start();
@@ -737,8 +771,38 @@ namespace InboxPilotDesktop
             window.CloseToTray = true;
             window.Hide();
             tray.Visible = true;
-            if (service.Url != null) Browser.Open(service.Url);
-            else service.Ready += url => Browser.Open(url);
+            if (service.Url != null) OpenInBrowser(service.Url, service.Token);
+            else service.Ready += url => OpenInBrowser(url, service.Token);
+        }
+
+        // A browser cannot receive the session secret directly, so the service makes a one-time link that the page exchanges for it.
+        static void OpenInBrowser(string url, string token)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                var target = url;
+                try
+                {
+                    var request = (HttpWebRequest)WebRequest.Create(url + "/api/session/link");
+                    request.Method = "POST";
+                    request.ContentType = "application/json";
+                    request.Headers["X-App-Token"] = token ?? "";
+                    request.Timeout = 5000;
+                    request.AllowAutoRedirect = false;
+                    request.Proxy = null;
+                    var body = Encoding.UTF8.GetBytes("{}");
+                    request.ContentLength = body.Length;
+                    using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+                    using (var response = (HttpWebResponse)request.GetResponse())
+                    using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                    {
+                        var match = Regex.Match(reader.ReadToEnd(), "\"url\"\\s*:\\s*\"(http://127\\.0\\.0\\.1:\\d+/#claim=[A-Za-z0-9_-]+)\"");
+                        if (match.Success) target = match.Groups[1].Value;
+                    }
+                }
+                catch (Exception error) { Log.Write("Could not get a link for the browser: " + error.Message); }
+                Browser.Open(target);
+            });
         }
 
         void OnServiceFailed(string message)

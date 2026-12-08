@@ -8,6 +8,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { AppError } from './errors.mjs';
+import { RELEASE_PUBLIC_KEY, verifyRelease } from './security/release-key.mjs';
 
 // The public release page. A check is a plain request to GitHub: no account, email or mail data is sent.
 export const RELEASE_REPO = 'udityamerit/inboxpilot-releases';
@@ -40,9 +41,9 @@ export class UpdateChecker {
   constructor({
     fetchImpl = globalThis.fetch, repo = RELEASE_REPO, current = VERSION, arch = process.arch, notify = async () => {}, now = () => Date.now(),
     folder = join(HOME, 'updates'), settingsFile = join(HOME, 'update-settings.json'), canInstall = packagedCopy(APP_FOLDER),
-    spawnImpl = spawn, isBusy = () => false, installDelay = 120_000, retryDelay = 60_000,
+    spawnImpl = spawn, isBusy = () => false, installDelay = 120_000, retryDelay = 60_000, publicKey = RELEASE_PUBLIC_KEY,
   } = {}) {
-    Object.assign(this, { fetchImpl, repo, arch, notify, now, folder, settingsFile, spawnImpl, isBusy, installDelay, retryDelay });
+    Object.assign(this, { fetchImpl, repo, arch, notify, now, folder, settingsFile, spawnImpl, isBusy, installDelay, retryDelay, publicKey });
     this.pendingFile = join(folder, 'pending.json');
     this.state = {
       current, latest: '', available: false, downloadUrl: '', pageUrl: `https://github.com/${repo}/releases/latest`, fileName: '', kind: '', size: 0, notes: '', publishedAt: '', checkedAt: '', error: '',
@@ -142,6 +143,15 @@ export class UpdateChecker {
     return match[1].toLowerCase();
   }
 
+  // Each release also publishes "<file>.sig", the release key's signature over the file's name and checksum. Without a
+  // valid signature nothing is installed, so a file changed or put up by someone else cannot reach this computer.
+  async checkSignature(url, fileName, sha256) {
+    const response = await this.fetchImpl(`${url}.sig`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) });
+    if (!response.ok || !verifyRelease(fileName, sha256, await response.text(), this.publicKey)) {
+      throw new AppError('UPDATE_SIGNATURE', 'This update is not signed with InboxPilot’s release key, so InboxPilot did not install it.', 502);
+    }
+  }
+
   download() {
     if (!this.installable()) return Promise.reject(new AppError('UPDATE_UNAVAILABLE', 'No update can be installed from here right now. Choose Check for updates first.', 409));
     if (this.ready?.version === this.state.latest) return Promise.resolve(this.ready);
@@ -151,6 +161,7 @@ export class UpdateChecker {
       Object.assign(this.state, { phase: 'downloading', received: 0, installError: '' });
       try {
         const expected = await this.expectedHash(downloadUrl);
+        await this.checkSignature(downloadUrl, fileName, expected);
         await mkdir(this.folder, { recursive: true });
         const target = join(this.folder, fileName), partial = `${target}.partial`;
         // A file kept from an earlier download is used again when it still matches.

@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory=$true)][string]$NodeLicense,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\output\app'),
     # The Microsoft.Web.WebView2 NuGet package (.nupkg) for the desktop app's window. Downloaded from nuget.org when omitted.
-    [string]$WebView2Package
+    [string]$WebView2Package,
+    # Leaves the files unsigned (for a local test build). Installed copies refuse unsigned files as updates.
+    [switch]$SkipSigning
 )
 $ErrorActionPreference = 'Stop'
 # The WebView2 SDK version the desktop app is built with, and the SHA-256 of its NuGet package.
@@ -136,4 +138,12 @@ if (Test-Path -LiteralPath $setup) { throw "Installer already exists: $setup" }
 if ($LASTEXITCODE -ne 0) { throw 'The installer could not be compiled.' }
 $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$setupHash  $packageName-setup.exe" | Set-Content -LiteralPath (Join-Path $resolvedOutput "$packageName-setup.exe.sha256") -Encoding ascii
+
+# Release signatures (<file>.sig, Ed25519): the app installs an update only when the signature matches the release key built
+# into it (src\security\release-key.mjs). The private key stays outside the repository; see scripts\sign-release.mjs.
+if ($SkipSigning) { Write-Warning 'The release files were not signed (-SkipSigning). Installed copies of InboxPilot will not install them as updates.' }
+else {
+    & $nodeExecutable (Join-Path $projectRoot 'scripts\sign-release.mjs') $setup $archive
+    if ($LASTEXITCODE -ne 0) { throw 'The release files could not be signed.' }
+}
 Get-Item -LiteralPath $setup, $archive | Select-Object FullName,Length

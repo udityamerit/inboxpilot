@@ -1,12 +1,11 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { OllamaProvider } from './ollama.mjs';
 import { runWorkflow } from './workflows.mjs';
 import { AppError } from './errors.mjs';
-import { EncryptedStore } from './store.mjs';
+import { EncryptedStore, protectText } from './store.mjs';
 import { GoogleClient } from './google.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
@@ -14,7 +13,10 @@ import { notifyWindows } from './windows.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
 import { UpdateChecker, VERSION } from './updates.mjs';
-import { dataIdFor, findRunning, writeServiceFile, removeServiceFile } from './instance.mjs';
+import { dataIdFor, findRunning, runningSession, requestLink, writeServiceFile, removeServiceFile } from './instance.mjs';
+import { Session } from './security/session.mjs';
+import { installEgressGate } from './security/egress.mjs';
+import { installLogRedaction } from './security/redact.mjs';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
@@ -41,8 +43,7 @@ async function readJson(req,limit=40000) {
   catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '' } = {}) {
-  const token = randomBytes(32).toString('hex');
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null } = {}) {
   let busy = false;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
@@ -71,12 +72,18 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         const body = await readFile(new URL(filename, publicDir));
         res.writeHead(200, { 'Content-Type': contentType }); res.end(body); return;
       }
-      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { app: 'InboxPilot', token, version: VERSION, ...(dataId ? { dataId } : {}) });
-      if (url.pathname.startsWith('/api/')) {
-        const supplied = Buffer.from(req.headers['x-app-token'] || '');
-        const expected = Buffer.from(token);
-        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new AppError('UNAUTHORIZED', 'Refresh the app to reconnect to this local session.', 401);
+      // Tells a second start that InboxPilot runs here. The session secret is never part of it (see security/session.mjs).
+      if (url.pathname === '/api/session' && req.method === 'GET') return json(200, { app: 'InboxPilot', version: VERSION, ...(dataId ? { dataId } : {}) });
+      // A browser page opened through a one-time link exchanges the link's code for the secret, once.
+      if (url.pathname === '/api/session/claim' && req.method === 'POST') {
+        const input = await readJson(req, 2000), secret = session.redeem(input.code);
+        if (!secret) throw new AppError('LINK_EXPIRED', 'This InboxPilot link has expired or was already used. Open InboxPilot again from the Start menu.', 401);
+        return json(200, { token: secret });
       }
+      if (url.pathname.startsWith('/api/') && !session.check(req.headers['x-app-token'])) throw new AppError('UNAUTHORIZED', 'This page is not connected to InboxPilot. Open InboxPilot again from the Start menu.', 401);
+      // A new one-time link, used to open the app in the browser from the desktop app or a second start.
+      if (url.pathname === '/api/session/link' && req.method === 'POST') return json(200, { url: `${origin}/#claim=${session.claim()}` });
+      if (url.pathname === '/api/network' && req.method === 'GET') return json(200, egress ? egress.publicState() : { since: '', entries: [], destinations: [] });
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
       if (url.pathname === '/api/update' && req.method === 'GET') { updates?.seen(url.searchParams.get('visible') === '1'); return json(200, updates ? updates.publicState() : { current: VERSION, available: false }); }
       if (url.pathname === '/api/update/check' && req.method === 'POST') return json(200, updates ? await updates.check() : { current: VERSION, available: false });
@@ -112,7 +119,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
               email: 'Acme Labs is hiring a Python Developer in Pune. Required skills: Python and SQL.',
             }, controller.signal);
             if (result.result.company !== 'Acme Labs' || result.result.role !== 'Python Developer' || !result.result.skills.includes('Python') || !result.result.skills.includes('SQL') || result.result.deadline.toLowerCase() !== 'not specified') {
-              throw new AppError('MODEL_CHECK_FAILED', 'The model responded but missed the sample’s facts. Try another installed text model.', 422);
+              throw new AppError('MODEL_CHECK_FAILED', 'The model answered, but not accurately enough for InboxPilot. Try another installed text model.', 422);
             }
             return json(200, { passed: true, model: input.model, durationMs: Date.now() - started });
           }
@@ -140,6 +147,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message: error instanceof AppError ? error.message : 'The local service encountered a problem. Try again.' } });
     }
   });
+  server.session = session;
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
   server.on('close', () => {updates?.stop();automation?.stop();automation?.google.close();provider.stopOwnedRuntime?.();});
@@ -165,7 +173,15 @@ function listen(server, port) {
 
 // --desktop: started by InboxPilot.exe, which shows the app in its own window and stops this service by closing stdin.
 // --open: the browser launcher, used when the desktop app is not available; opens the app in the default browser.
+// The desktop app reads the session secret from this line of the service's output, which only it can see. The line is
+// written straight to the pipe, so it never passes the log redaction or reaches service.log.
+const sendSessionToDesktop = secret => process.stdout.write(`session:${secret}\n`);
+// Started from a terminal without --open: the one-time link is shown there (redaction would hide it, so it is written directly).
+const showLink = link => process.stdout.write(`Open InboxPilot: ${link}\n(The link works once, within 2 minutes. Run the same command again for a new one.)\n`);
+
 async function main() {
+  installLogRedaction();
+  const egress = installEgressGate();
   const desktop = process.argv.includes('--desktop'), open = !desktop && process.argv.includes('--open');
   // Keep the existing vault location so upgrades preserve profiles, resumes and pending sends.
   const customData = !!(process.env.INBOXPILOT_DATA_DIR || process.env.OLLAMA_MAIL_DATA_DIR);
@@ -175,8 +191,17 @@ async function main() {
   // A second start reuses the running service: the desktop app attaches to it and the browser launcher opens it.
   const running = await findRunning(dataDirectory, { port, acceptLegacy: !customData });
   if (running) {
+    const secret = await runningSession(dataDirectory, running);
+    if (desktop) {
+      if (secret) sendSessionToDesktop(secret);
+      else console.log('Could not read the running service\'s session. Quit InboxPilot from its notification area icon and open it again.');
+    }
     console.log(`InboxPilot is already running at ${running.url}`);
-    if (open) openInBrowser(running.url);
+    if (!desktop) {
+      const link = secret ? await requestLink(running.url, secret) : null;
+      if (open) openInBrowser(link || running.url);
+      else if (link) showLink(link);
+    }
     return;
   }
   const store=await EncryptedStore.open(dataDirectory);
@@ -184,7 +209,8 @@ async function main() {
   // Update notices follow the person's Windows notification setting.
   // An automatic update waits while a scan or model task runs.
   const updates=new UpdateChecker({notify:(title,body)=>store.read().settings.notifications?notifyWindows(title,body):Promise.resolve(),isBusy:()=>automation.running||automation.modelBusy});
-  const server = createApp({provider,automation,updates,dataId:dataIdFor(dataDirectory)});
+  const session = new Session();
+  const server = createApp({provider,automation,updates,dataId:dataIdFor(dataDirectory),session,egress});
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
@@ -199,13 +225,18 @@ async function main() {
   server.on('error', error => console.error(`Local service error: ${error.code || error.message}`));
   await automation.initialize();
   const actualPort = server.address().port, url = `http://127.0.0.1:${actualPort}`;
-  await writeServiceFile(dataDirectory, { pid: process.pid, port: actualPort, version: VERSION, url, startedAt: new Date().toISOString() });
+  // A second start (the desktop app, or the browser launcher) reads the secret from here; only this Windows account can decrypt it.
+  const protectedSession = await protectText(session.token).catch(() => '');
+  await writeServiceFile(dataDirectory, { pid: process.pid, port: actualPort, version: VERSION, url, startedAt: new Date().toISOString(), ...(protectedSession ? { session: protectedSession } : {}) });
+  if (desktop) sendSessionToDesktop(session.token);
   console.log(`InboxPilot is running at ${url}`);
   console.log(desktop ? 'Opened by the InboxPilot desktop app; closing the app stops this service unless it runs in the background.' : 'Keep this window open or enable Start with Windows. Press Ctrl+C to stop.');
   console.log('Automation data is stored encrypted for this Windows account.');
   automation.start();
   updates.start();
-  if (open) openInBrowser(url);
+  // The browser gets a one-time link; the page exchanges it for the session secret.
+  if (open) openInBrowser(`${url}/#claim=${session.claim()}`);
+  else if (!desktop) showLink(`${url}/#claim=${session.claim()}`);
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;

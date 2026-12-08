@@ -69,9 +69,33 @@ async function api(endpoint, body, signal) {
     body: body === undefined ? undefined : JSON.stringify(body), signal,
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error?.message || 'The local service could not complete the request.');
+  if (response.status === 401) forgetSession();
+  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'The local service could not complete the request.'), { status: response.status });
   return result;
 }
+// The session secret that lets this page use InboxPilot's local service. The desktop app gives it to its own window
+// directly. In a browser, InboxPilot opens a one-time link (#claim=…) that this page exchanges for it once; it is then
+// kept for this tab only, so a reload stays connected.
+const SESSION_KEY = 'inboxpilot-session';
+function forgetSession() { try { sessionStorage.removeItem(SESSION_KEY); } catch { /* Storage is unavailable. */ } }
+function storedSession() { try { return sessionStorage.getItem(SESSION_KEY) || ''; } catch { return ''; } }
+async function connectSession() {
+  if (typeof window.inboxpilotSession === 'string' && window.inboxpilotSession) return window.inboxpilotSession;
+  const claim = new URLSearchParams(location.hash.slice(1)).get('claim');
+  if (claim) {
+    history.replaceState(null, '', location.pathname + location.search);
+    const response = await fetch('/api/session/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: claim }) });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && typeof result.token === 'string') { try { sessionStorage.setItem(SESSION_KEY, result.token); } catch { /* Connected until this page closes. */ } return result.token; }
+    // A used or expired link does not disconnect a tab that is already connected.
+    if (storedSession()) return storedSession();
+    throw Object.assign(new Error(result.error?.message || 'This InboxPilot link could not be used. Open InboxPilot again from the Start menu.'), { status: response.status === 401 ? 401 : 0 });
+  }
+  return storedSession();
+}
+// A new link opened in a tab that is already showing InboxPilot changes only the address's #, which does not load the
+// page again: load it, so the link is used.
+window.addEventListener('hashchange', () => { if (new URLSearchParams(location.hash.slice(1)).has('claim')) location.reload(); });
 function friendlyError(error) {
   if (error.name === 'AbortError') return 'Cancelled. Your source text is still here.';
   if (error instanceof TypeError) return desktopHost ? 'InboxPilot lost its connection to its local service. Close InboxPilot and open it again.' : 'The local service is unavailable. Keep the launcher open, then refresh this page.';
@@ -84,14 +108,37 @@ function showView(view) {
     if (name === view) $(name + '-tab').setAttribute('aria-current', 'page');
     else $(name + '-tab').removeAttribute('aria-current');
   }
+  if (view === 'setup') loadNetwork();
 }
+// Network activity: each connection the service made (the address only), from its egress gate.
+async function loadNetwork() {
+  try {
+    const network = await api('/api/network');
+    const rows = network.entries.map(entry => {
+      const row = document.createElement('tr');
+      const result = entry.blocked ? 'Blocked' : entry.error ? entry.error : `${entry.status} · ${entry.ms} ms`;
+      for (const [text, title] of [[new Date(entry.at).toLocaleTimeString(), new Date(entry.at).toLocaleString()], [entry.service], [`${entry.method} ${entry.host}${entry.path}`], [result]]) {
+        const cell = document.createElement('td'); cell.textContent = text; if (title) cell.title = title; row.append(cell);
+      }
+      if (entry.blocked) row.className = 'blocked';
+      return row;
+    });
+    $('network-rows').replaceChildren(...rows);
+    const blocked = network.entries.filter(entry => entry.blocked).length;
+    $('network-summary').textContent = network.entries.length
+      ? `${network.entries.length === 150 ? 'The latest 150' : network.entries.length} connection${network.entries.length === 1 ? '' : 's'} since ${new Date(network.since).toLocaleString()}${blocked ? `, ${blocked} blocked` : ''}.`
+      : `No connections since InboxPilot started at ${new Date(network.since).toLocaleString()}.`;
+    $('network-allowed').replaceChildren(...network.destinations.map(item => { const li = document.createElement('li'); const name = document.createElement('strong'); name.textContent = item.service; li.append(name, ` · ${item.purpose}`); return li; }));
+  } catch (error) { $('network-summary').textContent = friendlyError(error); }
+}
+$('network-refresh').onclick = loadNetwork;
 function updateControls() {
   const busy = !!activeController;
   $('run').disabled = busy || !selected || !$('email').value.trim();
   $('run').textContent = tasks[currentTask()];
   $('check-model').disabled = busy || !selected;
   $('download').disabled = busy || !status?.running;
-  for (const id of ['refresh', 'start-runtime', 'sample', 'clear', 'model-select', 'download-model', 'email', 'resume', 'instruction']) $(id).disabled = busy || (id === 'model-select' && !modelGroups().length);
+  for (const id of ['refresh', 'start-runtime', 'clear', 'model-select', 'download-model', 'email', 'resume', 'instruction']) $(id).disabled = busy || (id === 'model-select' && !modelGroups().length);
   document.querySelectorAll('input[name=task]').forEach(input => { input.disabled = busy; });
   $('resume-field').hidden = currentTask() !== 'draft';
   $('email-count').textContent = `${$('email').value.length.toLocaleString()} / 6,500`;
@@ -201,11 +248,11 @@ async function run() {
   }
 }
 async function checkModel() {
-  activeController = new AbortController(); updateControls(); $('check-result').textContent = 'Testing a sample extraction…';
+  activeController = new AbortController(); updateControls(); $('check-result').textContent = 'Checking the model…';
   try {
     const result = await api('/api/model/check', { model: selected }, activeController.signal);
     $('check-result').textContent = `Passed · ${(result.durationMs / 1000).toFixed(1)} seconds`;
-    notify('The model passed the sample extraction check. You can use the workspace.');
+    notify('The model passed InboxPilot’s accuracy check. You can use the workspace.');
   } catch (error) { $('check-result').textContent = 'Check failed'; notify(friendlyError(error), true); }
   finally { activeController = null; updateControls(); }
 }
@@ -265,10 +312,6 @@ $('model-select').onchange = () => {
   preferred = $('model-select').value;
   try { localStorage.setItem('ollama-mail-model', preferred); } catch { /* Preference remains in this session. */ }
   $('check-result').textContent = ''; renderStatus();
-};
-$('sample').onclick = () => {
-  $('email').value = 'Hello,\n\nAcme Labs is hiring a Junior Python Developer in Pune. We are looking for Python, SQL and REST API skills. Please reply with a short introduction and your resume if you are interested.\n\nThe team works in a hybrid setup. We can share interview details after reviewing your profile.\n\nBest,\nRecruiting team';
-  clearResult(); updateControls(); notify(`Sample email loaded. Choose a task to try ${describeModel(selected).cloud ? 'your free cloud model' : 'your local model'}.`);
 };
 $('clear').onclick = () => {
   for (const id of ['email', 'resume', 'instruction']) $(id).value = '';
@@ -386,7 +429,19 @@ $('check-updates').onclick = async function () {
   finally { this.disabled = false; }
 };
 async function init() {
-  try { const session = await api('/api/session'); token = session.token; if (session.version) $('edition').textContent = `Automation preview · v${session.version}`; document.dispatchEvent(new Event('session-ready')); loadUpdate(); await refresh(true); }
-  catch (error) { $('status-label').textContent = 'Local service unavailable'; notify(friendlyError(error), true); }
+  try {
+    token = await connectSession();
+    const session = await api('/api/session');
+    if (session.version) $('edition').textContent = `Version ${session.version}`;
+    if (!token) throw Object.assign(new Error(desktopHost ? 'InboxPilot could not connect its window to its local service. Close InboxPilot and open it again.' : 'This page is not connected to InboxPilot. Open InboxPilot from the Start menu or its desktop shortcut.'), { status: 401 });
+    await api('/api/update'); // Confirms the session before anything else loads.
+    document.dispatchEvent(new Event('session-ready')); loadUpdate();
+    await refresh(true);
+  }
+  catch (error) {
+    $('status-label').textContent = error.status === 401 ? 'Not connected' : 'Local service unavailable';
+    $('automation-status').textContent = error.status === 401 ? 'Automation is unavailable until this page is connected.' : 'Automation is unavailable while the local service is not running.';
+    notify(friendlyError(error), true);
+  }
 }
 init();

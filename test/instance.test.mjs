@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApp } from '../src/server.mjs';
-import { SERVICE_FILE, dataIdFor, findRunning, removeServiceFile, writeServiceFile } from '../src/instance.mjs';
+import { SERVICE_FILE, dataIdFor, findRunning, removeServiceFile, requestLink, runningSession, writeServiceFile } from '../src/instance.mjs';
+import { Session } from '../src/security/session.mjs';
 import { startupCommand } from '../src/windows.mjs';
 
 async function folder(t) {
@@ -14,9 +15,9 @@ async function folder(t) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
-async function service(t, dataId) {
+async function service(t, dataId, session = new Session()) {
   const provider = { inspect: async () => ({ state: 'ready', models: [] }) };
-  const server = createApp({ provider, dataId }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createApp({ provider, dataId, session }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   return server.address().port;
 }
@@ -46,7 +47,9 @@ test('a service from before 0.3.0 on the usual port is found without service.jso
     assert.equal(url, 'http://127.0.0.1:3210/api/session');
     return new Response(JSON.stringify({ token: 'a'.repeat(64), version: '0.2.4' }), { headers: { 'Content-Type': 'application/json' } });
   };
-  assert.deepEqual(await findRunning(directory, { port: 3210, acceptLegacy: true, fetchImpl }), { url: 'http://127.0.0.1:3210', port: 3210, version: '0.2.4' });
+  const legacy = await findRunning(directory, { port: 3210, acceptLegacy: true, fetchImpl });
+  assert.deepEqual(legacy, { url: 'http://127.0.0.1:3210', port: 3210, version: '0.2.4', legacyToken: 'a'.repeat(64) });
+  assert.equal(await runningSession(directory, legacy), 'a'.repeat(64), 'an old service still served its secret');
   assert.equal(await findRunning(directory, { port: 3210, fetchImpl }), null, 'a custom data folder is never an old service\'s');
   const notInboxPilot = async () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } });
   assert.equal(await findRunning(directory, { port: 3210, acceptLegacy: true, fetchImpl: notInboxPilot }), null);
@@ -67,4 +70,21 @@ test('Start with Windows opens the desktop app in the background when the copy h
   const source = startupCommand(root, false);
   assert.equal(source.path, process.execPath);
   assert.equal(source.args, `"${join(root, 'src', 'server.mjs')}"`);
+});
+
+test('a second start reads the running service\'s secret from service.json and gets a one-time browser link', async t => {
+  const directory = await folder(t), session = new Session(), port = await service(t, dataIdFor(directory), session);
+  // Stands in for Windows data protection (DPAPI), which only this Windows account can undo.
+  const unprotect = async value => Buffer.from(value, 'base64').reverse().toString('utf8');
+  await writeServiceFile(directory, { pid: process.pid, port, session: Buffer.from(session.token).reverse().toString('base64') });
+  const running = await findRunning(directory, { port: 1 });
+  assert.equal(running.legacyToken, undefined, 'the service itself no longer hands it out');
+  const secret = await runningSession(directory, running, { unprotect });
+  assert.equal(secret, session.token);
+  const link = await requestLink(running.url, secret);
+  assert.match(link, /\/#claim=[\w-]{32}$/);
+  assert.equal(session.redeem(link.split('#claim=')[1]), session.token);
+  assert.equal(await requestLink(running.url, 'b'.repeat(64)), null, 'a wrong secret gets no link');
+  await writeServiceFile(directory, { pid: process.pid, port: port + 1, session: 'x' });
+  assert.equal(await runningSession(directory, running, { unprotect }), '', 'service.json for another port is ignored');
 });

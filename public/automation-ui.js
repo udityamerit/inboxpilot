@@ -163,7 +163,7 @@ function renderAccounts() {
     const card=make('article',undefined,'record');card.append(make('h3',account.email),make('p',`Last complete scan: ${dateText(account.lastScan)}`,'meta'));
     if(account.scanCursor)card.append(make('p','More messages are queued for the next scan.'));
     if(account.lastError)card.append(make('p',account.lastError,'review-warning'));
-    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Disconnect account',async()=>{if(!confirm(`Disconnect ${account.email}? Its summaries and drafts in InboxPilot are removed; nothing in Gmail changes.`))return;await api('/api/accounts/remove',{id:account.id});notify('Account disconnected; its local summaries and drafts were removed.');}));card.append(actions);root.append(card);
+    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Disconnect account',async()=>{if(!confirm(`Disconnect ${account.email}? InboxPilot cancels its access to this account at Google and removes its summaries and drafts here. Nothing in Gmail changes.`))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked);}));card.append(actions);root.append(card);
   }
 }
 function renderSuggestions() {

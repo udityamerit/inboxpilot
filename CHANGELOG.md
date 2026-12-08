@@ -2,10 +2,27 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.3] - 2026-12-08
+
+A security and production release. InboxPilot now meets the production standard: nothing in the app is a test, sample or preview.
+
+### Security
+
+- **The local session secret is never served over HTTP.** Before, any program on the computer, including those of other Windows users, could read it from `/api/session` and use the local service. Now the desktop app reads it from the service's private output pipe and gives it only to its own window, and a browser tab gets it once through a one-time link that expires after 2 minutes. A second start reads it from `service.json`, where it is encrypted for your Windows account.
+- **Only the services InboxPilot needs.** Every connection passes an allow list (Google sign-in, Gmail and Calendar; GitHub for InboxPilot's releases; cloud model providers you added a key for; Ollama on this computer). Redirects are checked at each step and anything else is blocked.
+- **Network activity** in **Model & setup** lists every connection since InboxPilot started: time, service and address, never contents.
+- **Disconnecting an account revokes InboxPilot's access at Google**, so its tokens stop working everywhere. If Google cannot be reached, the app says so and links to your Google permissions page.
+- **Clean logs.** Tokens, keys, the session secret and email addresses are masked in `service.log`.
+- **Signed updates.** Each release file is signed with InboxPilot's release key (Ed25519, `.sig` next to the file). The app downloads and installs an update only when the signature matches the key built into it.
+- [SECURITY.md](SECURITY.md) explains how to report a vulnerability and how InboxPilot protects your data. CodeQL, Dependabot and a Windows test workflow now check every change.
+
+### Removed
+
+- **Try a sample email** in the workspace, and the "Automation preview" and "Developer preview" labels. The sidebar shows the version you run.
 
 ### Changed
 
+- The model check says whether the model answered accurately enough, without mentioning a sample.
 - **Connect Gmail steps** now publish your Google app instead of leaving it in Testing: add the website's links under **Branding**, then **Publish app** under **Audience**. You need no test users, and accounts no longer sign out every 7 days. Google's warning now leads through **Advanced** and **Go to InboxPilot (unsafe)**. The app, website, README and release notes show the same steps.
 
 ## [0.3.2] - 2026-12-07

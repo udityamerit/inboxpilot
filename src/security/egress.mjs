@@ -1,0 +1,85 @@
+import { AppError } from '../errors.mjs';
+
+// Every connection InboxPilot makes goes through this gate. It allows only the services below and records each request
+// (never its contents) for the Network activity panel. Anything else is refused before it leaves the computer.
+export const RELEASE_REPO_PATH = '/udityamerit/inboxpilot-releases/';
+export const DESTINATIONS = [
+  { service: 'Google sign-in', purpose: 'Connects your Gmail accounts and keeps them signed in.', match: url => url.protocol === 'https:' && url.hostname === 'oauth2.googleapis.com' },
+  { service: 'Gmail', purpose: 'Reads your mail, and sends only what you approve.', match: url => url.protocol === 'https:' && url.hostname === 'gmail.googleapis.com' },
+  { service: 'Google Calendar', purpose: 'Adds events you approve to your calendar.', match: url => url.protocol === 'https:' && url.hostname === 'www.googleapis.com' && url.pathname.startsWith('/calendar/') },
+  { service: 'Updates', purpose: 'Checks GitHub for new InboxPilot versions and downloads them.', match: url => url.protocol === 'https:' && (
+    (url.hostname === 'api.github.com' && url.pathname.startsWith('/repos' + RELEASE_REPO_PATH))
+    || (url.hostname === 'github.com' && url.pathname.startsWith(RELEASE_REPO_PATH + 'releases/'))
+    || url.hostname === 'release-assets.githubusercontent.com' || url.hostname === 'objects.githubusercontent.com') },
+  { service: 'OpenRouter', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'openrouter.ai' },
+  { service: 'Groq', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'api.groq.com' },
+  { service: 'Google Gemini', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'generativelanguage.googleapis.com' },
+  { service: 'Ollama', purpose: 'Your local model, on this computer.', local: true, match: url => url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port === '11434' },
+];
+export const destinationFor = url => DESTINATIONS.find(rule => rule.match(url)) || null;
+
+const MAX_REDIRECTS = 5, MAX_ENTRIES = 300;
+
+export class EgressGate {
+  constructor({ fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+    this.fetchImpl = fetchImpl;
+    this.now = now;
+    this.entries = [];
+    this.startedAt = new Date(now()).toISOString();
+    this.fetch = this.fetch.bind(this);
+  }
+
+  record(entry) {
+    this.entries.push({ at: new Date(this.now()).toISOString(), ...entry });
+    if (this.entries.length > MAX_ENTRIES) this.entries.splice(0, this.entries.length - MAX_ENTRIES);
+  }
+
+  // Only the address is recorded, without its query, so searches, tokens and mail text never appear in the list.
+  describe(url, method) {
+    const rule = destinationFor(url);
+    return { service: rule?.service || 'Blocked', local: !!rule?.local, method, host: url.host, path: url.pathname.length > 90 ? url.pathname.slice(0, 89) + '…' : url.pathname };
+  }
+
+  async fetch(input, init = {}) {
+    let url = new URL(input instanceof Request ? input.url : String(input));
+    let options = { ...init }, method = String(options.method || 'GET').toUpperCase();
+    const follow = !options.redirect || options.redirect === 'follow';
+    if (follow) options.redirect = 'manual';
+    for (let hop = 0; ; hop++) {
+      const entry = this.describe(url, method), started = this.now();
+      if (!destinationFor(url)) {
+        this.record({ ...entry, blocked: true, status: 0, ms: 0 });
+        throw new AppError('EGRESS_BLOCKED', `InboxPilot blocked a connection to ${url.host}, which is not on its list of allowed services.`, 502);
+      }
+      let response;
+      try { response = await this.fetchImpl(url.href, options); }
+      catch (error) { this.record({ ...entry, status: 0, ms: this.now() - started, error: error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'Timed out or cancelled' : 'No connection' }); throw error; }
+      this.record({ ...entry, status: response.status, ms: this.now() - started });
+      const location = response.headers?.get?.('location');
+      if (!follow || response.status < 300 || response.status >= 400 || !location || !['GET', 'HEAD'].includes(method)) return response;
+      if (hop >= MAX_REDIRECTS) throw new AppError('EGRESS_REDIRECTS', `${url.host} redirected too many times.`, 502);
+      const next = new URL(location, url);
+      // Like a browser, credentials are not carried to another site.
+      if (next.origin !== url.origin && options.headers) {
+        const headers = new Headers(options.headers); headers.delete('authorization'); headers.delete('cookie');
+        options = { ...options, headers };
+      }
+      url = next;
+    }
+  }
+
+  publicState() {
+    return {
+      since: this.startedAt,
+      entries: this.entries.slice(-150).reverse(),
+      destinations: DESTINATIONS.map(({ service, purpose, local }) => ({ service, purpose, local: !!local })).filter((item, index, list) => list.findIndex(other => other.service === item.service) === index),
+    };
+  }
+}
+
+// Installs the gate for the whole service, so a request from any module or dependency passes through it.
+export function installEgressGate(options) {
+  const gate = new EgressGate(options);
+  globalThis.fetch = gate.fetch;
+  return gate;
+}

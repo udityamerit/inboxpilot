@@ -36,7 +36,10 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/oauth/connect')return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true});
   if(path==='/api/accounts/remove') {
     if(engine.running)throw new AppError('BUSY','Wait for the current scan to finish before disconnecting.');
-    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});return {removed:true};
+    const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
+    // Google cancels InboxPilot's access first; the account is removed here either way.
+    const revoked=await engine.google.revoke(account.tokens?.refresh_token);
+    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});return {removed:true,revoked};
   }
   if(path==='/api/cloud/save') {
     const id=input.provider,provider=cloudProvider(id);if(!provider||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');

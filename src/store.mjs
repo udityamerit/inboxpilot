@@ -22,11 +22,14 @@ export function powershell(script, input = '') {
   });
 }
 
-async function protect(value, decrypt = false) {
+// Windows data protection (DPAPI) for the current Windows account: only this account on this computer can decrypt.
+export async function protect(value, decrypt = false) {
   if (process.platform !== 'win32') throw new AppError('WINDOWS_REQUIRED', 'Persistent automation currently requires Windows secure storage.', 503);
   const method = decrypt ? 'Unprotect' : 'Protect';
   return Buffer.from(await powershell(`$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); $r=[Security.Cryptography.ProtectedData]::${method}($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($r))`, value.toString('base64')), 'base64');
 }
+export const protectText = async text => (await protect(Buffer.from(text, 'utf8'))).toString('base64');
+export const unprotectText = async base64 => (await protect(Buffer.from(base64, 'base64'), true)).toString('utf8');
 
 export class MemoryStore {
   constructor(state = initialState()) { this.data = structuredClone(state); this.queue = Promise.resolve(); }

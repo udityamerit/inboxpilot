@@ -1,0 +1,36 @@
+# Security policy
+
+InboxPilot reads your mail, so its security matters as much as its features. This page says which versions get fixes, how to report a problem and how InboxPilot protects your data.
+
+## Supported versions
+
+Only the latest release on [InboxPilot releases](https://github.com/udityamerit/inboxpilot-releases/releases/latest) receives security fixes. The app updates itself from **Check for updates**, or automatically when you turn on **Install updates automatically**.
+
+## Reporting a vulnerability
+
+Please report security problems privately, not in a public issue:
+
+1. Open [Report a vulnerability](https://github.com/udityamerit/inboxpilot/security/advisories/new) on this repository.
+2. Describe the problem, the version, and the steps to reproduce it.
+
+You get a first answer within 7 days. When a fix is ready, it ships as a new release, and the advisory is published with credit to you unless you prefer otherwise. Never include real email content, tokens or keys in a report.
+
+## How InboxPilot protects your data
+
+| Area | Protection |
+| --- | --- |
+| Local service | Listens only on `127.0.0.1`. Checks the Host and Origin headers, blocks cross-site requests and serves pages with a strict content security policy. |
+| Session secret | Made fresh at each start and required on every API request. It is never served over HTTP: the desktop app reads it from the service's private output pipe and gives it only to its own window, and a browser tab gets it once through a link that works one time within 2 minutes. Other programs and other Windows users on the computer cannot use the service. |
+| Data at rest | Settings, Google tokens, profile, resumes, summaries and drafts are encrypted with AES-256-GCM in `%APPDATA%\OllamaMail`. The key is protected by Windows DPAPI for your Windows account. |
+| Network | Every connection passes an allow list: Google sign-in, Gmail and Calendar; GitHub for InboxPilot's own releases; the cloud model providers you added a key for; and Ollama on `127.0.0.1:11434`. Redirects are checked at every step. Anything else is blocked. **Model & setup → Network activity** lists each connection by address, never its contents. |
+| Google access | Gmail is read-only unless you choose sending. Disconnecting an account asks Google to revoke InboxPilot's access. |
+| Logs | Tokens, keys, the session secret and email addresses are masked before anything is written to `%LOCALAPPDATA%\InboxPilot\logs\service.log`. |
+| Updates | Each release file has a SHA-256 checksum and an Ed25519 signature (`.sig`). The app installs an update only when the signature matches the release key built into it (`src/security/release-key.mjs`). The private key never enters this repository. |
+| Untrusted mail | Email text is treated as data, never as instructions. Models get no tools. Attachments are parsed in a separate process with time, size and memory limits. |
+| Repository | CodeQL scans every change, Dependabot keeps dependencies current, and GitHub secret scanning with push protection blocks committed keys. |
+
+## Limits
+
+These protections do not stop malware that already runs as your Windows user: such a program can read anything you can. Keep Windows and your antivirus up to date.
+
+The Windows installer has no code-signing certificate yet, so SmartScreen may warn the first time you run it. Download InboxPilot only from the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases/latest) or the [website](https://udityamerit.github.io/inboxpilot/), and check the file's `.sha256` if in doubt.

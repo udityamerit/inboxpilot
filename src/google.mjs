@@ -24,7 +24,7 @@ export class GoogleClient {
   constructor(store, { fetchImpl = fetch } = {}) { this.store = store; this.fetch = fetchImpl; this.refreshing = new Map(); this.pending = new Set(); }
   async tokenRequest(body) {
     let response;
-    try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(30000) }); }
+    try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
     catch { throw new AppError('GOOGLE_OFFLINE', 'Cannot reach Google. The app will retry when online.', 503); }
     const value = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -81,7 +81,7 @@ export class GoogleClient {
         const tokens = await this.tokenRequest({ client_id: oauth.clientId, client_secret: oauth.clientSecret, code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' });
         const granted = (tokens.scope || '').split(' ');
         if (!granted.includes(SCOPES.read)) throw new AppError('MISSING_SCOPE','Gmail read permission was not granted.');
-        const profileResponse = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000) });
+        const profileResponse = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000), redirect: 'error' });
         if (!profileResponse.ok) {
           const failure = await profileResponse.json().catch(() => ({}));
           const detail = typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : '';
@@ -139,6 +139,18 @@ export class GoogleClient {
   async findSent(accountId, draftId) {
     const result = await this.listMessages(accountId, `in:sent rfc822msgid:${draftId}@ollama-mail.local`);
     return result.messages?.[0] || null;
+  }
+  // Cancels InboxPilot's access to the account at Google, so a copy of the token kept anywhere stops working.
+  // Returns false when Google could not be reached; the account is then disconnected here only.
+  async revoke(refreshToken) {
+    if (!refreshToken) return false;
+    try {
+      const response = await this.fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }), signal: AbortSignal.timeout(15000), redirect: 'error' });
+      if (response.ok) return true;
+      // Google answers invalid_token when the access was already cancelled or has expired, which is the same result.
+      const value = await response.json().catch(() => ({}));
+      return response.status === 400 && value.error === 'invalid_token';
+    } catch { return false; }
   }
   close() { for (const server of this.pending) server.close(); this.pending.clear(); }
 }
