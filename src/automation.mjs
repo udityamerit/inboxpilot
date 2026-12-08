@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
-import { address, hash, calendarEvent, explicitTextEvent, safeLinks, approvalHash, mimeMessage } from './mail.mjs';
+import { address, hash, calendarEvent, safeLinks, approvalHash, mimeMessage } from './mail.mjs';
+import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -258,6 +259,10 @@ function sendingAccount(accounts, accountId) {
   return personal.find(account => account.scopes?.includes(SCOPES.send)) || personal[0] || own || null;
 }
 
+// A calendar title such as "Interview: Juniper Edtech", from what code found; the subject when nothing better is known.
+const KIND_TITLES = { interview: 'Interview', test: 'Test', talk: 'Talk', meeting: 'Meeting' };
+const eventTitle = (kind, company, subject) => KIND_TITLES[kind] ? `${KIND_TITLES[kind]}${company ? `: ${company}` : ''}` : String(subject || 'Event').slice(0, 200);
+
 // Runs fn over items with at most `limit` running at once, keeping the order of the results.
 async function mapLimit(items, limit, fn) {
   const results = new Array(items.length); let next = 0;
@@ -448,8 +453,15 @@ export class Automation {
     const analysis=await analyzeEmail(this.provider,settings.model,message,profile,documentText);
     if(matches.length&&/candidate list|shortlist|selected students|placement test/i.test(message.subject+' '+message.text))analysis.category='shortlist';
     const id=hash(accountId+':'+message.id).slice(0,32),existing=state.alerts.find(alert=>alert.id===id);
-    const event=message.calendars.map(ics=>calendarEvent(ics,this.now())).find(Boolean)||explicitTextEvent(message.text,this.now());
+    // Times come from a calendar invitation, or from the email's own words, read by code (never by the model).
+    const when={sentAt:+new Date(message.receivedAt)||this.now(),timeZone:settings.timezone,now:this.now()};
+    const timing=eventFromText(message,when),invitation=message.calendars.map(ics=>calendarEvent(ics,this.now())).find(Boolean);
+    const event=invitation||(timing?.start?{start:timing.start,end:timing.end,uid:'',title:eventTitle(timing.kind,analysis.company,message.subject),source:'date in email',kind:timing.kind,quote:timing.quote,endAssumed:timing.endAssumed,status:timing.status,previousStart:timing.previousStart}:null);
+    const deadline=deadlineFromText(message,when);
     const alert={id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,...analysis,matches,attachmentNotes,links:safeLinks(message.text),event,read:false,calendarStatus:existing?.calendarStatus||'not-added',createdAt:existing?.createdAt||new Date(this.now()).toISOString()};
+    if(deadline)alert.deadline=deadline;
+    if(timing?.status==='unclear')alert.timeOptions=timing.options;
+    if(timing?.status==='cancelled'||timing?.status==='rescheduled')alert.change={status:timing.status,kind:timing.kind,previousStart:timing.previousStart,previousDate:timing.previousDate};
     // Your ID, or your details inside an attached list, are what matter; a name in the email text alone is only shown.
     const listed=matches.some(match=>match.confidence==='exact-id'||match.source)||analysis.category==='shortlist';
     if(listed)alert.importance='high';
@@ -462,7 +474,7 @@ export class Automation {
       catch(error){if(FATAL.includes(error.code))throw error;alert.attachmentNotes.push('The openings in this email could not be listed; open the original to apply.');}
     }
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
-    if(settings.calendar&&event)await this.addCalendar(id);
+    if(settings.calendar&&event&&+new Date(event.start)>this.now())await this.addCalendar(id);
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
@@ -533,7 +545,7 @@ export class Automation {
     const account=state.accounts.find(item=>item.id===alert.accountId);
     if(!account?.scopes.includes(SCOPES.calendar))throw new AppError('CALENDAR_SCOPE','Reconnect this account with Calendar permission.');
     const eventId=hash(`${alert.accountId}|${alert.event.uid||alert.id}|${alert.event.start}`).slice(0,40);
-    const result=await this.google.insertEvent(alert.accountId,{id:eventId,summary:alert.event.title||alert.subject,start:{dateTime:alert.event.start},end:{dateTime:alert.event.end},description:`Created by InboxPilot from ${alert.subject}. Verify against the original email.\n${alert.links.join('\n')}`,reminders:{useDefault:false,overrides:[{method:'popup',minutes:state.settings.reminderMinutes}]}});
+    const result=await this.google.insertEvent(alert.accountId,{id:eventId,summary:alert.event.title||alert.subject,start:{dateTime:alert.event.start},end:{dateTime:alert.event.end},description:[`Created by InboxPilot from ${alert.subject}. Verify against the original email.`,alert.event.quote?`The email says: ${alert.event.quote}`:'',alert.event.endAssumed?'The email gives no end time, so one hour is shown.':'',...alert.links].filter(Boolean).join('\n'),reminders:{useDefault:false,overrides:[{method:'popup',minutes:state.settings.reminderMinutes}]}});
     await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alertId);if(current){current.calendarStatus='added';current.calendarUrl=result.htmlLink||'';}});
     return result;
   }
