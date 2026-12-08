@@ -285,7 +285,9 @@ Windows code signing (Authenticode, which removes the SmartScreen warning) needs
 | Gmail MCP, live and read-only | `discover` and `tools/list` work; `tools/call` waits for the Gmail MCP API to be turned on |
 | Evaluation with the stand-in model | Runs all 151 emails in about 3 seconds. No draft or send from the university account. |
 | Evaluation with qwen3:8b | All 151 emails in 31 minutes. The baseline and what it shows are in section 9. |
-| Release build in GitHub Actions | First run when 0.4 is published |
+| Release build in GitHub Actions | Passes. The first run built the 0.4.0 setup and ZIP from commit `2ff11a3`, after `npm run check` and every test passed on GitHub's Windows runner. `release-from-ci.ps1` checked each file's attestation and checksum before signing it, and the app's own signature check accepts both. |
+| The built package | Started from the release ZIP with an empty data folder: it made a new database and vault, and showed **Data protection** and the Personal-mode panel, with no errors |
+| Update on the development PC | 0.3.5 updated to 0.4.0 with the silent update. The data move then ran once on the real data, with the service and scanner stopped: every account, resume and email moved in 1.9 seconds, identical apart from access tokens, with a valid audit chain and the old files in `backup` |
 | Private data in the repository | Every commit was checked for personal details, keys and real mail before it was made |
 
 ### What you need to do
