@@ -13,7 +13,7 @@ if exist "runtime\node.exe" (
 ) else (
   where node >nul 2>nul
   if errorlevel 1 (
-    echo Node.js is missing. Use the Windows download or install Node.js 22 or newer from https://nodejs.org.
+    echo Node.js is missing. Use the Windows download or install Node.js 24 or newer from https://nodejs.org.
     pause
     exit /b 1
   )

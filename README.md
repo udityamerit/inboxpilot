@@ -148,6 +148,15 @@ Set up your Google app in **Testing** before? Do steps 4 and 5, then connect eac
 
 A school or work account can be blocked by its organization. If Google says your administrator blocked access, only that administrator can allow your app.
 
+**Or: connect one account with its own Personal-mode app**
+
+Google's Personal mode makes a Google app that only the account that created it can sign in to. It needs no publishing and shows no unverified-app screen, and accounts stay connected. Each account needs its own Personal-mode app.
+
+1. Sign in to the Google Cloud console with the account you want to connect and open [Personal mode](https://console.cloud.google.com/auth/overview/personal).
+2. Choose **Desktop app**, leave **Use this client for an AI-powered agent** ticked, tick the Terms of Service box and choose **Continue**. Copy the client ID and secret straight away: Google shows the secret only now.
+3. With the project Google created selected (`personal-mode-app` unless you chose another), enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
+4. In InboxPilot, open **Accounts & schedules** and, under **Connect Gmail**, open **Or connect one account with its own Personal-mode app**. Paste both, choose **Connect with this app** and sign in with the same account. The **Allow creating Calendar events** and **Allow sending approved applications** ticks apply.
+
 The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
 
 > [!CAUTION]
@@ -184,7 +193,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 
 - **Local by default.** The desktop window talks to a local service that binds only to `127.0.0.1`, with Host and origin checks, `no-store` responses and a content security policy. The window opens only InboxPilot's own pages; every other address goes to your default browser.
 - **A private session.** The local service accepts requests only with a secret made fresh at each start. It is never served over the network: the desktop app receives it on a private pipe, and a browser tab gets it once through a one-time link. Other programs and other Windows users on the computer cannot use the service.
-- **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are encrypted with AES-GCM in `%APPDATA%\OllamaMail`; Windows DPAPI protects the key. The folder is tied to your Windows account and is not a portable backup.
+- **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are kept in a database in `%LOCALAPPDATA%\InboxPilot Data`, each record encrypted with AES-256-GCM. Windows DPAPI protects the key, and **Model & setup → Data protection** can add a passphrase and lock InboxPilot after a set time. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
 - **Only the services you use.** Every connection passes a built-in allow list: Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), and Ollama on this computer. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
@@ -216,7 +225,7 @@ These controls do not protect against malware running as your Windows user. Dele
 
 ## Development
 
-Requires Windows and Node.js 22 or later.
+Requires Windows and Node.js 24 or later.
 
 | Command | Purpose |
 | --- | --- |
@@ -273,7 +282,7 @@ The architecture and milestone plan are in [`docs/roadmap`](docs/roadmap), and e
 The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/brand.md). Production assets live in [`public/`](public): `logo.svg` for light backgrounds, `logo-dark.svg` for dark backgrounds and `icon.svg` for favicons and app tiles.
 
 > [!NOTE]
-> InboxPilot was previously called Ollama Mail. Existing data in `%APPDATA%\OllamaMail` is kept, and `OLLAMA_MAIL_DATA_DIR` still works alongside the preferred `INBOXPILOT_DATA_DIR`. If you enabled Windows startup in the old app, disable it there before switching folders, then enable it in InboxPilot.
+> InboxPilot was previously called Ollama Mail. From 0.4 your data is in `%LOCALAPPDATA%\InboxPilot Data`: the first start moves it from `%APPDATA%\OllamaMail` and keeps a backup of the old files in its `backup` folder. `OLLAMA_MAIL_DATA_DIR` still works alongside the preferred `INBOXPILOT_DATA_DIR`. If you enabled Windows startup in the old app, disable it there before switching folders, then enable it in InboxPilot.
 
 ## Author
 

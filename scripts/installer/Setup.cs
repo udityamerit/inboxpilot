@@ -4,8 +4,9 @@
 // so no build tools need to be installed. The setup carries the portable app package (payload.zip) and the
 // uninstaller (uninstall.exe) as resources; the uninstaller is the same program built without them.
 // Everything installs for the current Windows account only, so no administrator rights are needed.
-// Personal data (profile, resumes, drafts, settings) lives in %APPDATA%\OllamaMail: setup never touches it,
-// and the uninstaller deletes it only when the person ticks the box and confirms. The desktop app's window data
+// Personal data (profile, resumes, drafts, settings) lives in %LOCALAPPDATA%\InboxPilot Data (in %APPDATA%\OllamaMail
+// before 0.4; the app moves it on its first start): setup never touches it, and the uninstaller deletes it only
+// when the person ticks the box and confirms. The desktop app's window data
 // (WebView2 cache, window position, logs) is in %LOCALAPPDATA%\InboxPilot and is removed with the app.
 // Shortcuts open InboxPilot.exe, the desktop app (scripts\desktop\InboxPilot.cs); setup also registers inboxpilot:// links,
 // which bring the app back after Google sign-in in the browser.
@@ -105,9 +106,24 @@ namespace InboxPilotSetup
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name); }
         }
 
-        public static string DataFolder
+        // Personal data: the folder used from 0.4, and the one used before it, which the app empties on its first start.
+        public static string[] DataFolders
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OllamaMail"); }
+            get
+            {
+                return new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InboxPilot Data"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OllamaMail"),
+                };
+            }
+        }
+
+        // A folder is InboxPilot's own data only when it holds its database, its vault or the encrypted files from before 0.4.
+        public static bool IsDataFolder(string folder)
+        {
+            if (!Directory.Exists(folder)) return false;
+            return new[] { "inboxpilot.db", "vault.json", "state.enc", "key.dpapi" }.Any(name => File.Exists(Path.Combine(folder, name)));
         }
 
         // The desktop app's window data: WebView2 cache and storage, and its service log.
@@ -701,9 +717,8 @@ namespace InboxPilotSetup
             if (DeleteData)
             {
                 Progress(94, "Deleting your InboxPilot data...");
-                var data = App.DataFolder;
-                // Only the app's own data folder, recognised by its encrypted vault files.
-                if (Directory.Exists(data) && (File.Exists(Path.Combine(data, "state.enc")) || File.Exists(Path.Combine(data, "key.dpapi"))))
+                // Only the app's own data folders, recognised by their files.
+                foreach (var data in App.DataFolders.Where(App.IsDataFolder))
                 {
                     if (!App.TryDelete(data)) Notes.Add("Your data could not be deleted completely. It is in " + data + ".");
                     else Log.Write("Deleted personal data in " + data);

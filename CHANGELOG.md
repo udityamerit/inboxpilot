@@ -2,6 +2,27 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-08
+
+New foundations for the agent features of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): safer storage, an optional passphrase lock, a sandboxed attachment reader, Google's Personal mode and builds made in the open. The [Phase 0 report](docs/reports/inboxpilot-0.4-phase0-report.md) explains how each part works.
+
+### Added
+
+- **Passphrase lock.** **Model & setup → Data protection** can add a passphrase. InboxPilot then locks by hand or after 5, 15, 30, 60 or 240 minutes without use; while locked it holds no key and does not scan. Wrong passphrases wait longer each time, up to 30 seconds.
+- **Personal-mode Google apps.** Under **Connect Gmail**, **Or connect one account with its own Personal-mode app** connects an account through a Google app that only that account can sign in to: no publishing, no unverified-app screen, and the account stays connected. Each account can use its own app; the shared Google app still works.
+- **Audit log.** Sends, settings changes and security events are recorded in a chain of keyed hashes, so a changed, removed or inserted entry shows.
+- **Retries that survive a restart.** When Google cannot be reached as you disconnect an account, InboxPilot keeps asking it to cancel the access for about 3 days, even across restarts.
+- **Evaluation set.** `npm run eval` scores InboxPilot's real scan over 151 made-up emails against the 1.0 plan's targets.
+
+### Changed
+
+- **Your data moves to `%LOCALAPPDATA%\InboxPilot Data`.** The first start copies it from `%APPDATA%\OllamaMail` into an SQLite database, checks the copy in full and keeps the old files in its `backup` folder. Records are encrypted one by one with AES-256-GCM, with a key for each kind of data, and deleted records are overwritten. Google access tokens are no longer saved: InboxPilot gets a new one after each start.
+- **Attachments are read in a sandbox** that cannot read your other files, write files, start programs or reach the network, with limits on time, memory and size.
+- InboxPilot reaches Gmail through one interface, so Google's Gmail MCP server can replace the REST API later.
+- Releases are built by GitHub Actions from the public source, with a build provenance attestation, then signed with the offline release key. `gh attestation verify <file> -R udityamerit/inboxpilot` shows which commit built a file.
+- Uninstalling with **Also delete my InboxPilot data** removes both the new and the old data folder.
+- Running from source needs Node.js 24 or later. The Windows download includes it.
+
 ## [0.3.5] - 2026-12-08
 
 Faster scans that show only what matters, and application drafts from lists of openings that give a recruiter's address.

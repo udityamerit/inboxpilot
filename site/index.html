@@ -145,6 +145,16 @@
               <li>Choose <strong>Open InboxPilot</strong> when the browser offers it. Your account appears in the app.</li>
             </ol>
           </article>
+          <article class="guide guide-wide">
+            <h3>Or: connect one account with its own Personal-mode app</h3>
+            <p class="guide-lead">Google's Personal mode makes a Google app that only the account that created it can sign in to. It needs no publishing and shows no unverified-app screen, and accounts stay connected. Each account needs its own Personal-mode app.</p>
+            <ol class="guide-steps">
+              <li>Sign in to the Google Cloud console with the account you want to connect and open <a href="https://console.cloud.google.com/auth/overview/personal">Personal mode</a>.</li>
+              <li>Choose <strong>Desktop app</strong>, leave <strong>Use this client for an AI-powered agent</strong> ticked, tick the Terms of Service box and choose <strong>Continue</strong>. Copy the client ID and secret straight away: Google shows the secret only now.</li>
+              <li>With the project Google created selected (<code>personal-mode-app</code> unless you chose another), enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
+              <li>In InboxPilot, open <strong>Accounts &amp; schedules</strong> and, under <strong>Connect Gmail</strong>, open <strong>Or connect one account with its own Personal-mode app</strong>. Paste both, choose <strong>Connect with this app</strong> and sign in with the same account. The <strong>Allow creating Calendar events</strong> and <strong>Allow sending approved applications</strong> ticks apply.</li>
+            </ol>
+          </article>
         </div>
         <div class="guide-notes">
           <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue. Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total.</p>
@@ -164,7 +174,7 @@
           </article>
           <article class="card">
             <h3>Encrypted for your Windows account</h3>
-            <p>Settings, Google tokens, your profile, resumes and drafts are stored encrypted on your computer.</p>
+            <p>Settings, Google tokens, your profile, resumes and drafts are stored encrypted on your computer. Add a passphrase in the app and InboxPilot locks itself after the time you choose.</p>
           </article>
           <article class="card">
             <h3>Nothing is sent without you</h3>
@@ -176,7 +186,7 @@
           </article>
           <article class="card">
             <h3>Signed updates</h3>
-            <p>Every release is signed. The app installs an update only when its signature matches InboxPilot's release key, and disconnecting an account cancels its Google access.</p>
+            <p>Every release is built by GitHub Actions from the public source, with a provenance record, and signed. The app installs an update only when its signature matches InboxPilot's release key, and disconnecting an account cancels its Google access.</p>
           </article>
           <article class="card">
             <h3>Open source</h3>
@@ -193,7 +203,7 @@
           <ul class="checklist">
             <li>Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime, which Windows 11 already includes.</li>
             <li><a href="https://ollama.com/download">Ollama</a> with at least one text model, or a free cloud API key.</li>
-            <li>A Google account, and your own Google app, which you create once as described in <a href="#connect">Connect your Gmail</a>.</li>
+            <li>A Google account, and your own Google app, which you create once as described in <a href="#connect">Connect your Gmail</a>, or a Personal-mode app for each account.</li>
           </ul>
         </div>
         <div>
