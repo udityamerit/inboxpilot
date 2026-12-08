@@ -142,7 +142,7 @@ My reading, not legal advice: InboxPilot is in scope because it employs a model,
 
 **Decisions:**
 1. All Gmail access moves behind a `MailGateway` interface with two implementations: REST (today's code) and MCP.
-2. A short spike in Phase 0 proves MCP from a local Node client: sign-in, search, attachments, and whether sending can run without a person confirming each send. The result decides when MCP becomes the default. It must be before 1 February 2027.
+2. A short spike in Phase 0 proves MCP from a local Node client: sign-in, search, attachments, and whether sending can run without a person confirming each send. The result decides when MCP becomes the default. It must be before 1 February 2027. (Done on 8 December 2026: see [the spike write-up](../research/gmail-mcp-spike.md).)
 3. Retention: mail-derived embeddings, summaries and learned style expire after 30 days (you can choose a shorter period). Disconnecting an account deletes everything derived from it. Your profile hub is data you supplied, not data derived from Gmail, so it stays until you delete it.
 4. The evaluation set is synthetic and never built from real mail (see section 8).
 
