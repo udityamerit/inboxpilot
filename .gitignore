@@ -5,3 +5,5 @@ dist/
 test-results/
 # Written by the download page's deploy workflow.
 site/latest.json
+# Evaluation reports: written by eval/run.mjs, kept out of the repository.
+eval/results/

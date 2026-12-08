@@ -225,6 +225,7 @@ Requires Windows and Node.js 22 or later.
 | `npm run check` | Syntax check of the entry points |
 | `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
 | `npm run test:live` | Checks the manual workspace against a running app. Set `MODEL` to choose a model. |
+| `npm run eval -- --mock` | Scores the scan against 151 synthetic emails with a stand-in model. With `--model` and a separate Ollama server, scores a real model. See [eval/README.md](eval/README.md). |
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
 

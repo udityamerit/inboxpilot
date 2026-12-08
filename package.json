@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.mjs",
     "test:live": "node scripts/smoke.mjs",
     "test:automation": "node scripts/automation-smoke.mjs",
+    "eval": "node eval/run.mjs",
     "check": "node --check src/server.mjs && node --check src/ollama.mjs && node --check src/workflows.mjs && node --check public/app.js && node --check public/automation-ui.js && node --check src/mail/gmail-rest.mjs"
   },
   "dependencies": {
