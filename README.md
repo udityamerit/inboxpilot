@@ -59,7 +59,8 @@ Nothing consequential happens on its own: calendar events and emails need permis
 ```mermaid
 flowchart LR
     Gmail[("Gmail")] -- "read-only OAuth" --> Fetch["Fetch<br/>new and changed mail"]
-    Fetch --> Analyze["Analyze<br/>against your profile"]
+    Fetch --> Sort["Sort<br/>important only"]
+    Sort --> Analyze["Analyze<br/>against your profile"]
     Analyze --> Act["Act<br/>alerts, reminders, drafts"]
     Act --> Approve{"Your<br/>approval"}
     Approve --> Out["Gmail send<br/>Calendar event"]
@@ -69,8 +70,9 @@ flowchart LR
 ```
 
 1. **Fetch.** New and recently changed mail is fetched with overlap and deduplicated. Each scan handles up to 50 messages; remaining pages continue on the next tick.
-2. **Analyze.** The message, its attachments and your confirmed profile go to the selected model with a strict JSON schema. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
-3. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event or prepare a draft. Models never receive shell, filesystem or sending tools.
+2. **Sort.** With **Fetch: Important only** (the default), new mail is sorted first by sender, subject and Gmail's preview: rules leave out job-board alerts and promotions, and one model call sorts up to 25 emails. In a university or work inbox, code also looks inside the emails the model left out: a list of openings with recruiters' addresses, or your name, email or ID, means the email is read. A selection list that does not name you is not. Only the emails picked are read in full. **Fetch: All emails** reads every new email.
+3. **Analyze.** The message, its attachments and your confirmed profile go to the selected model with a strict JSON schema. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
+4. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event or prepare a draft. Models never receive shell, filesystem or sending tools.
 
 ## Quick start
 
@@ -164,7 +166,8 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 
 ## Application drafts and sending
 
-- Drafts are prepared only when an email asks for an application or resume and the job fits your profile.
+- Drafts are prepared only when an email gives a recruiter's address to apply to and the job fits your profile. A list of openings, such as a placement office's, is split into one opening per recruiter address; each opening shows how well it fits, openings that fit at least partly are drafted, and any other can be drafted with **Draft application**.
+- Applications are sent from your personal Gmail, never from a university or work account.
 - Job boards, alert services and no-reply addresses are never used as recipients.
 - Letters exclude pay, duration, location and availability, and pass tone and link checks before sending.
 - **Approve & send now** shows the account, recipient, message and attachment for review first.
