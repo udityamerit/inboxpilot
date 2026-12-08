@@ -180,8 +180,9 @@ flowchart LR
 | Network activity lists Ollama, Updates (with each redirect) and Google connections | Pass |
 | Read-only Gmail list through the gate: token refresh and Gmail allowed, other sites blocked | Pass |
 | Service log contains no secret, session line, token or email address | Pass |
+| Updater against the published 0.3.3 release: finds it, accepts its signature, downloads a file identical to the build; a wrong key is refused | Pass |
 
-**Not covered yet:** a real update from 0.3.3 to a later version, which is first possible when 0.3.4 is released; the tests cover it with a test key.
+**Not covered yet:** installing a later version from inside 0.3.3, which is first possible when 0.3.4 is released. The signature and download steps were checked against the published release; the install step is covered by the tests.
 
 ## 11. What remains
 
