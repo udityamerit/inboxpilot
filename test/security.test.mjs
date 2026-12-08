@@ -115,12 +115,12 @@ test('disconnecting an account cancels its access at Google, and works offline t
     return respond(200);
   } });
   const engine = { store, google, running: false };
-  assert.deepEqual(await automationApi('/api/accounts/remove', { id: 'a1' }, engine), { removed: true, revoked: true });
+  assert.deepEqual(await automationApi('/api/accounts/remove', { id: 'a1' }, engine), { removed: true, revoked: true, queued: false });
   assert.deepEqual(revoked, ['1//refresh-a1']);
   assert.deepEqual(store.read().accounts.map(account => account.id), ['a2']);
   assert.deepEqual(store.read().alerts, []);
   online = false;
-  assert.deepEqual(await automationApi('/api/accounts/remove', { id: 'a2' }, engine), { removed: true, revoked: false });
+  assert.deepEqual(await automationApi('/api/accounts/remove', { id: 'a2' }, engine), { removed: true, revoked: false, queued: false }, 'a store without a job queue cannot retry');
   assert.deepEqual(store.read().accounts, [], 'removed here even when Google cannot be reached');
   await assert.rejects(automationApi('/api/accounts/remove', { id: 'a2' }, engine), { code: 'ACCOUNT_MISSING' });
 });
