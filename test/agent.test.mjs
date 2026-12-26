@@ -1,12 +1,15 @@
 // The agent that applies: the eleven checks, routing, quiet hours, the outbox and what stops it (plan sections 6 and 7.3).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Automation, upgradeNames, upgradeSettings, validateSettings } from '../src/automation.mjs';
+import { Automation, upgradeNames, upgradeSettings, validateSettings, upgradeCards } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { AppError } from '../src/errors.mjs';
 import { quietUntil } from '../src/agent/hours.mjs';
 import { GATES, SEND_GAP, companyOwns, decide, emailChecks, markLinks, modeFor, ruleHash, sourceOf } from '../src/agent/policy.mjs';
 import { askedSubject, canDraft, canSend, conversation, sendingAccount, yoursToAnswer } from '../src/agent/routing.mjs';
+import { identityMatches } from '../src/documents.mjs';
+import { bounceOf } from '../src/pipeline/bounce.mjs';
+import { ownResume, sortNotes, tidyMatches } from '../src/pipeline/evidence.mjs';
 import { answeredBy, inOrder, priorityOf } from '../src/pipeline/priority.mjs';
 import { scoped } from '../src/agent/scope.mjs';
 import { SCOPES } from '../src/google.mjs';
@@ -425,6 +428,63 @@ test('the same application asked for twice at the same moment becomes one draft'
   await run.engine.scan('p');
   const id = run.store.read().alerts[0].id, [first, second] = await Promise.all([run.engine.draftForAlert(id), run.engine.draftForAlert(id)]);
   assert.equal(first.id, second.id); assert.equal(run.store.read().drafts.length, 1); assert.equal(run.box.drafts.size, 1);
+});
+
+// ---------- Clean cards ----------
+const NOTICE = { subject: 'Undeliverable: Application for the Backend Intern position | Alex Example', from: 'postmaster@contoso.example', text: `Your message to careers@contoso.example couldn't be delivered.
+careers wasn't found at contoso.example.
+Original Message Headers
+ltdi=1 spf=[1,2,smtp.mailfrom=alex@gmail.com]
+spf=pass (relay.mail.example: domain of alex@gmail.com designates 192.0.2.52 as permitted sender) smtp.mailfrom=alex@gmail.com; arc=pass
+Return-Path: alex@gmail.com
+From: Alex Example <alex@gmail.com>
+Subject: Application for the Backend Intern position | Alex Example` };
+test('a delivery notice becomes one short card that says what did not arrive and why, without a model', async () => {
+  const read = (more, known = {}) => bounceOf({ ...NOTICE, ...more }, { own: ['alex@gmail.com'], ...known });
+  assert.deepEqual(read(), { to: 'careers@contoso.example', why: 'this address does not exist', next: 'Look for the right address in the job email or on the company’s website, then send it again.', delayed: false });
+  assert.equal(read({ text: 'Delivery has failed to hr@contoso.example. The recipient\'s mailbox is full.' }).why, 'their mailbox is full');
+  assert.equal(read({ subject: 'Delivery Status Notification (Delay)', from: 'mailer-daemon@googlemail.com', text: 'Delivery incomplete. There was a temporary problem delivering your message to hr@contoso.example. Gmail will retry for 46 more hours.' }).delayed, true);
+  assert.equal(read({ subject: 'Your application', from: 'hr@contoso.example' }), null, 'an ordinary email');
+  assert.equal(read({ text: 'You have 5 undelivered messages. Release them here.' }), null, 'a fake notice names no address you wrote to');
+  assert.equal(read({ from: 'alerts@fabrikam.example' }), null, 'another sender counts only for an address you applied to');
+
+  const run = agent({ mode: 'manual', emails: [{ id: 'n1', account: 'p', ...NOTICE }] }), told = [];
+  run.engine.notify = (...input) => told.push(input);
+  await run.store.update(state => { state.drafts.push({ id: 'sent-1', alertId: 'x', accountId: 'p', to: 'careers@contoso.example', role: 'Backend Intern', company: 'Contoso', subject: 'Application', body: '', attachmentIds: [], status: 'sent', sentAt: new Date(START - 3600000).toISOString(), createdAt: new Date(START - 3600000).toISOString(), approval: { mode: 'rule', at: new Date(START - 3600000).toISOString() } }); });
+  await run.engine.scan('p');
+  const state = run.engine.publicState(), [card] = state.alerts;
+  assert.equal(state.alerts.length, 1); assert.deepEqual([card.priority.level, card.priority.why, card.matches, card.notes], ['high', 'not delivered', [], { show: [], aside: [] }]);
+  assert.match(card.summary, /^Your application to careers@contoso\.example \(Backend Intern at Contoso\) was not delivered: this address does not exist\./);
+  assert.equal(state.drafts.find(draft => draft.id === 'sent-1').bounced.why, 'this address does not exist');
+  assert.equal(state.drafts.length, 1, 'no application is drafted from it'); assert.equal(state.sending.auto, null, 'one is no reason to stop');
+  // A second automatic application that comes back stops automatic sending.
+  await run.store.update(data => { data.drafts.push({ ...data.drafts[0], id: 'sent-2', to: 'jobs@fabrikam.example', bounced: undefined }); });
+  await run.engine.outbox.returned({ to: 'jobs@fabrikam.example', why: 'this address does not exist', next: '', delayed: false }, new Date(START).toISOString());
+  assert.equal(run.engine.publicState().sending.auto.code, 'BOUNCED');
+});
+
+test('a card shows where a list names you, once, and never mail headers, quoted messages or your own resume', () => {
+  const profile = { identity: 'STU001', email: 'alex@gmail.com', name: 'Alex Example' }, body = NOTICE.text + '\nOn Mon, Alex Example <alex@gmail.com> wrote:\n> Alex Example\n7 | STU001 | Alex Example | Lab 2, 9:30 AM';
+  assert.deepEqual(identityMatches(body, profile, { email: true }).map(match => [match.confidence, match.excerpt]), [['exact-id', '7 | STU001 | Alex Example | Lab 2, 9:30 AM'], ['possible-name', '7 | STU001 | Alex Example | Lab 2, 9:30 AM']]);
+  const match = (confidence, excerpt, source) => ({ confidence, excerpt, ...(source ? { source } : {}) });
+  assert.deepEqual(tidyMatches({ category: 'shortlist', matches: [match('exact-id', '7 | STU001'), match('possible-name', '7 | STU001'), match('exact-id', '7 |  STU001'), match('possible-name', 'Alex Example', 'list.pdf'), match('exact-email', 'spf=pass smtp.mailfrom=alex@gmail.com')] }), [match('exact-id', '7 | STU001'), match('possible-name', 'Alex Example', 'list.pdf')]);
+  assert.deepEqual(tidyMatches({ category: 'job', subject: 'Backend Intern', matches: [match('possible-name', 'Alex Example, we liked your profile')] }), [], 'your name in an email to you says nothing');
+  const resume = 'Alex Example\nPune | alex@gmail.com\nSummary\nEducation\nSkills\nProjects\nExperience';
+  assert.equal(ownResume('Alex_Example.pdf', resume, profile), true); assert.equal(ownResume('offer.pdf', 'Contoso\nOffer letter\nDear Alex Example, we are glad to offer you a position.', profile), false);
+  assert.equal(ownResume('selected.pdf', 'Selected students\n1 STU001 Alex Example\n2 STU002', profile), false);
+  const notes = sortNotes({ category: 'shortlist', subject: 'Shortlist', attachmentNotes: ['list.pdf: no readable text was found', 'list.pdf: no readable text was found', 'logo.png: Install a local vision model to read images or scanned PDFs.', 'No application was drafted for Backend Intern: You are not eligible.'] });
+  assert.deepEqual(notes.show, ['No application was drafted for Backend Intern: You are not eligible.', 'Not everything could be read in list.pdf. Check it in the original email.']); assert.equal(notes.aside.length, 2);
+});
+
+test('emails already on the brief are cleaned up when the app is updated', () => {
+  const state = initialState(); state.accounts = [{ id: 'p', email: 'alex@gmail.com' }];
+  state.alerts = [
+    { id: 'a', accountId: 'p', messageId: 'm', subject: NOTICE.subject, from: NOTICE.from, category: 'job', importance: 'high', receivedAt: '2027-01-01T00:00:00Z', summary: 'Your email from alex@gmail.com did not reach the recipient careers@contoso.example, who could not be found.', matches: [{ confidence: 'exact-email', excerpt: 'Return-Path: alex@gmail.com' }], attachmentNotes: ['Alex.pdf: document was truncated; inspect the original'] },
+    { id: 'b', accountId: 'p', messageId: 'n', subject: 'Selection list', from: 'placement@uni.ac.in', category: 'shortlist', matches: [{ confidence: 'exact-id', excerpt: '7 | STU001', source: 'list.xlsx' }] },
+  ];
+  const kept = state.alerts[1]; assert.equal(upgradeCards(state), true);
+  assert.equal(state.alerts[0].bounce.to, 'careers@contoso.example'); assert.deepEqual([state.alerts[0].matches, state.alerts[0].category], [[], 'general']); assert.equal(state.alerts[1], kept);
+  assert.equal(upgradeCards(state), false, 'once is enough');
 });
 
 // ---------- The account you chose ----------

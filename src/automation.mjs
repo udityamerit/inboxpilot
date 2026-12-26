@@ -11,6 +11,8 @@ import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { ModelQueue, PRIORITY, queuedProvider } from './pipeline/model-queue.mjs';
 import { contentKey } from './pipeline/copies.mjs';
 import { answeredBy, inOrder, priorityOf } from './pipeline/priority.mjs';
+import { bounceOf, bounceSummary } from './pipeline/bounce.mjs';
+import { ownResume, sortNotes, tidyMatches } from './pipeline/evidence.mjs';
 import { answerQuestion, modelSentence, pickLookup } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
@@ -33,7 +35,7 @@ const str = { type:'string' }, arr = { type:'array',items:str };
 // Live sync asks Gmail for new mail this often (plan 6.2: every 1 to 2 minutes).
 const LIVE_EVERY = 90000;
 // The order emails are read in, by why code chose them: replies to your applications first.
-const READ_ORDER = { reply: 0, call: 1, 'placement-round': 2, notice: 3 };
+const READ_ORDER = { bounce: 0, reply: 0, call: 1, 'placement-round': 2, notice: 3 };
 // Errors that concern one account; the other accounts' scans go on.
 const ACCOUNT_ERRORS = ['AUTH_REVOKED','GOOGLE_API','GOOGLE_OFFLINE','RATE_LIMIT','ACCOUNT_MISSING','MAIL_UNSUPPORTED'];
 const FATAL = ['AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT','OLLAMA_OFFLINE','TIMEOUT','START_FAILED','NOT_INSTALLED','MODEL_UNAVAILABLE','MODEL_UNSUPPORTED','CLOUD_EXHAUSTED','CLOUD_KEY','CLOUD_NETWORK','CLOUD_PROVIDER','CANCELLED'];
@@ -63,6 +65,23 @@ export function upgradeNames(state) {
     changed ||= own;
   }
   return changed;
+}
+// Emails read before 0.7 kept every line that named you, mail headers included, and read a delivery notice as a job.
+export function upgradeCards(state) {
+  const own=state.accounts.map(account=>account.email),applied=appliedAddresses(state);let changed=false;
+  state.alerts=(state.alerts||[]).map(alert=>{
+    const bounce=alert.bounce||bounceOf({subject:alert.subject,from:alert.from,text:alert.summary||''},{own,applied});
+    const next=bounce?alert.bounce?alert:bounceAlert(alert,bounce,state):{...alert,matches:tidyMatches(alert,state.attachments)};
+    if(!bounce&&next.matches.length===(alert.matches||[]).length&&next.matches.every((match,index)=>match.excerpt===alert.matches[index].excerpt))return alert;
+    changed||=next!==alert;return next;
+  });
+  return changed;
+}
+// The card of a delivery notice: what did not arrive, why, and what to do. Nothing else in such an email is for you.
+function bounceAlert(base,bounce,state) {
+  const draft=state.drafts.filter(item=>['sent','uncertain'].includes(item.status)&&String(item.to).toLowerCase()===bounce.to).sort((a,b)=>String(b.sentAt||'').localeCompare(String(a.sentAt||'')))[0];
+  const {id,accountId,messageId,rfc822Id,subject,from,receivedAt,contentKey:key,createdAt,read=false,copies}=base,job={role:draft?.role||'',company:draft?.company||''};
+  return {id,accountId,messageId,rfc822Id,subject,from,receivedAt,contentKey:key,createdAt,read,...(copies?{copies}:{}),category:'general',importance:bounce.delayed?'normal':'high',summary:bounceSummary(bounce,subject,job),...job,recruiterEmail:'',skills:[],resumeSuggestions:[],matches:[],attachmentNotes:[],links:[],event:null,calendarStatus:'not-added',bounce};
 }
 export function upgradeSettings(state) {
   const {autoSend,autoSendTailored,allowedRecruiters,...settings}=state.settings;
@@ -402,7 +421,7 @@ export class Automation {
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   // The brief: each email with its priority group, in the order it is shown.
-  brief(state) { const answers=answeredBy(state.drafts),now=this.now();return inOrder(state.alerts).map(alert=>({...alert,priority:priorityOf(alert,{now,answers})})); }
+  brief(state) { const answers=answeredBy(state.drafts),now=this.now();return inOrder(state.alerts).map(alert=>({...alert,priority:priorityOf(alert,{now,answers}),notes:sortNotes(alert)})); }
   publicState() {
     // Every list holds only what belongs to the account you chose; the accounts themselves are listed to choose from.
     const whole=this.store.read(),state=scoped(whole);
@@ -410,7 +429,7 @@ export class Automation {
   }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
-    await this.store.update(state=>{upgradeSettings(state);upgradeNames(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
+    await this.store.update(state=>{upgradeSettings(state);upgradeNames(state);upgradeCards(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
@@ -686,6 +705,16 @@ export class Automation {
       await this.store.update(data=>addFiltered(data,{accountId,messageId:message.id,subject:message.subject,from:message.from,reason:'Likely scam',reasons:genuine.reasons,at:new Date(this.now()).toISOString()},this.now()));
       return null;
     }
+    // An email of yours that did not arrive: code reads the notice, and the application it is about is marked.
+    const bounce=bounceOf(message,{own:state.accounts.map(item=>item.email),applied:appliedAddresses(state)});
+    if(bounce) {
+      const id=hash(accountId+':'+message.id).slice(0,32),existing=state.alerts.find(alert=>alert.id===id);
+      const alert=bounceAlert({id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,contentKey:contentKey(message),createdAt:existing?.createdAt||new Date(this.now()).toISOString()},bounce,state);
+      await this.store.update(data=>{if(!data.accounts.some(item=>item.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
+      const returned=await this.outbox.returned(bounce,message.receivedAt);
+      if(!existing&&!bounce.delayed)await this.tell(returned?'An application was not delivered':'An email was not delivered',`${bounce.to}: ${bounce.why}.`,returned?{draftId:returned.id}:{});
+      return alert;
+    }
     // Text written to an AI assistant is not part of the message: no model sees it.
     const cleaned=withoutAssistantText(message.text);
     message={...message,text:cleaned.text};
@@ -711,6 +740,8 @@ export class Automation {
       if(!file.id || /\.ics$/i.test(file.name))continue;
       if(file.size>8*1024**2){attachmentNotes.push(`${file.name}: exceeds 8 MB scan limit`);continue;}
       if(!/\.(pdf|docx|xlsx|csv|txt|png|jpe?g)$/i.test(file.name)){attachmentNotes.push(`${file.name}: format not supported`);continue;}
+      // A tiny image is a logo or an icon in a signature.
+      if(/\.(png|jpe?g)$/i.test(file.name)&&file.size>0&&file.size<20*1024)continue;
       try {
         const bytes=await this.mail.attachment(accountId,message.id,file.id);
         let parsed,wasImage=false;
@@ -720,6 +751,8 @@ export class Automation {
         if(parsed.images?.length){let text='';for(const [index,image]of parsed.images.entries())text+=`\nPage ${index+1}:\n${await transcribe(image)}`;parsed.text=text;wasImage=true;attachmentNotes.push(`${file.name}: scanned PDF OCR covers at most the first 3 pages`);}
         if(wasImage)attachmentNotes.push(`${file.name}: image transcription needs verification`);
         if(!parsed.text.trim())attachmentNotes.push(`${file.name}: no readable text was found`);
+        // Your own resume in a thread names you and lists your skills, but says nothing about this email.
+        if(ownResume(file.name,parsed.text,profile,state.attachments))continue;
         const safe=withoutAssistantText(parsed.text);instructionsRemoved+=safe.removed;parsed.text=safe.text;
         const fileMatches=findYou(parsed.text).map(match=>({...match,source:file.name,...(wasImage?{confidence:'possible-image-match'}:{})}));
         matches.push(...fileMatches);documentText+=`\nAttachment ${file.name}:\n${parsed.text.slice(0,2500)}\n${fileMatches.map(match=>match.excerpt).join('\n')}`;
@@ -769,6 +802,7 @@ export class Automation {
       alert.notListed=true;if(alert.importance==='high')alert.importance='normal';
       alert.attachmentNotes.push('This email lists the students it is for, and your ID is not among them. Check the original if you expected to be.');
     }
+    alert.matches=tidyMatches(alert,state.attachments);
     if(instructionsRemoved)alert.attachmentNotes.push('This email contains text written to an AI assistant. InboxPilot ignored it.');
     // A doubtful call is shown with its reasons, as general mail of normal importance, and never added to your calendar.
     if(genuine.verdict==='doubtful'||genuine.verdict==='scam') {

@@ -3,6 +3,7 @@ import { spawnSandboxed } from './security/sandbox.mjs';
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { hash } from './mail.mjs';
+import { isQuoted, isTechnical } from './pipeline/evidence.mjs';
 
 export const MIME = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv:'text/csv', txt:'text/plain', tex:'application/x-tex', ics:'text/calendar', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg' };
 const WORKER = fileURLToPath(new URL('./document-worker.mjs', import.meta.url));
@@ -51,6 +52,7 @@ export async function importResume(input, store) {
     data.attachments.push(file);
   }); return { id: file.id, text: file.text, name: file.name };
 }
+// Mail headers and quoted messages carry your name and address too (pipeline/evidence.mjs).
 // A greeting ("Hi <name>") or a mailing-list footer ("sent to <email>") names every recipient; it is not a list match.
 const GREETING_LINE = /^\W{0,3}(?:hi|hello|hey|dear|greetings)\b[^.!?:]{0,80}[,!:]?\s*$/i;
 const FOOTER_LINE = /\b(?:sent to|was sent|is sent|intended for|receiving this|received this|unsubscribe|opted in|signed up|subscribed|registered (?:with|on|email)|manage (?:your )?(?:preferences|notifications|subscriptions?|alerts)|email preferences|notification settings|privacy policy|delivered to|this (?:e-?mail|message) (?:is|was) (?:meant|addressed))\b/i;
@@ -63,11 +65,11 @@ export function identityMatches(text, profile, { email = false, personalized = f
   const fields = personalized ? [['identity','exact-id']] : [['identity','exact-id'],['email','exact-email'],['name','possible-name']];
   const matches = [];
   for (const line of text.split(/\r?\n/)) {
-    if (email && (GREETING_LINE.test(line) || FOOTER_LINE.test(line))) continue;
+    if (isTechnical(line) || email && (GREETING_LINE.test(line) || FOOTER_LINE.test(line))) continue;
     const source = normalized(searchable(line));
     for (const [field, confidence] of fields) {
       const target = normalized(profile[field] || '');
-      if (target.length < 3) continue;
+      if (target.length < 3 || email && field !== 'identity' && isQuoted(line)) continue;
       const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_])${escape(target)}($|[^\\p{L}\\p{N}_])`, 'u');
       if (pattern.test(source)) matches.push({ field, confidence, excerpt: line.slice(0,700) });
     }

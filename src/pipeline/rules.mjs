@@ -3,6 +3,7 @@
 // a university notice asks the person to act. Plus one guard for every email: text written to an AI assistant is removed
 // before a model reads the email.
 import { address } from '../mail.mjs';
+import { bounceOf } from './bounce.mjs';
 
 // A Gmail address is the person's own inbox; any other domain is their university or employer.
 export const accountKind = email => /@(?:gmail|googlemail)\.com$/i.test(String(email || '')) ? 'personal' : 'university';
@@ -54,6 +55,7 @@ const AUTOMATED = /^[^@]*(?:no-?reply|do-?not-?reply|notification|alert|newslett
 // `applied` is the set of addresses the person applied to.
 export function mustRead(summary, { kind, accounts = [], applied = new Set() } = {}) {
   const sender = address(summary.from) || '', subject = String(summary.subject || ''), preview = `${subject} ${summary.snippet || ''}`;
+  if (bounceOf({ subject, from: summary.from, text: summary.snippet || '' }, { own: accounts.map(account => account.email), applied })) return 'bounce';
   if (kind === 'personal') {
     if (applied.has(sender)) return 'reply';
     const domain = sender.split('@')[1];

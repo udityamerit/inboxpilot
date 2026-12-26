@@ -1,7 +1,7 @@
 // How the brief is ordered: every email is in one of four groups, with the reason in a few words. Plain code decides, from
 // what was read in the email, your profile, your applications and today's date, so the same email is always in the same
 // group and moves by itself when its date passes. Within a group the newest email comes first.
-//   high     something is yours to act on now: your name in a list, an answer to an application, an interview, a job that
+//   high     something is yours to act on now: an application that did not arrive, your name in a list, an answer to an application, an interview, a job that
 //            fits well, a deadline within three days
 //   medium   worth a look soon: a job that partly fits, a drive for the whole batch, something you still have to do
 //   low      not for you, or no longer: criteria you do not meet, a weak fit, a date that has passed
@@ -24,6 +24,7 @@ export function answeredBy(drafts) {
 
 export function priorityOf(alert, { now = Date.now(), answers = { sent: new Set(), domains: new Set() } } = {}) {
   const level = (name, why) => ({ level: name, why });
+  if (alert.bounce) return alert.bounce.delayed ? level('general', 'delivery is delayed') : level('high', 'not delivered');
   if (alert.genuine) return alert.genuine.verdict === 'likely-scam' ? level('low', 'looks like a scam') : level('medium', 'check it before you act');
 
   const { event, change } = alert, start = time(event?.start), end = time(event?.end) ?? start, over = end !== null && end < now;

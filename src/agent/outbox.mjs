@@ -17,12 +17,14 @@ const MINUTE = 60000, HOUR = 60 * MINUTE;
 const SYNC_EVERY = 2 * MINUTE;       // how often Gmail Drafts are compared while applications are open
 const LATE = 5 * MINUTE;             // later than this, the app was closed or asleep: you get a new undo window
 const STALE = 24 * HOUR;             // older than this, an application is yours to look at again
+const BOUNCES = 2;                   // this many automatic applications sent back within a week, and sending stops
 const UNUSUAL = 10;                  // more automatic sends than this in one hour are not normal
 export const DECLINED_DAYS = 90;
 const PAUSE_REASONS = {
   AUTH_REVOKED: 'Google ended InboxPilot’s access to your personal Gmail. Connect it again, then resume.',
   UNCERTAIN: 'Gmail did not confirm whether an application was sent. Check your Sent mail, then resume.',
   CHECK: 'A safety check failed right before an application was sent. Look at the application, then resume.',
+  BOUNCED: `${BOUNCES} applications that went out by themselves were not delivered. Look at their addresses, then resume.`,
   UNUSUAL: `More than ${UNUSUAL} applications went out within an hour, which is unusual. Check your Sent mail, then resume.`,
 };
 export const sendingState = state => ({ paused: false, pausedAt: '', auto: null, notices: [], ...(state.sending || {}) });
@@ -398,6 +400,18 @@ export class Outbox {
       for (const draft of state.drafts.filter(item => item.status === 'outbox').sort((a, b) => a.sendAt.localeCompare(b.sendAt))) { const time = Math.max(at, +new Date(draft.sendAt)); draft.sendAt = new Date(time).toISOString(); at = time + SEND_GAP; }
     });
     return { paused: false };
+  }
+  // A delivery notice: marks the application it is about. After several of them, automatic sending stops until you look.
+  async returned(bounce, receivedAt) {
+    if (bounce.delayed) return null;
+    const at = +new Date(receivedAt) || this.now();
+    const find = state => state.drafts.filter(draft => draft.status === 'sent' && !draft.bounced && String(draft.to).toLowerCase() === bounce.to && +new Date(draft.sentAt) <= at + MINUTE).sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
+    const draft = find(this.store.read());
+    if (!draft) return null;
+    await this.change(draft.id, (current, state) => { current.bounced = { at: new Date(at).toISOString(), why: bounce.why, next: bounce.next }; note(state, 'sent', `The application for ${named(current.role, current.company)} was not delivered: ${bounce.why}.`, this.stamp(), draftInboxes(state, current)); });
+    const state = this.store.read(), since = Math.max(this.now() - 7 * 24 * HOUR, +new Date(sendingState(state).resumedAt || 0) || 0);
+    if (state.drafts.filter(item => item.approval?.mode === 'rule' && item.bounced && +new Date(item.bounced.at) > since).length >= BOUNCES) await this.selfPause('BOUNCED');
+    return draft;
   }
   async selfPause(code, words = '') {
     const reason = words || PAUSE_REASONS[code];

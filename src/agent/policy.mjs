@@ -141,7 +141,7 @@ const APPLIED_REPLY = /\b(?:thank(?:s| you) for (?:applying|your (?:application|
 export function alreadyApplied(draft, state, now, written = 0) {
   if (!draft.company || !draft.role) return `The email does not name the ${draft.company ? 'role' : 'company'}, so InboxPilot cannot tell whether you applied already.`;
   const since = now - APPLIED_DAYS * DAY;
-  const earlier = state.drafts.find(other => other.id !== draft.id && ['sent', 'uncertain', 'sending', 'outbox'].includes(other.status) && sentTime(other) >= since && sameCompany(other.company, draft.company) && sameRole(other.role, draft.role)
+  const earlier = state.drafts.find(other => other.id !== draft.id && ['sent', 'uncertain', 'sending', 'outbox'].includes(other.status) && !other.bounced && sentTime(other) >= since && sameCompany(other.company, draft.company) && sameRole(other.role, draft.role)
     && (other.status !== 'outbox' || String(other.sendAt) + other.id < String(draft.sendAt || '~') + draft.id));
   if (earlier) return earlier.status === 'outbox' ? `Another application to ${draft.company} for the same role is waiting to go out.` : `You applied to ${draft.company} for the same role on ${new Date(sentTime(earlier)).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: state.settings.timezone })}.`;
   if (written) return `Your Sent mail shows you wrote to ${draft.to} in the last ${APPLIED_DAYS} days.`;
@@ -153,6 +153,8 @@ export function alreadyApplied(draft, state, now, written = 0) {
 
 // Every check for one application now. Returns { gates, held: [why…], until, passed }: `held` keeps it for you; `until` is
 // the time a delay ends (0 when it may go out now).
+// Why an address sent an earlier email of yours back, or ''.
+const returnedFrom = (to, state) => state.drafts.find(draft => draft.bounced && String(draft.to).toLowerCase() === to)?.bounced.why || state.alerts.find(alert => alert.bounce?.to === to && !alert.bounce.delayed)?.bounce.why || '';
 export function decide(draft, state, { now, written = 0 }) {
   const { settings, profile } = state, gates = [], stored = new Map((draft.checks || []).map(check => [check.id, check]));
   let until = 0;
@@ -162,6 +164,7 @@ export function decide(draft, state, { now, written = 0 }) {
   // Your lists and your minimum fit count as they are now, not as they were when the application was written.
   if (gates[at('recipient')].ok) {
     if (draft.to !== draft.checkedTo) gates[at('recipient')] = hold('recipient', `The recipient was changed to ${draft.to || 'nobody'}.`);
+    else if (returnedFrom(draft.to, state)) gates[at('recipient')] = hold('recipient', `An earlier email to ${draft.to} was not delivered: ${returnedFrom(draft.to, state)}.`);
     else if (allows(settings.blocked, draft.to)) gates[at('recipient')] = hold('recipient', `${draft.to} is on your list of addresses never to write to.`);
     else if (settings.onlyTo?.length && !allows(settings.onlyTo, draft.to)) gates[at('recipient')] = hold('recipient', `${draft.to} is not on your list of addresses that may be written to automatically.`);
   }
