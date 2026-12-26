@@ -45,6 +45,12 @@ export function validateSettings(input, previous) {
   // When scans run: Live (new mail within about two minutes), every N minutes, or at fixed times.
   if ('sync' in input) { if (!['live','interval','times'].includes(input.sync)) throw new AppError('SETTINGS','Choose Live, Every few minutes or At fixed times.'); settings.sync=input.sync; }
   if ('intervalMinutes' in input) { if (!Number.isInteger(input.intervalMinutes) || input.intervalMinutes<5 || input.intervalMinutes>240) throw new AppError('SCHEDULE','Choose an interval from 5 to 240 minutes.'); settings.intervalMinutes=input.intervalMinutes; }
+  // Job portals of your own, by domain (careers.example.com): their mail is filtered and never applied to, like the built-in ones.
+  if ('jobPortals' in input) {
+    const domains=Array.isArray(input.jobPortals)?input.jobPortals.map(item=>String(item).trim().toLowerCase().replace(/^@/,'').replace(/^https?:\/\//,'').replace(/\/.*$/,'').replace(/^www\./,'')).filter(Boolean):null;
+    if (!domains || domains.length>50 || domains.some(domain=>!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain)||/^(?:gmail|googlemail|yahoo|outlook|hotmail|live|icloud|proton(?:mail)?)\./.test(domain))) throw new AppError('SETTINGS','Enter job portal domains such as jobs.example.com, separated by commas. Personal mail services cannot be added.');
+    settings.jobPortals=[...new Set(domains)];
+  }
   if ('scanMode' in input) { if (!['important','all'].includes(input.scanMode)) throw new AppError('SETTINGS','Choose Important or All emails.'); settings.scanMode=input.scanMode; }
   try { localClock(Date.now(),settings.timezone); } catch { throw new AppError('TIMEZONE','Enter a valid time zone, such as Asia/Calcutta.'); }
   for (const [key,min,max,label] of [['lookbackDays',1,90,'Initial lookback must be a whole number of days from 1 to 90.'],['reminderMinutes',0,1440,'Reminder time must be a whole number of minutes from 0 to 1440.']]) if (key in input) { if (!Number.isInteger(input[key]) || input[key]<min || input[key]>max) throw new AppError('SETTINGS',label); settings[key]=input[key]; }
@@ -59,14 +65,18 @@ export function validateSettings(input, previous) {
 
 // Job boards and alert services deliver postings; nobody there reads an application sent to them.
 const JOB_BOARDS = /@(?:[\w-]+\.)*(?:hirist\.(?:com|tech)|naukri(?:gulf)?\.com|ambitionbox\.com|internshala\.com|linkedin\.com|indeed\.com|unstop\.com|cutshort\.io|instahyre\.com|foundit\.in|monster(?:india)?\.com|glassdoor\.(?:com|co\.in)|wellfound\.com|angel\.co|apna\.co|shine\.com|timesjobs\.com|iimjobs\.com|weekday\.(?:team|works)|joinweekday\.com|ziprecruiter\.com|hirect\.in|workindia\.in|letsintern\.com|freshersworld\.com|joinsuperset\.com|academia(?:-mail)?\.(?:com|edu))$/i;
+// Portals you add in Settings count too, matched by sender domain the same way.
+let ownPortals = [];
+export function setJobPortals(domains = []) { ownPortals = domains.map(domain => String(domain).toLowerCase()).filter(Boolean); }
+export const isJobBoard = value => { const sender = String(address(value) || value || '').toLowerCase(); return JOB_BOARDS.test(sender) || ownPortals.some(domain => sender.endsWith('@' + domain) || sender.endsWith('.' + domain)); };
 const AUTOMATED_LOCAL = /^[^@]*(?:no-?reply|do-?not-?reply|notification|alert|newsletter|digest|mailer-daemon|bounce)[^@]*@/i;
-export const automatedSender = value => AUTOMATED_LOCAL.test(value || '') || JOB_BOARDS.test(value || '');
+export const automatedSender = value => AUTOMATED_LOCAL.test(value || '') || isJobBoard(value || '');
 // Job boards and account notices put your own name and address in every message; those are not list matches.
-export const personalizedSender = value => { const sender = address(value) || ''; return JOB_BOARDS.test(sender) || /@accounts\.google\.com$/i.test(sender); };
+export const personalizedSender = value => { const sender = address(value) || ''; return isJobBoard(sender) || /@accounts\.google\.com$/i.test(sender); };
 // A job board's digest names the board itself ("hirist.com", "Naukri India"), which is never the hiring employer.
 export function namesSendingBoard(company, from) {
   const sender = address(from) || '';
-  if (!company || !JOB_BOARDS.test(sender)) return false;
+  if (!company || !isJobBoard(sender)) return false;
   const name = company.toLowerCase().replace(/^www\./, '').replace(/[^a-z0-9]/g, '');
   return sender.split('@')[1].split('.').map(label => label.replace(/[^a-z0-9]/g, '')).some(label => label.length >= 4 && name.startsWith(label) && /^(?:com|in|coin|io|tech|team|works|jobs|india)?$/.test(name.slice(label.length)));
 }
@@ -138,7 +148,7 @@ const CAMPUS_PORTAL = /@(?:[\w-]+\.)*joinsuperset\.com$/i;
 export function quickSort(summary) {
   const sender = address(summary.from) || '';
   if (CALL_SUBJECT.test(summary.subject || '')) return '';
-  if (JOB_BOARDS.test(sender) && !CAMPUS_PORTAL.test(sender)) return 'job-board';
+  if (isJobBoard(sender) && !CAMPUS_PORTAL.test(sender)) return 'job-board';
   if ((summary.labels || []).some(label => label === 'CATEGORY_PROMOTIONS' || label === 'CATEGORY_SOCIAL')) return 'promotion';
   return '';
 }
@@ -404,7 +414,7 @@ export class Automation {
     if(this.running||this.modelBusy) throw new AppError('BUSY','Another model task is running. The scheduled scan will retry.',409);
     this.running=true;
     try {
-      const state=this.store.read();
+      const state=this.store.read();setJobPortals(state.settings.jobPortals);
       if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile before scanning.');
       if(!state.settings.model)throw new AppError('MODEL_REQUIRED','Choose an Ollama model in Automation settings.');
       if(!isCloudModel(state.settings.model)){const runtime=await this.provider.inspect(state.settings.model); if(!runtime.running)await this.provider.start();}
@@ -493,7 +503,7 @@ export class Automation {
         const candidates=summaries.filter(summary=>summary&&!quick.get(summary.id));
         // Code reads some emails whatever the model would say: replies to your applications and interview or test calls in
         // personal mail; placement-office rounds and their changes, and notices that ask you to act, in university mail.
-        for(const summary of candidates){const why=JOB_BOARDS.test(address(summary.from)||'')?'':mustRead(summary,{kind,accounts:state.accounts,applied});if(why)reasons.set(summary.id,why);}
+        for(const summary of candidates){const why=isJobBoard(address(summary.from)||'')?'':mustRead(summary,{kind,accounts:state.accounts,applied});if(why)reasons.set(summary.id,why);}
         const forced=new Set(reasons.keys());
         const unsure=candidates.filter(summary=>!forced.has(summary.id));
         let picked;
@@ -561,7 +571,7 @@ export class Automation {
   }
   // A scan passes `drafting` to write application drafts after every important email is on the brief.
   async processMessage(accountId,message,drafting=null,priority=PRIORITY.mail) {
-    const state=this.store.read(),profile=state.profile,settings=state.settings,provider=this.modelFor(priority);
+    const state=this.store.read(),profile=state.profile,settings=state.settings,provider=this.modelFor(priority);setJobPortals(settings.jobPortals);
     const account=state.accounts.find(item=>item.id===accountId);
     // A call or offer in personal mail, or from outside the university, is checked by code before any model reads it.
     // A likely scam goes to Filtered with its reasons, unless you asked to read it anyway.

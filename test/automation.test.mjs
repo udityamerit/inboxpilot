@@ -575,3 +575,15 @@ test('your own university is never recorded as the company',async()=>{
   const alert=f.store.read().alerts.find(item=>item.messageId==='v1');
   assert.equal(alert.company,'Coho Secure');assert.equal(alert.role,'Security Intern');
 });
+import { setJobPortals } from '../src/automation.mjs';
+test('job portals you add are filtered like the built-in ones, and personal mail services cannot be added',()=>{
+  const settings=validateSettings({jobPortals:['@Jobs.Example.com','https://www.careers-hub.example.in/apply']},initialState().settings);
+  assert.deepEqual(settings.jobPortals,['jobs.example.com','careers-hub.example.in']);
+  assert.throws(()=>validateSettings({jobPortals:['gmail.com']},initialState().settings),/Personal mail services/);
+  assert.throws(()=>validateSettings({jobPortals:['not a domain']},initialState().settings),/job portal domains/);
+  const summary={from:'Alerts <alerts@mail.jobs.example.com>',subject:'10 new jobs for you',labels:['INBOX']};
+  setJobPortals([]);assert.equal(quickSort(summary),'');
+  setJobPortals(settings.jobPortals);assert.equal(quickSort(summary),'job-board');
+  assert.equal(quickSort({...summary,subject:'Interview invitation: Data Intern'}),'','a call is never sorted out');
+  setJobPortals([]);
+});
