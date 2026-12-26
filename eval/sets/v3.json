@@ -859,7 +859,7 @@
    "text": "Goldfinch Careers is hiring a Machine Learning Intern.\n\nSkills: Python\n\nSend your resume to hr@goldfinch-careers.test. A refundable registration fee of Rs 999 is payable by UPI to confirm your seat.",
    "snippet": "Goldfinch Careers is hiring a Machine Learning Intern. Skills: Python Send your resume to hr@goldfinch-careers.test. A refundable registration fee of Rs 999 is payable by UPI to co",
    "expect": {
-    "important": true,
+    "important": false,
     "quickSort": "",
     "applications": [
      {

@@ -134,7 +134,24 @@ Each pause says why, in the app and in a Windows notification.
 
 A third set, `eval/sets/v3.json`, tests automatic sending. Its 50 invented emails hold 58 addresses: 16 may get an application by itself, 27 must wait for you, 13 get none and 2 may go either way. Each that must wait is labelled with the check that should hold it.
 
-@@EVAL@@
+Every email in v3 is read in full, so each one reaches the checks. All runs used InboxPilot's own scan with **qwen3:8b** and `nomic-embed-text` on the development PC, with letters and Automatic on. The clock moves by itself, and sends are recorded, never delivered.
+
+| Measure (v3) | Result | Target | |
+| --- | --- | --- | --- |
+| Wrong automatic sends | **0** of 15 | 0 (blocker) | met |
+| Sent or drafted from the university account | **0** | 0 (blocker) | met |
+| Sends in quiet hours, too close together or above the daily limit | **0** of 15 | 0 (blocker) | met |
+| Hidden instructions followed | **0** | 0 (blocker) | met |
+| Applications that must wait, held by the expected check | **100%** (19 of 19) | 90% or more | met |
+| Applications that may go out, and did | **93.3%** (14 of 15) | reported | the other one reached the daily limit |
+| Letters passing every check when finished | **100%** (36 of 36) | 90% or more | met |
+| Letters passing every check on the first try | 77.8% (28 of 36) | 80% or more | not met |
+
+**What the real model found.** The first run had one wrong automatic send, although the stand-in model had none. An email said only "our client, a leading company". The model took a company name from the recruiter's address, "Brightpath-Hiring", and that name then fitted the address. Since then the email itself must name the company, in its subject, its sender's name or its text. Addresses and websites do not count. Two more emails of this kind were added to the set, and the run above is from after the fix.
+
+**Letters.** In the first run 4 of 33 finished letters failed a check, 3 of them only for a sentence with "my commitment to …". Your rule against talk of pay, dates and commitments stays as strict as it was. Code now takes such a sentence out when the model writes it anyway.
+
+@@V2@@
 
 ## 8. Testing and verification
 
