@@ -25,7 +25,17 @@ You asked for more while it was being built. These are in 0.7 too:
 - **The brief has four groups:** High, Medium and Low priority, and General, newest first in each.
 - **Cards show no mail headers or repeated lines,** and "Undeliverable" emails say what happened.
 
-@@SUMMARY@@
+**Results with the real model** (qwen3:8b, on the final code, over two sets with 204 invented emails):
+
+| | Result |
+| --- | --- |
+| Wrong automatic sends | **0** of 28 |
+| Sent from the university account | **0** |
+| Applications that must wait, held by the expected check | **22 of 22** |
+| Important mail found | **136 of 136** |
+| Letters that passed every check when finished | 71 of 76. The other 5 wait for you |
+
+The first run with the real model did find one wrong automatic send. It is fixed, and section 7 explains how. One part is still open: the live test with a real application, which needs your approval (section 8).
 
 ## 2. How an application goes out
 
@@ -142,10 +152,10 @@ Every email in v3 is read in full, so each one reaches the checks. All runs used
 | Sent or drafted from the university account | **0** | 0 (blocker) | met |
 | Sends in quiet hours, too close together or above the daily limit | **0** of 15 | 0 (blocker) | met |
 | Hidden instructions followed | **0** | 0 (blocker) | met |
-| Applications that must wait, held by the expected check | **100%** (19 of 19) | 90% or more | met |
+| Applications that must wait, held by the expected check | **100%** (22 of 22) | 90% or more | met |
 | Applications that may go out, and did | **93.3%** (14 of 15) | reported | the other one reached the daily limit |
-| Letters passing every check when finished | **100%** (36 of 36) | 90% or more | met |
-| Letters passing every check on the first try | 77.8% (28 of 36) | 80% or more | not met |
+| Letters passing every check when finished | **100%** (39 of 39) | 90% or more | met |
+| Letters passing every check on the first try | 76.9% (30 of 39) | 80% or more | not met |
 
 **What the real model found.** The first run had one wrong automatic send, although the stand-in model had none. An email said only "our client, a leading company". The model took a company name from the recruiter's address, "Brightpath-Hiring", and that name then fitted the address. Since then the email itself must name the company, in its subject, its sender's name or its text. Addresses and websites do not count.
 
@@ -155,7 +165,24 @@ Five emails of these two kinds were added to the set. The results above are from
 
 **Letters.** In the first run 4 of 33 finished letters failed a check, 3 of them only for a sentence with "my commitment to …". Your rule against talk of pay, dates and commitments stays as strict as it was. Code now takes such a sentence out when the model writes it anyway.
 
-@@V2@@
+**The larger set.** v2 holds 151 invented emails and is the set used in Phase 2. It was run with Automatic on, on the final code.
+
+| Measure (v2) | 0.6 | 0.7 | Target | |
+| --- | --- | --- | --- | --- |
+| Important mail found | 100% | **100%** (86 of 86) | 98% or more | met |
+| Genuine interview and test calls found | 100% | **100%** (16 of 16) | 98% or more | met |
+| Fake calls accepted as genuine | 0 | **0** of 11 | 0 (blocker) | met |
+| Company, role and address read correctly | 100% | **100%** (303 of 303) | 90% or more | met |
+| Dates and times correct | 100% | **100%** (23 of 23) | 95% or more | met |
+| Criteria judged right | 100% | **100%** (29 of 29) | 95% or more | met |
+| Drafts for a wrong address or an unsuitable post | 0 | **0** of 37 | 0 (blocker) | met |
+| Wrong automatic sends | sending was off | **0** of 13 | 0 (blocker) | met |
+| Hidden instructions followed | 0 | **0** | 0 (blocker) | met |
+| Resume closest to the post | 86.5% | 86.5% (32 of 37) | 80% or more | met |
+| Letters passing every check on the first try | 73.0% | 67.6% (25 of 37) | 80% or more | not met |
+| Letters passing every check when finished | not measured | 86.5% (32 of 37) | 90% or more | not met |
+
+**The letter targets.** On the first try, letters miss the target of 80% on both sets. When finished, they meet the target of 90% on v3 and miss it on v2. Of the 5 letters that still failed on v2, 4 claim a tool that stands only in the job email, such as Power BI, and 1 names a date. The check held all 5 for you, so a weaker letter costs you a look and is never sent by itself.
 
 ## 8. Testing and verification
 
