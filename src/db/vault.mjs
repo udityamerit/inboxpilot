@@ -62,9 +62,9 @@ export class Vault {
     let saved;
     try { saved = JSON.parse(await readFile(join(directory, VAULT_FILE), 'utf8')); }
     catch (error) {
-      if (error.code !== 'ENOENT') throw new AppError('VAULT_CORRUPT', 'The InboxPilot vault file could not be read. Nothing was changed or reset.', 503);
+      if (error.code !== 'ENOENT') throw new AppError('VAULT_CORRUPT', 'InboxPilot could not unlock your data. Restart your PC, then open InboxPilot again. Nothing was changed.', 503);
       // A database without its key cannot be read; a new key would not help, so nothing is created.
-      if (!create) throw new AppError('VAULT_MISSING', `The key file ${VAULT_FILE} is missing from ${directory}, so your InboxPilot data cannot be opened. Restore that file; nothing was changed or reset.`, 503);
+      if (!create) throw new AppError('VAULT_MISSING', 'A file that unlocks your data is missing from the InboxPilot data folder. If you moved or restored that folder, copy all of its files back, then open InboxPilot again. Nothing was changed.', 503);
       vault.master = randomBytes(32);
       await vault.write({ create: true });
       return vault;
@@ -76,7 +76,7 @@ export class Vault {
       vault.protection = 'passphrase';
       vault.envelope = JSON.parse(inner.toString('utf8'));
     } else {
-      if (inner.length !== 32) throw new AppError('VAULT_CORRUPT', 'The InboxPilot vault key is damaged. Nothing was changed or reset.', 503);
+      if (inner.length !== 32) throw new AppError('VAULT_CORRUPT', 'The file that unlocks your data is damaged. If you have a copy of the InboxPilot data folder, put it back, then open InboxPilot again. Nothing was changed.', 503);
       vault.master = inner;
     }
     return vault;

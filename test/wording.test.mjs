@@ -61,7 +61,7 @@ test('the browser’s own pop-ups, which show an address, are never used', () =>
 
 test('a message that still carries a technical detail is replaced before it is shown', async () => {
   const { plainMessage } = await import('../src/errors.mjs');
-  for (const text of ['connect ECONNREFUSED 127.0.0.1:11434', 'The service at localhost:3210 stopped.', 'Google returned HTTP 503.', 'ENOENT: no such file', 'Could not open C:\\Users\\asha\\data', 'TypeError: x is not a function', ''])
+  for (const text of ['connect ECONNREFUSED 127.0.0.1:11434', 'The service at localhost:3210 stopped.', 'Google returned HTTP 503.', 'ENOENT: no such file', 'Could not open C:\\Users\\asha\\data', 'Could not open D:/data/file', 'TypeError: x is not a function', ''])
     assert.match(plainMessage(text), /^Something went wrong\. Try again\./, text);
   for (const text of ['Ollama is not running. Start it in Model & setup, then try again.', 'Enter a model name from the Ollama library, such as qwen3:8b.', 'Meeting at 10:30 with Contoso.']) assert.equal(plainMessage(text), text);
 });
