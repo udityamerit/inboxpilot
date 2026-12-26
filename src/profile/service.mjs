@@ -74,7 +74,10 @@ export class ProfileService {
     const bytes = Buffer.from(input.data, 'base64');
     if (!bytes.length || bytes.length > 8 * 1024 ** 2) throw new AppError('FILE_SIZE', 'Choose a file smaller than 8 MB.');
     // Markdown and plain text are read here: they are text, with nothing to run. Documents go to the sandboxed reader.
-    const text = ['md', 'markdown', 'txt', 'tex'].includes(extension) ? bytes.toString('utf8').replace(/\0/g, '') : (await readDocument(name, input.data, { images: false })).text || '';
+    const parsed = ['md', 'markdown', 'txt', 'tex'].includes(extension) ? { text: bytes.toString('utf8').replace(/\0/g, '') } : await readDocument(name, input.data, { images: false });
+    let text = parsed.text || '';
+    // An address behind the word "Email" or an icon, when the page itself shows none.
+    if (text.trim() && parsed.emails?.length && !/[\w.+-]+@[\w-]+\.\w/.test(text)) text = text.replace(/(\n\nDocument links\n|$)/, `\nEmail: ${parsed.emails[0]}$1`);
     if (!text.trim()) throw new AppError('NO_TEXT', 'This file has no text InboxPilot can read. If it is a scan or a picture, export your resume as a PDF from Word, Google Docs or Overleaf and upload that.');
     return { name, extension, bytes, text };
   }

@@ -1,4 +1,4 @@
-﻿// Reads one document. documents.mjs runs this in a sandboxed process (security/sandbox.mjs): with --render it draws
+// Reads one document. documents.mjs runs this in a sandboxed process (security/sandbox.mjs): with --render it draws
 // the first pages of a scanned PDF as pictures, and otherwise it reads text.
 import { lockDown } from './security/sandbox.mjs';
 const render = process.argv.includes('--render');
@@ -9,8 +9,8 @@ const workerData=JSON.parse(input);
 const bytes = Buffer.from(workerData.data, 'base64');
 let text = '',images=[],scanned=false;
 // Hyperlinks hidden behind words like "Repository" are kept so letters can cite the real URLs.
-const links=new Map();
-const addLink=(label,url)=>{url=String(url||'').trim();if(/^https?:\/\/\S{4,500}$/i.test(url)&&!links.has(url)&&links.size<60)links.set(url,String(label||'').replace(/\s+/g,' ').trim().slice(0,120));};
+const links=new Map(),emails=new Set();
+const addLink=(label,url)=>{url=String(url||'').trim();const mail=url.match(/^mailto:([\w.%+-]+@[\w.-]+\.[A-Za-z]{2,})(?:\?|$)/i)?.[1];if(mail&&emails.size<5)emails.add(mail);if(/^https?:\/\/\S{4,500}$/i.test(url)&&!links.has(url)&&links.size<60)links.set(url,String(label||'').replace(/\s+/g,' ').trim().slice(0,120));};
 try {
   const extension = workerData.name.split('.').pop().toLowerCase();
   if (extension === 'pdf') {
@@ -36,5 +36,5 @@ try {
   } else if (['txt','csv','tex','ics'].includes(extension)) text = bytes.toString('utf8');
   else throw new Error('unsupported');
   if(links.size)text=`${text.trimEnd()}\n\nDocument links\n${[...links].map(([url,label])=>label&&label!==url?`${label}: ${url}`:url).join('\n')}\n`;
-  process.stdout.write('\nOMDOC:'+JSON.stringify(render ? { images } : { text: text.slice(0,120000), truncated: text.length > 120000, images, scanned }));
+  process.stdout.write('\nOMDOC:'+JSON.stringify(render ? { images } : { text: text.slice(0,120000), truncated: text.length > 120000, images, scanned, emails: [...emails] }));
 } catch (error) { process.stderr.write(String(error?.stack || error)); process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'This file could not be read. It may be damaged, protected with a password or a scan. Export it as a new PDF and try again.' })); }

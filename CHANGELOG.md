@@ -10,6 +10,8 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ### Fixed
 
+- **Roles from your resume arrive, and sooner.** On a resume with many skills the model could repeat itself until its answer was cut off, which left only a few simple suggestions. Its answer now has a limit.
+- **Skills are read cleanly** when a group's name has a comma, such as "AI, ML & Data Science". An email address behind a link in your resume is found, and InboxPilot names only the details that are really missing.
 - **Updates and the voice model carry on after a dropped connection.** A break in your internet used to stop an update midway, and choosing **Update now** again started it from the beginning. InboxPilot now continues from where it stopped, tries again by itself several times, and notices when a download has gone quiet.
 
 ## [0.6.1] - 2026-12-27

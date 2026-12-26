@@ -39,7 +39,7 @@ test('PDF hyperlinks are kept, and older resumes are re-read once to gain them',
   const data=Buffer.from(await doc.save()).toString('base64');
   const parsed=await readDocument('resume.pdf',data);
   assert.match(parsed.text,/Tracker Repository[\s\S]*\n\nDocument links\n.*https:\/\/github\.com\/alex\/tracker\n$/);
-  assert.doesNotMatch(parsed.text,/mailto:/,'only web links are listed');
+  assert.doesNotMatch(parsed.text,/mailto:|alex@example\.com/,'only web links are listed');assert.deepEqual(parsed.emails,['alex@example.com']);
   const store=new MemoryStore({attachments:[{id:'old',name:'resume.pdf',mimeType:MIME.pdf,data,text:'Tracker Repository',size:1},{id:'txt',name:'r.txt',mimeType:MIME.txt,data:'',text:'plain',size:1}]});
   await refreshResumeText(store);
   const [old,txt]=store.read().attachments;

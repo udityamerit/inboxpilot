@@ -88,7 +88,7 @@ export function validateHubForm(input, previous) {
 export function completeness(profile, { chunks = 0, approvedResumes = 0 } = {}) {
   const hub = hubOf(profile), a = hub.academics, student = (profile?.persona || 'student') === 'student';
   const items = [
-    ['contact', 'Name and email', !!(profile?.name && profile?.email), 'Every application is signed with them.'],
+    ['contact', !profile?.name === !profile?.email ? 'Name and email' : profile.name ? 'Email address' : 'Your name', !!(profile?.name && profile?.email), 'Every application is signed with them.'],
     ['identity', 'Student or employee IDs', !!String(profile?.identity || '').trim(), 'Placement lists often name students only by ID; add yours so InboxPilot finds you in them.'],
     ['skills', 'Skills', skillList(profile, { evidence: false }).length >= 5, 'Fit scores compare your skills with what each post asks for.'],
     ['projects', 'Projects', hub.projects.length > 0, 'Fit reasons and letters name your own projects.'],

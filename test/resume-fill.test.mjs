@@ -5,6 +5,9 @@ import { AppError } from '../src/errors.mjs';
 import { hubOf } from '../src/profile/hub.mjs';
 import { ProfileService } from '../src/profile/service.mjs';
 import { phoneFrom, portfolioFrom, resumeFacts } from '../src/profile/importers.mjs';
+import { resumeFacts as readByCode } from '../src/profile-extract.mjs';
+import { completeness } from '../src/profile/hub.mjs';
+import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib';
 import { isRole, jobTypesFor, rolesFromSkills, suggestRoles, tidyRole } from '../src/profile/roles.mjs';
 
 const RESUME = `Asha Verma
@@ -146,4 +149,28 @@ test('a portfolio is a page of your own, not a profile site or a project demo; a
   assert.equal(portfolioFrom('Asha Verma\nPortfolio: www.example.org/asha', 'Asha Verma'), 'https://www.example.org/asha');
   assert.equal(portfolioFrom('Asha Verma\n\nDocument links\nLive demo: https://resumelens.example.net/\nGitHub: https://github.com/asha-verma', 'Asha Verma'), '');
   assert.equal(phoneFrom('Asha Verma\n2023 - 2027\n+91-90000-11122'), '+91-90000-11122'); assert.equal(phoneFrom('Asha\n2022-2023 2024-2025'), '');
+});
+
+test('a skills group whose name has a comma is a group, not a skill', () => {
+  const { skills } = readByCode('ASHA VERMA\nTECHNICAL SKILLS\nLanguages: Python\nAI, ML & Data Science: Generative AI (LLMs, RAG), Deep Learning, Pandas\nFrameworks & Libraries: LangChain,\nFastAPI\nPROJECTS');
+  assert.deepEqual(skills, ['Python', 'Generative AI (LLMs, RAG)', 'Deep Learning', 'Pandas', 'LangChain', 'FastAPI']);
+});
+
+test('every list the model writes for roles has a limit, so its answer cannot run on until it is lost', async () => {
+  let schema; const provider = { generate: async request => { schema = request.schema; return { text: '{}' }; } };
+  await suggestRoles({ provider, model: 'm', facts: { persona: 'student', academics: {}, preferences: { targetRoles: [] }, skills: [{ name: 'Python' }], experience: [], projects: [] } });
+  const lists = []; (function walk(node) { if (node?.type === 'array') lists.push(node); for (const child of Object.values(node || {})) if (child && typeof child === 'object') walk(child); })(schema);
+  assert.equal(lists.length, 5); assert.ok(lists.every(list => list.maxItems > 0 && list.maxItems <= 5));
+});
+
+test('an email behind a link is found, and only what is missing is named as missing', async () => {
+  const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica), page = doc.addPage([500, 400]);
+  ['Asha Verma', 'Pune, India | Email | GitHub', 'Skills', 'Languages: Python, SQL'].forEach((line, index) => page.drawText(line, { x: 40, y: 350 - index * 24, font, size: 12 }));
+  const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [110, 320, 150, 340], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of('mailto:asha.verma.synthetic@gmail.com?subject=Hello') } }));
+  page.node.set(PDFName.of('Annots'), doc.context.obj([link]));
+  const { store, profiles } = service({ provider: { embeddingModel: async () => null } });
+  await profiles.fillFromResume({ name: 'resume.pdf', data: Buffer.from(await doc.save()).toString('base64') });
+  assert.equal(store.read().profile.email, 'asha.verma.synthetic@gmail.com');
+  const label = profile => completeness({ ...initialState().profile, ...profile }).items[0].label;
+  assert.deepEqual([label({ name: 'Asha' }), label({ email: 'a@example.com' }), label({})], ['Email address', 'Your name', 'Name and email']);
 });

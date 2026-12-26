@@ -40,6 +40,9 @@ function splitList(value) {
   return [...items, current].map(text).filter(Boolean);
 }
 
+// A group's name in a skills section: "Languages:", or one with a comma of its own, "AI, ML & Data Science:".
+const GROUP = /^(?:[^:,]{2,40}|[A-Z][^:()]{1,50}):\s*/;
+
 export function resumeFacts(resume) {
   const lines = resume.split('\n').map(text).filter(Boolean);
   const emails = [...resume.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map(match => match[0].replace(/\.$/, ''));
@@ -54,9 +57,9 @@ export function resumeFacts(resume) {
     const entries = [];
     for (const line of lines.slice(start + 1)) {
       if (line.split(' ').length <= 6 && !/[:,|•]/.test(line) && SECTION.test(line)) break;
-      if (/^[^:,]{2,40}:/.test(line) || !entries.length) entries.push(line); else entries[entries.length - 1] += ' ' + line;
+      if (GROUP.test(line) || !entries.length) entries.push(line); else entries[entries.length - 1] += ' ' + line;
     }
-    for (const entry of entries.slice(0, 20)) skills.push(...splitList(entry.replace(/^[^:,]{2,40}:\s*/, '')));
+    for (const entry of entries.slice(0, 20)) skills.push(...splitList(entry.replace(GROUP, '')));
   }
   return { name: titleCase(name), emails, identity, skills };
 }
@@ -66,10 +69,10 @@ const schema = {
   properties: {
     name: { type: 'string' },
     persona: { type: 'string', enum: PERSONAS },
-    skills: { type: 'array', items: { type: 'string' } },
-    experience: { type: 'array', items: { type: 'object', properties: { role: { type: 'string' }, organization: { type: 'string' }, dates: { type: 'string' }, summary: { type: 'string' } }, required: ['role', 'organization', 'dates', 'summary'], additionalProperties: false } },
-    projects: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string' }, summary: { type: 'string' } }, required: ['name', 'role', 'summary'], additionalProperties: false } },
-    interests: { type: 'array', items: { type: 'string' } },
+    skills: { type: 'array', items: { type: 'string' }, maxItems: 80 },
+    experience: { type: 'array', items: { type: 'object', properties: { role: { type: 'string' }, organization: { type: 'string' }, dates: { type: 'string' }, summary: { type: 'string' } }, required: ['role', 'organization', 'dates', 'summary'], additionalProperties: false }, maxItems: 15 },
+    projects: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string' }, summary: { type: 'string' } }, required: ['name', 'role', 'summary'], additionalProperties: false }, maxItems: 20 },
+    interests: { type: 'array', items: { type: 'string' }, maxItems: 15 },
     education: { type: 'object', properties: Object.fromEntries(['degree', 'branch', 'university', 'startYear', 'endYear', 'cgpa', 'class10', 'class12'].map(key => [key, { type: 'string' }])), required: ['degree', 'branch', 'university', 'startYear', 'endYear', 'cgpa', 'class10', 'class12'], additionalProperties: false },
   },
   required: ['name', 'persona', 'skills', 'experience', 'projects', 'interests', 'education'], additionalProperties: false,
@@ -109,7 +112,7 @@ export async function extractProfile({ provider, model, resume, signal }) {
 
   const seen = new Set(), skills = [];
   // The verbatim skills section first (resume order), then anything else the model found in the resume.
-  for (const raw of [...facts.skills, ...list(draft.skills).flatMap(item => splitList(text(item).replace(/^[^:,]{2,40}:\s*/, '')))]) {
+  for (const raw of [...facts.skills, ...list(draft.skills).flatMap(item => splitList(text(item).replace(GROUP, '')))]) {
     const skill = raw.replace(/[.;:]+$/, ''), key = normalize(skill.replace(/\([^)]*\)/g, ''));
     if (!key || seen.has(key) || skill.length > 80 || skill.split(' ').length > 8) continue;
     if (!appears(skill)) { removed++; continue; }
