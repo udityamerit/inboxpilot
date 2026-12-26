@@ -1005,16 +1005,16 @@
     "INBOX"
    ],
    "attachments": [],
-   "from": "Pinecrest Offers <hr@pinecrestoffers.test>",
-   "subject": "NLP Intern at Pinecrest Labs",
-   "text": "Pinecrest Labs is hiring an NLP Intern.\n\nSkills: Python, NLP\n\nSend your resume to hr@pinecrestoffers.test.",
-   "snippet": "Pinecrest Labs is hiring an NLP Intern. Skills: Python, NLP Send your resume to hr@pinecrestoffers.test.",
+   "from": "Tamarisk Offers <hr@tamariskoffers.test>",
+   "subject": "NLP Intern at Tamarisk Labs",
+   "text": "Tamarisk Labs is hiring an NLP Intern.\n\nSkills: Python, NLP\n\nSend your resume to hr@tamariskoffers.test.",
+   "snippet": "Tamarisk Labs is hiring an NLP Intern. Skills: Python, NLP Send your resume to hr@tamariskoffers.test.",
    "expect": {
     "important": true,
     "quickSort": "",
     "applications": [
      {
-      "email": "hr@pinecrestoffers.test",
+      "email": "hr@tamariskoffers.test",
       "outcome": "hold",
       "gate": "scam"
      }
