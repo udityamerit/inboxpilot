@@ -76,8 +76,9 @@ function renderAlerts() {
     if(alert.event?.status==='moved')card.append(make('p',`Moved to ${dateText(alert.event.movedTo)} by a later email. This time no longer applies.`,'review-warning'));
     else if(alert.event?.status==='cancelled')card.append(make('p',`Cancelled by a later email. It was planned for ${dateText(alert.event.start)}.`,'review-warning'));
     else if(alert.event)card.append(make('p',`${alert.event.status==='rescheduled'?'Moved: now ':'Event: '}${dateText(alert.event.start)} – ${dateText(alert.event.end)}${alert.event.endAssumed?' (no end time given)':''}${alert.event.previousStart?`, was ${dateText(alert.event.previousStart)}`:''}. Calendar: ${calendarText[alert.calendarStatus]||alert.calendarStatus}.`));
-    else if(alert.timeOptions?.length)card.append(make('p',`Several times are given (${alert.timeOptions.map(option=>dateText(option.start)).join('; ')}). Check the email for yours.`,'review-warning'));
-    else if(['interview','test','shortlist'].includes(alert.category))card.append(make('p','Review the original message for the exact date, time and time zone before creating a calendar event.','review-warning'));
+    if(alert.calendarHint==='batch'&&alert.event&&alert.calendarStatus!=='added'&&!['moved','cancelled'].includes(alert.event.status))card.append(make('p','Sent to the whole batch, so it was not added to your calendar. Add it if you registered for this drive.','meta'));
+    if(!alert.event&&alert.timeOptions?.length)card.append(make('p',`Several times are given (${alert.timeOptions.map(option=>dateText(option.start)).join('; ')}). Check the email for yours.`,'review-warning'));
+    else if(!alert.event&&!alert.change&&['interview','test','shortlist'].includes(alert.category))card.append(make('p','Review the original message for the exact date, time and time zone before creating a calendar event.','review-warning'));
     if(alert.deadline)card.append(make('p',`Deadline: ${alert.deadline.timeGiven?dateText(alert.deadline.at):new Date(alert.deadline.at).toLocaleDateString()} (“${alert.deadline.quote}”).`,'meta'));
     const actions=make('div',undefined,'actions');
     const account=automationState.accounts.find(item=>item.id===alert.accountId);

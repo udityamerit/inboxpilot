@@ -99,3 +99,13 @@ test('a postponement that names only the new time is still a change', () => {
   const fresh = eventFromText({ subject: 'Acme: online test', text: 'The Acme online test is on 9 December 2026, 10 AM IST. The venue has changed.' }, { sentAt: Date.parse('2026-12-06T02:00:00Z') });
   assert.equal(fresh.status, 'scheduled', 'a changed venue is not a new time');
 });
+
+test('two days for one round is a choice, and a selection round is an event', () => {
+  const sentAt = Date.parse('2026-12-07T05:00:00Z');
+  const split = eventFromText({ subject: 'Update: Contoso next round of selection process is scheduled on 10th & 11th December 2026 by 9.30 am, Room 12', text: '' }, { sentAt });
+  assert.equal(split.status, 'unclear');
+  assert.deepEqual(split.options.map(option => option.start), ['2026-12-10T04:00:00.000Z', '2026-12-11T04:00:00.000Z']);
+  const round = eventFromText({ subject: 'Northwind Gas next round of selection process is scheduled on 9th December 2026 by 8.30 am at the main campus', text: '' }, { sentAt });
+  assert.equal(round.kind, 'round');
+  assert.equal(round.start, '2026-12-09T03:00:00.000Z');
+});

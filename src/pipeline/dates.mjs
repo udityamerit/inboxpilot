@@ -12,6 +12,7 @@ const ZONE = '(?:\\(?\\s*(IST|UTC|GMT|PST|PDT|EST|EDT|CET|CEST|SGT|JST|AEST|AEDT
 
 // "may" in lower case is the verb ("10 may apply"), not the month.
 const monthOf = word => word === 'may' ? 0 : MONTHS[word.slice(0, 3).toLowerCase()];
+const DAY_LIST = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:&|and|,)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+of)?[\\s-]+${MONTH}(?:,?[\\s-]+(\\d{4}))?\\b`, 'gi');
 const DATE_PATTERNS = [
   // 7 December 2026, 7th Dec, 7 of December, Monday 7 December
   { re: new RegExp(`\\b(?:${WEEKDAY},?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+of)?[\\s-]+${MONTH}(?:,?[\\s-]+(\\d{4}))?\\b`, 'gi'), parts: m => ({ day: +m[1], month: monthOf(m[2]), year: m[3] ? +m[3] : 0 }) },
@@ -38,6 +39,8 @@ const KINDS = [
   ['interview', /\b(?:interview|hr round|technical round|viva|personal round)\b/i],
   ['test', /\b(?:online test|aptitude|coding (?:test|round|challenge)|assessment|test|exam(?:ination)?|quiz|hackathon)\b/i],
   ['talk', /\b(?:pre-?placement talk|ppt|talk|webinar|seminar|orientation|session|workshop)\b/i],
+  // A placement round that is not named as an interview or a test: "next round of selection process", "physical selection".
+  ['round', /\b(?:selection process|selection round|next round|final round|round \d|physical selection|group discussion|campus drive|placement drive|hiring drive|recruitment drive)\b/i],
   ['meeting', /\b(?:meeting|call|discussion|group discussion|gd|presentation|review)\b/i],
 ];
 export const eventKind = text => KINDS.find(([, pattern]) => pattern.test(text))?.[0] || '';
@@ -103,6 +106,12 @@ export function findDates(text, { sentAt = Date.now(), timeZone = 'Asia/Kolkata'
 
   // Dates in words or numbers, and words such as "tomorrow".
   const dates = [];
+  // "10th & 11th December 2026": the first day takes the month, year and time of the day after it.
+  for (const m of source.matchAll(DAY_LIST)) {
+    if (covered(m.index)) continue;
+    const date = fixYear({ day: +m[1], month: monthOf(m[3]), year: m[4] ? +m[4] : 0 });
+    if (validDate(date) && +m[1] < +m[2]) dates.push({ index: m.index, end: m.index + m[1].length + (m[0].slice(m[1].length).match(/^(?:st|nd|rd|th)?/)[0].length), date, listed: true });
+  }
   for (const { re, parts } of DATE_PATTERNS) for (const m of source.matchAll(re)) {
     if (covered(m.index) || dates.some(item => m.index < item.end && item.index < m.index + m[0].length)) continue;
     const date = fixYear(parts(m));
@@ -127,6 +136,8 @@ export function findDates(text, { sentAt = Date.now(), timeZone = 'Asia/Kolkata'
     const lineEnd = (() => { const stop = source.slice(date.end).search(/[\n]|[.!?](?:\s|$)(?!\d)/); return stop < 0 ? source.length : date.end + stop; })();
     const limit = Math.min(lineEnd, dates[index + 1]?.index ?? source.length);
     let first = times.find(time => time.index >= date.end && time.index < limit && time.index - date.end <= 60);
+    const following = dates[index + 1];
+    if (!first && date.listed && following) first = times.find(time => time.index >= following.end && time.index - following.end <= 60 && !/[\n]/.test(source.slice(following.end, time.index)));
     if (!first) first = [...times].reverse().find(time => time.end <= date.index && date.index - time.end <= 25 && !dates.some(other => other !== date && other.index >= time.end && other.index < date.index) && !/[.!?\n]/.test(source.slice(time.end, date.index)));
     let second = null;
     if (first) {

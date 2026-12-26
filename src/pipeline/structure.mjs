@@ -2,7 +2,7 @@
 // Placement offices and recruiters lay posts out in a handful of ways; code reads those exactly, so the model only has to
 // judge fit and skills, and a company or role is never invented. Anything code does not recognise is left to the model.
 
-const clean = value => String(value || '').replace(/\s+/g, ' ').replace(/^[\s"'“”‘’*•·\-–—:]+|[\s"'“”‘’*•·.,;:\-–—]+$/g, '').trim();
+const clean = value => String(value || '').replace(/\s+/g, ' ').replace(/^[\s"'“”‘’*•·\-–—:!]+|[\s"'“”‘’*•·.,;:!\-–—]+$/g, '').trim();
 const plausible = value => value.length >= 2 && value.length <= 90 && /\p{L}/u.test(value) && !/@|https?:\/\//i.test(value);
 const LEAD = '(?:^|\\n)[ \\t]*(?:\\(?\\d{1,2}[.)]|[*•·\\-–]|opening\\s+\\d+[:.]?)?[ \\t]*';
 // The line labels used for each field.
@@ -19,6 +19,18 @@ const labelled = (text, field) => text.match(new RegExp(`${LEAD}${LABEL[field]}\
 // the model left blank.
 const GENERIC = /^(?:re|fwd?|update|reminder|important|urgent|notice|announcement|info|hello|hi|dear|congratulations|students|all|the|your|our|a|an|new|final|today|tomorrow|placement|campus|hiring|recruitment|pool|off-?campus|on-?campus|mba|b\.?\s?tech|m\.?\s?tech|mca|bba|b\.?\s?sc|m\.?\s?sc|registration)$/i;
 const SUBJECT_FORMS = [
+  // Placement-office shapes: "Acme next round of selection process is scheduled on …", "Kind Attn: Acme Applied Students",
+  // "Congratulations !! Acme Dream Core Internship selection list", "Acme Regular Internship Offer - 2027 Batch".
+  [/^(.+?)\s+(?:next round|(?:physical |final )?selection process|online test|ppt(?:\s*(?:&|and)\s*online test)?|pre-?placement talk|interview|aptitude test|coding test|test|group discussion)\b.*?\bis (?:scheduled|rescheduled|postponed|preponed|cancell?ed)\b/i, m => ({ company: m[1] })],
+  [/^(?:confirmed:?\s*)?(?:your )?registration (?:for|to) (?:the )?(.+?)\s+(?:placement |campus |hiring |recruitment )?drive\b/i, m => ({ company: m[1] })],
+  [/^(?:congratulations[\s!.,]*)?you(?:'re|’re| are) eligible for (?:the )?(.+?)\s+(?:placement |campus |hiring |recruitment )?drive\b/i, m => ({ company: m[1] })],
+  [/^congratulations[\s!.,]*(.+?)\s+(?:super dream|dream core|dream|regular|core|mass)\b/i, m => ({ company: m[1] })],
+  [/^congratulations[\s!.,]*(.+?)\s+(?:(?:placement|internship|offer)\s+)*(?:final selects|selection list|shortlist|selects)\b/i, m => ({ company: m[1] })],
+  [/^kind att(?:n|en[a-z]*)\b[\s:!.]*(.+?)\s+applied students\b/i, m => ({ company: m[1] })],
+  [/^(.+?)\s+(?:(?:regular|dream|super dream|core)\s+)+(?:internship|placement|job)?\s*offer\b/i, m => ({ company: m[1] })],
+  [/^(.+?)\s*:\s*(?:registration|(?:super )?dream (?:internship|placement)|regular (?:internship|placement))\b/i, m => ({ company: m[1] })],
+  [/^(.+?)\s*\|\s*(.+?)\s+[–-]\s+(?:jd|job description|assignment|process|details|registration|apply)\b/i, m => ({ company: m[1], role: m[2] })],
+  [/^invitation to (.+?)['’]s (?:assessment|online test|interview|test|coding)/i, m => ({ company: m[1] })],
   [/^(?:placement|campus|hiring|pool|off-?campus|on-?campus)?\s*(?:hiring )?drive\s*[:\-–]\s*(.+)$/i, m => ({ company: m[1] })],
   [/^registration (?:open|opens|is open|closes|closing)\s*[:\-–]\s*(.+?)\s*\((.+?)\)\s*$/i, m => ({ company: m[1], role: m[2] })],
   [/^(?:new job posted|job posted|new opening|new job|job opening)\s*[:\-–]\s*(.+?)\s+[-–|]\s+(.+)$/i, m => ({ company: m[1], role: m[2] })],
@@ -32,12 +44,13 @@ const SUBJECT_FORMS = [
   [/^(.+?)\s+(?:hiring drive|campus drive|placement drive|drive)\b/i, m => ({ company: m[1] })],
 ];
 export function subjectFields(subject) {
-  const line = String(subject || '').replace(/^(?:\s*(?:re|fwd?|fw)\s*:\s*)+/i, '').trim();
+  const line = String(subject || '').replace(/^(?:\s*(?:re|fwd?|fw|reminder|gentle reminder|update|important|urgent)\s*[:!-]\s*)+/i, '').replace(/^update\s+(?=kind\s+att)/i, '').trim();
   for (const [pattern, pick] of SUBJECT_FORMS) {
     const match = line.match(pattern);
     if (!match) continue;
     const found = pick(match), company = clean(found.company), role = clean(found.role);
-    if (company && (!plausible(company) || GENERIC.test(company) || company.split(' ').length > 6)) continue;
+    // A sentence is not a company: "Confirmed: Your Registration for Acme" or "Your interview".
+    if (company && (!plausible(company) || GENERIC.test(company) || company.split(' ').length > 6 || /[:!?]/.test(company) || /^(?:your|our|the|congratulations|confirmed|reminder|update|kind|dear|you)\b/i.test(company))) continue;
     return { company: company || '', role: role && plausible(role) ? role : '' };
   }
   return { company: '', role: '' };

@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { address, hash, calendarEvent, safeLinks, approvalHash, mimeMessage } from './mail.mjs';
 import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
-import { mustRead, senderRole, withoutAssistantText } from './pipeline/rules.mjs';
+import { mustRead, senderRole, withoutAssistantText, isInstitution, listedOthers } from './pipeline/rules.mjs';
 import { checkGenuine } from './pipeline/genuine.mjs';
 import { postFields, subjectFields } from './pipeline/structure.mjs';
-import { earlierEvents, active } from './pipeline/link.mjs';
+import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -46,7 +46,7 @@ export function validateSettings(input, previous) {
 }
 
 // Job boards and alert services deliver postings; nobody there reads an application sent to them.
-const JOB_BOARDS = /@(?:[\w-]+\.)*(?:hirist\.(?:com|tech)|naukri(?:gulf)?\.com|internshala\.com|linkedin\.com|indeed\.com|unstop\.com|cutshort\.io|instahyre\.com|foundit\.in|monster(?:india)?\.com|glassdoor\.(?:com|co\.in)|wellfound\.com|angel\.co|apna\.co|shine\.com|timesjobs\.com|iimjobs\.com|weekday\.(?:team|works)|joinweekday\.com|ziprecruiter\.com|hirect\.in|workindia\.in|letsintern\.com|freshersworld\.com|joinsuperset\.com|academia(?:-mail)?\.(?:com|edu))$/i;
+const JOB_BOARDS = /@(?:[\w-]+\.)*(?:hirist\.(?:com|tech)|naukri(?:gulf)?\.com|ambitionbox\.com|internshala\.com|linkedin\.com|indeed\.com|unstop\.com|cutshort\.io|instahyre\.com|foundit\.in|monster(?:india)?\.com|glassdoor\.(?:com|co\.in)|wellfound\.com|angel\.co|apna\.co|shine\.com|timesjobs\.com|iimjobs\.com|weekday\.(?:team|works)|joinweekday\.com|ziprecruiter\.com|hirect\.in|workindia\.in|letsintern\.com|freshersworld\.com|joinsuperset\.com|academia(?:-mail)?\.(?:com|edu))$/i;
 const AUTOMATED_LOCAL = /^[^@]*(?:no-?reply|do-?not-?reply|notification|alert|newsletter|digest|mailer-daemon|bounce)[^@]*@/i;
 export const automatedSender = value => AUTOMATED_LOCAL.test(value || '') || JOB_BOARDS.test(value || '');
 // Job boards and account notices put your own name and address in every message; those are not list matches.
@@ -287,8 +287,15 @@ export function addFiltered(data, entry, now) {
 }
 
 // A calendar title such as "Interview: Juniper Edtech", from what code found; the subject when nothing better is known.
-const KIND_TITLES = { interview: 'Interview', test: 'Test', talk: 'Talk', meeting: 'Meeting' };
+const KIND_TITLES = { interview: 'Interview', test: 'Test', talk: 'Talk', round: 'Selection round', meeting: 'Meeting' };
 const eventTitle = (kind, company, subject) => KIND_TITLES[kind] ? `${KIND_TITLES[kind]}${company ? `: ${company}` : ''}` : String(subject || 'Event').slice(0, 200);
+// Whether you registered for a company's drive (a confirmation email says so) or sent it an application.
+const REGISTERED = /\b(?:confirmed:?\s*your registration|registration (?:is )?(?:confirmed|successful|completed?)|successfully registered|you(?:'ve| have) (?:successfully )?registered|thank(?:s| you) for registering)\b/i;
+function registeredFor(state, company) {
+  if (!company) return false;
+  return state.alerts.some(alert => REGISTERED.test(`${alert.subject} ${alert.summary || ''}`) && sameCompany(alert.company || subjectFields(alert.subject).company, company))
+    || state.drafts.some(draft => draft.status === 'sent' && sameCompany(state.alerts.find(alert => alert.id === draft.alertId)?.company, company));
+}
 // The description of a calendar entry: where it came from, the words it was read from, and the email's links.
 const calendarText = (alert, lead = 'Created by InboxPilot from') => [`${lead} ${alert.subject}. Verify against the original email.`, alert.event.quote ? `The email says: ${alert.event.quote}` : '', alert.event.endAssumed ? 'The email gives no end time, so one hour is shown.' : '', ...(alert.links || [])].filter(Boolean).join('\n');
 
@@ -506,7 +513,9 @@ export class Automation {
     }
     const analysis=await analyzeEmail(this.provider,settings.model,message,profile,documentText);
     // What the model left blank, code fills from the subject's usual shapes or a labelled post ("Company: …").
-    if(!analysis.company||!analysis.role){const fromSubject=subjectFields(message.subject),fromPost=postFields(message.text);analysis.company||=fromSubject.company||fromPost.company;analysis.role||=fromSubject.role||fromPost.role;if(namesSendingBoard(analysis.company,message.from))analysis.company='';}
+    // Your own university is never the company, even when a subject ends with its name in brackets.
+    if(isInstitution(analysis.company,state.accounts))analysis.company='';
+    if(!analysis.company||!analysis.role){const fromSubject=subjectFields(message.subject),fromPost=postFields(message.text);analysis.company||=fromSubject.company||fromPost.company;analysis.role||=fromSubject.role||fromPost.role;if(namesSendingBoard(analysis.company,message.from)||isInstitution(analysis.company,state.accounts))analysis.company='';}
     if(matches.length&&/candidate list|shortlist|selected students|placement test/i.test(message.subject+' '+message.text))analysis.category='shortlist';
     const id=hash(accountId+':'+message.id).slice(0,32),existing=state.alerts.find(alert=>alert.id===id);
     // Times come from a calendar invitation, or from the email's own words, read by code (never by the model).
@@ -522,8 +531,15 @@ export class Automation {
     if(timing?.status==='unclear')alert.timeOptions=timing.options;
     if(timing?.status==='cancelled'||timing?.status==='rescheduled')alert.change={status:timing.status,kind:timing.kind,previousStart:timing.previousStart,previousDate:timing.previousDate,...(existing?.change?.linkedTo?{linkedTo:existing.change.linkedTo}:{})};
     // Your ID, or your details inside an attached list, are what matter; a name in the email text alone is only shown.
-    const listed=matches.some(match=>match.confidence==='exact-id'||match.source)||analysis.category==='shortlist';
+    // A shortlist counts as yours only when something in it matches you; the model's word alone does not.
+    const listed=matches.some(match=>match.confidence==='exact-id'||match.source)||analysis.category==='shortlist'&&matches.length>0;
     if(listed)alert.importance='high';
+    // A round or a selection list for the batch names the students it is for. When it lists others by ID and not you, it is
+    // not your round: it stays on the brief, at normal importance, and goes on your calendar only if you add it.
+    else if(!matches.length&&listedOthers(message.text+'\n'+documentText,ids)>=3) {
+      alert.notListed=true;if(alert.importance==='high')alert.importance='normal';
+      alert.attachmentNotes.push('This email lists the students it is for, and your ID is not among them. Check the original if you expected to be.');
+    }
     if(instructionsRemoved)alert.attachmentNotes.push('This email contains text written to an AI assistant. InboxPilot ignored it.');
     // A doubtful call is shown with its reasons, as general mail of normal importance, and never added to your calendar.
     if(genuine.verdict==='doubtful'||genuine.verdict==='scam') {
@@ -545,7 +561,11 @@ export class Automation {
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
     // A change updates the event it changes, and its calendar entry, instead of adding a second one.
     const linked=alert.change&&!alert.genuine?await this.linkChange(id):null;
-    if(settings.calendar&&event&&!alert.genuine&&active(alert)&&!['asked','calendar-moved'].includes(linked)&&+new Date(event.start)>this.now())await this.addCalendar(id);
+    // Your calendar gets what is yours: a call in your personal mail, a round that names you, or one for a company whose drive
+    // you registered for or applied to. A notice for the whole batch shows its event with an Add to Calendar button instead.
+    const yours=!alert.notListed&&(accountKind(account?.email)==='personal'||matches.length>0||registeredFor(state,analysis.company));
+    if(event&&!yours&&active(alert)&&!['asked','calendar-moved'].includes(linked))await this.store.update(data=>{const current=data.alerts.find(item=>item.id===id);if(current)current.calendarHint=alert.notListed?'not-listed':'batch';});
+    if(settings.calendar&&yours&&event&&!alert.genuine&&active(alert)&&!['asked','calendar-moved'].includes(linked)&&+new Date(event.start)>this.now())await this.addCalendar(id);
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.

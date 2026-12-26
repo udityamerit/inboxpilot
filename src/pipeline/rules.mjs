@@ -14,14 +14,27 @@ export function institutionDomains(accounts = []) {
 const inDomain = (sender, domains) => domains.some(domain => sender.endsWith('@' + domain) || sender.endsWith('.' + domain));
 
 // Placement offices write as placement@, cdc@, tpo@, careers@ and the like, or sign as the Career Development Centre.
-const PLACEMENT = /(?:placement|\bcdc\b|career|\btpo\b|t&p|training (?:and|&) placement|recruit|corporate relations|\bicdc\b|\bcrc\b)/i;
+// PAT (Placement and Training) teams write as pat@, pathelp@, pat.office@ and the like.
+const PLACEMENT = /(?:placement|\bcdc|career|\btpo\b|t&p|training (?:and|&) placement|recruit|corporate relations|\bicdc\b|\bcrc\b|^pat(?:quer(?:y|ies)|help|desk|office|team|cell)?(?=[._-]|$))/i;
 const CAMPUS_PORTAL = /@(?:[\w-]+\.)*joinsuperset\.com$/i;
+// A university's placement portal can write from an academic domain of its own (cdc@portal.example.ac.in).
+const ACADEMIC = /\.(?:ac|edu)\.[a-z]{2}$|\.edu$/i;
 // Returns placement, institution, campus-portal or other.
 export function senderRole(from, accounts = []) {
-  const sender = address(from) || '', name = String(from || '').split('<')[0];
+  const sender = address(from) || '', name = String(from || '').split('<')[0], local = sender.split('@')[0];
   if (CAMPUS_PORTAL.test(sender)) return 'campus-portal';
-  if (!inDomain(sender, institutionDomains(accounts))) return 'other';
-  return PLACEMENT.test(sender.split('@')[0]) || PLACEMENT.test(name) ? 'placement' : 'institution';
+  if (!inDomain(sender, institutionDomains(accounts))) return ACADEMIC.test(sender) && /\bcdc|placement|\btpo\b/i.test(local) && institutionDomains(accounts).length ? 'placement' : 'other';
+  return PLACEMENT.test(local) || PLACEMENT.test(name) ? 'placement' : 'institution';
+}
+// Placement news sent from another university address, such as a batch list (batch@): a drive, a selection list
+// or round, a pre-placement talk, an offer category ("Dream", "Super Dream") or a notice to the students who applied.
+const PLACEMENT_TOPIC = /\b(?:placement|drive|selection (?:list|process|round)|shortlist(?:ed)?|ppt|pre-?placement|(?:super )?dream (?:core |offer|internship|placement)|internship offer|applied students|recruitment|hiring|online test|aptitude test|coding (?:test|round)|interview)\b/i;
+// The university's own name is never the company: "Example Uni", "Example University" or "Example" for an account at
+// exampleuni.ac.in.
+export function isInstitution(name, accounts = []) {
+  const compact = String(name || '').toLowerCase().replace(/\b(?:university|institute|college|campus|of|the)\b/g, '').replace(/[^a-z0-9]/g, '');
+  if (compact.length < 3) return false;
+  return institutionDomains(accounts).some(domain => { const label = domain.split('.')[0].replace(/[^a-z0-9]/g, ''); return compact === label || (label.startsWith(compact) && compact.length * 3 >= label.length); });
 }
 
 // Placement-office mail about a round that is under way: tests, interviews, schedules and their changes. It is read
@@ -46,7 +59,7 @@ export function mustRead(summary, { kind, accounts = [], applied = new Set() } =
     return '';
   }
   const role = senderRole(summary.from, accounts);
-  if (role === 'placement' && ROUND.test(subject)) return 'placement-round';
+  if ((role === 'placement' || role === 'institution' && PLACEMENT_TOPIC.test(subject)) && ROUND.test(subject)) return 'placement-round';
   if ((role === 'placement' || role === 'institution') && ACTION.test(subject)) return 'notice';
   return '';
 }
@@ -66,4 +79,15 @@ export function withoutAssistantText(text) {
     return '';
   }).join('\n');
   return { text: clean.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(), removed };
+}
+
+// How many other students an email lists by ID. IDs are read by the shape of your own (23ABC10001: two digits, three
+// letters, five digits); an ID made only of digits is skipped, since amounts and phone numbers share its shape.
+export function listedOthers(text, ids = []) {
+  const own = new Set(ids.map(id => String(id).toUpperCase()));
+  const shapes = [...new Set(ids.map(id => String(id).toUpperCase()).filter(id => /[A-Z]/.test(id) && /\d/.test(id) && id.length >= 6 && id.length <= 20)
+    .map(id => id.replace(/[A-Z]+|\d+/g, run => /\d/.test(run) ? `\\d{${run.length}}` : `[A-Z]{${run.length}}`)))];
+  const found = new Set();
+  for (const shape of shapes) for (const match of String(text || '').toUpperCase().matchAll(new RegExp(`(?<![A-Z0-9])${shape}(?![A-Z0-9])`, 'g'))) if (!own.has(match[0])) found.add(match[0]);
+  return found.size;
 }

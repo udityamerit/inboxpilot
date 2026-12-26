@@ -99,3 +99,45 @@ test('code reads the company and role from the usual subject shapes, and nothing
   for (const subject of ['Update on your application', 'Weekly newsletter', 'Placement drive update', 'Hall tickets available for download', 'MBA placement drive: Acme']) assert.equal(subjectFields(subject).company === 'MBA', false, subject);
   assert.deepEqual(subjectFields('Update on your application'), { company: '', role: '' });
 });
+
+import { isInstitution, listedOthers } from '../src/pipeline/rules.mjs';
+test('placement news from a batch list, a PAT team or the placement portal\'s own domain is the placement office', () => {
+  const read = (from, subject) => mustRead({ from, subject, snippet: '' }, { kind: 'university', accounts });
+  assert.equal(read('batch@uni.example.ac.in', 'Northwind Gas next round of selection process is scheduled on 9th December 2026 by 8.30 am'), 'placement-round');
+  assert.equal(read('batch@uni.example.ac.in', 'Reminder: Fabrikam Consulting online test is scheduled on 7th December 2026 by 8 pm'), 'placement-round');
+  assert.equal(read('batch@uni.example.ac.in', 'Inter-hostel league matches are scheduled this week'), '', 'campus life stays with the model');
+  assert.equal(senderRole('pathelp@uni.example.ac.in', accounts), 'placement');
+  assert.equal(senderRole('cdc@portal.example.ac.in', accounts), 'placement');
+  assert.equal(senderRole('cdc@portal.example.ac.in', [{ email: 'alex@gmail.com' }]), 'other', 'with no university account connected');
+  assert.equal(senderRole('patricia@acme.example', accounts), 'other');
+});
+test('your own university is not a company, and a list of other students\' IDs is counted', () => {
+  const uni = [{ email: 'alex.22bce10001@exampleuni.ac.in' }];
+  assert.ok(isInstitution('Example Uni', uni));
+  assert.ok(isInstitution('Example University', uni));
+  assert.ok(!isInstitution('Examplify Labs', uni));
+  assert.ok(!isInstitution('Acme', uni));
+  assert.equal(listedOthers('22BCE10457 Asha\n22BCE10458 Ravi\n22BCE10459 Meera\n22BCE10001 Alex', ['22BCE10001']), 3);
+  assert.equal(listedOthers('Call 9876543210 or pay Rs 250000.', ['22BCE10001']), 0);
+  assert.equal(listedOthers('22BCE10457 22BCE10458', ['123456']), 0, 'an ID of digits alone gives no shape');
+});
+test('the subject shapes a placement office uses give the company, and sentences never do', () => {
+  const company = subject => subjectFields(subject).company;
+  assert.equal(company('Northwind Gas next round of selection process is scheduled on 9th December 2026 by 8.30 am at the main campus'), 'Northwind Gas');
+  assert.equal(company('Update: Contoso Edge next round of selection process is scheduled on 10th & 11th December 2026'), 'Contoso Edge');
+  assert.equal(company('Fwd: Woodgrove Bank (WGB) physical selection process is scheduled on 10th December 2026'), 'Woodgrove Bank (WGB)');
+  assert.equal(company('Reminder: Fabrikam Consulting Services online test is scheduled on 7th December 2026 by 8 pm'), 'Fabrikam Consulting Services');
+  assert.equal(company('Tailspin Toys PPT & online test is scheduled on 9th December 2026 by 10.00 am sharp'), 'Tailspin Toys');
+  assert.equal(company('Confirmed: Your Registration for Litware Placement Drive'), 'Litware');
+  assert.equal(company("Congratulations! You're Eligible for Litware Placement Drive"), 'Litware');
+  assert.equal(company('Congratulations ! Adatum Dream Offer Selection List!!'), 'Adatum');
+  assert.equal(company('Congratulations!! Proseware Research Centre (PRC) Dream Core placement Offer Selection List - 2027 Batch'), 'Proseware Research Centre (PRC)');
+  assert.equal(company('Congratulations !! Wingtip Data Super Dream / Regular Internship selection list 2027 batch!!'), 'Wingtip Data');
+  assert.equal(company('Kind Attention!! Alpine Labs Applied Students!!'), 'Alpine Labs');
+  assert.equal(company('Update Kind Attn: Lamna Applied Students -'), 'Lamna');
+  assert.equal(company('Trey Consultants Pvt. Ltd. Regular Internship Offer - 2027 Batch Registration'), 'Trey Consultants Pvt. Ltd');
+  assert.equal(company('Relecloud.ai : Registration : DREAM INTERNSHIP - 2027 Batch'), 'Relecloud.ai');
+  assert.deepEqual(subjectFields('Fwd: Coho Secure | Security Intern – JD and Process Details (Example Uni)'), { company: 'Coho Secure', role: 'Security Intern' });
+  assert.equal(company("Invitation to Fourth Coffee's Assessment Test"), 'Fourth Coffee');
+  assert.equal(company('Your interview is scheduled'), '');
+});

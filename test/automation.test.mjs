@@ -542,3 +542,35 @@ test('a cancellation that could mean several events asks which; a cancelled driv
   await f.engine.processMessage('a1',{...message,id:'e5',subject:'Cancelled: Acme drive',text:'Acme has cancelled its campus drive due to a hiring freeze. Registered students need not take any action.'});
   assert.equal(f.store.read().alerts.find(alert=>alert.messageId==='e1').event.status,'cancelled');
 });
+test('a batch round goes on your calendar only when it names you or you registered for the drive',async()=>{
+  const f=fixture();f.store.data.settings.calendar=true;
+  f.store.data.accounts.push({id:'u1',email:'alex.23bcs10042@exampleuni.ac.in',enabled:true,scopes:[SCOPES.read,SCOPES.calendar],tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}});
+  const office='Batch 2027 <batch@exampleuni.ac.in>';
+  const round=(id,body)=>({...message,id,from:office,replyTo:'',subject:'Acme next round of selection process is scheduled on 9th December 2026 by 8.30 am at Hall 2',text:`Dear Students,\n${body}\nRegards, Placement Office`});
+  // A list of other students: not yours.
+  await f.engine.processMessage('u1',round('r1','The following students are shortlisted:\n23BCS10001 Asha\n23BCS10002 Ravi\n23BCS10003 Meera\n23BCS10004 Kabir'));
+  let alert=f.store.read().alerts.find(item=>item.messageId==='r1');
+  assert.equal(alert.notListed,true);assert.notEqual(alert.importance,'high');assert.equal(alert.calendarHint,'not-listed');
+  assert.equal(alert.event.title,'Selection round: Acme');
+  assert.equal(f.calls.calendar,0);
+  // The same round with your register number in the list: yours, and on your calendar.
+  await f.engine.processMessage('u1',round('r2','The following students are shortlisted:\n23BCS10001 Asha\n23BCS10042 Alex\n23BCS10003 Meera'));
+  alert=f.store.read().alerts.find(item=>item.messageId==='r2');
+  assert.equal(alert.importance,'high');assert.equal(alert.notListed,undefined);assert.equal(f.calls.calendar,1);
+  // A notice to everyone who registered: on your calendar only after a registration confirmation for that company.
+  const notice=id=>({...round(id,'All registered students must report on time.'),subject:'Northwind Labs PPT & online test is scheduled on 11th December 2026 by 10.00 am at Hall 3'});
+  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Northwind Labs'}:{subject:'Application',body:'Hello.',reviewNotes:[]}),model:'custom:local',durationMs:1});
+  await f.engine.processMessage('u1',notice('z1'));
+  assert.equal(f.store.read().alerts.find(item=>item.messageId==='z1').calendarHint,'batch');assert.equal(f.calls.calendar,1);
+  await f.engine.processMessage('a1',{...message,id:'reg',from:'Career Centre <cdc@portal.exampleuni.ac.in>',subject:'Confirmed: Your Registration for Northwind Labs Placement Drive',text:'Your registration is confirmed.'});
+  await f.engine.processMessage('u1',notice('z2'));
+  assert.equal(f.calls.calendar,2);
+});
+test('your own university is never recorded as the company',async()=>{
+  const f=fixture();
+  f.store.data.accounts.push({id:'u1',email:'alex.23bcs10042@exampleuni.ac.in',enabled:true,scopes:[SCOPES.read],tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}});
+  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Example Uni',role:''}:{subject:'Application',body:'Hello.',reviewNotes:[]}),model:'custom:local',durationMs:1});
+  await f.engine.processMessage('u1',{...message,id:'v1',from:'Placement Office <placement@exampleuni.ac.in>',subject:'Fwd: Coho Secure | Security Intern – JD and Process Details (Example Uni)',text:'Please find the JD attached.'});
+  const alert=f.store.read().alerts.find(item=>item.messageId==='v1');
+  assert.equal(alert.company,'Coho Secure');assert.equal(alert.role,'Security Intern');
+});
