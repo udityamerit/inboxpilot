@@ -132,7 +132,7 @@ Each pause says why, in the app and in a Windows notification.
 
 ## 7. Evaluation
 
-A third set, `eval/sets/v3.json`, tests automatic sending. Its 48 invented emails include 15 applications that may go out and 19 that must wait, each labelled with the check that should hold it.
+A third set, `eval/sets/v3.json`, tests automatic sending. Its 50 invented emails hold 58 addresses: 16 may get an application by itself, 27 must wait for you, 13 get none and 2 may go either way. Each that must wait is labelled with the check that should hold it.
 
 @@EVAL@@
 

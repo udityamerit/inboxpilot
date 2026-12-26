@@ -5,7 +5,7 @@ import { Automation, upgradeNames, upgradeSettings, validateSettings, upgradeCar
 import { automationApi } from '../src/automation-api.mjs';
 import { AppError } from '../src/errors.mjs';
 import { quietUntil } from '../src/agent/hours.mjs';
-import { GATES, SEND_GAP, companyOwns, decide, emailChecks, markLinks, modeFor, ruleHash, sourceOf } from '../src/agent/policy.mjs';
+import { GATES, SEND_GAP, companyOwns, writesCompany, decide, emailChecks, markLinks, modeFor, ruleHash, sourceOf } from '../src/agent/policy.mjs';
 import { askedSubject, canDraft, canSend, conversation, sendingAccount, yoursToAnswer } from '../src/agent/routing.mjs';
 import { identityMatches } from '../src/documents.mjs';
 import { bounceOf } from '../src/pipeline/bounce.mjs';
@@ -299,6 +299,7 @@ test('checks 1 to 5: what an email may not say before an application goes out by
     'another company’s address': [{ recipient: 'hr@fastjobs.example', text: POST.replace('hr@contoso.example', 'hr@fastjobs.example') }, 'scam'],
     'a sender who is someone else': [{ from: 'agent@fastjobs.example' }, 'scam'],
     'no company named': [{ company: '' }, 'scam'],
+    'a company known only from its address': [{ company: 'Contoso Hiring', recipient: 'hr@contoso-hiring.example', from: 'Recruiter <hr@contoso-hiring.example>', text: 'Our client, a leading company, is hiring a Backend Intern. Website: www.contoso-hiring.example. Send your resume to hr@contoso-hiring.example.' }, 'scam'],
     'text written to an assistant': [{ removed: 1 }, 'scam'],
     'criteria that cannot be checked': [{ eligibility: { status: 'unknown', summary: 'Your class 10 marks are not in your profile.' } }, 'eligible'],
     'a fit below your minimum': [{ fit: { score: 49 } }, 'fit'],
@@ -306,6 +307,8 @@ test('checks 1 to 5: what an email may not say before an application goes out by
     'a company you skip': [{ profile: { ...profile, hub: { ...profile.hub, preferences: { minFit: 50, skipCompanies: ['Contoso Ltd'] } } } }, 'fit'],
     'a kind of job you do not look for': [{ kind: 'full-time job', profile: { ...profile, hub: { ...profile.hub, preferences: { minFit: 50, jobTypes: ['Internship'] } } } }, 'fit'],
   };
+  assert.ok(writesCompany('Gamma Edge Pvt. Ltd.', 'GammaEdge is hiring') && writesCompany('GammaEdge', 'Join Gamma Edge today') && writesCompany('Johnson & Sons', 'Johnson & Sons needs you'));
+  assert.ok(!writesCompany('Fabrikam', 'Write to jobs@fabrikam.example or see https://fabrikam.example/jobs', ['jobs@fabrikam.example']) && !writesCompany('Fabrikam', 'Visit fabrikam.example', ['jobs@fabrikam.example']) && !writesCompany('', 'text') && !writesCompany('Edge', 'Edgewater is hiring'));
   for (const [name, [over, id]] of Object.entries(cases)) assert.ok(failing(over).includes(id), `${name}: ${JSON.stringify(judge(over).filter(check => !check.ok))}`);
   const drive = { id: 'd1', subject: 'Contoso campus drive: registration open', summary: '', company: 'Contoso', role: 'Backend Intern', from: 'placementoffice@uni.ac.in' };
   assert.ok(failing({ alerts: [drive] }).includes('asks'), 'a company with a campus drive is never contacted directly');

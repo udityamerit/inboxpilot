@@ -82,6 +82,19 @@ export function companyOwns(company, email) {
     || (words[0].length >= 3 && !COMMON.has(words[0]) && word.startsWith(words[0])));
 }
 
+const WRITTEN_ADDRESS = /[^\s@<>()[\]]+@[^\s@<>()[\]]+|(?:https?:\/\/|www\.)[^\s>)\]]+/gi;
+// Does the email itself write this company's name? A name that stands only in an address or a site does not count: a
+// model asked for the company reads "careers@brightpath-hiring.com" as "Brightpath Hiring", and that name then fits the
+// address whoever is behind it.
+export function writesCompany(company, text, addresses = []) {
+  const name = companyKey(company).replace(/ /g, '');
+  if (!name) return false;
+  const plain = [...new Set(addresses.map(domainOf).filter(Boolean))].reduce((all, site) => all.replaceAll(site, ' '), String(text || '').replace(WRITTEN_ADDRESS, ' ').toLowerCase());
+  const words = plain.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(Boolean);
+  // "Gamma Edge" and "GammaEdge" are one name.
+  return words.some((_, start) => { let joined = ''; for (let index = start; index < words.length && joined.length < name.length; index++) joined += words[index]; return joined === name; });
+}
+
 const pass = id => ({ id, ok: true, why: '' }), hold = (id, why) => ({ id, ok: false, why });
 export const named = (role, company) => [role, company].filter(Boolean).join(' at ') || 'this job';
 
@@ -113,7 +126,7 @@ export function emailChecks({ job = '', around = '', message, recipient, company
     const signs = scamSigns(all);
     if (signs.length) return hold('scam', `There are signs of a scam: ${signs.join('; ')}.`);
     if (/\[short link\]/.test(job)) return hold('scam', 'The email hides where a link leads by shortening it.');
-    if (!company) return hold('scam', 'The email does not name the company, so InboxPilot cannot tell whose address it is.');
+    if (!company || !writesCompany(company, `${message.subject || ''}\n${message.from || ''}\n${all}`, [recipient, sender])) return hold('scam', 'The email does not name the company, so InboxPilot cannot tell whose address it is.');
     if (isFreeMail(recipient)) return hold('scam', `${recipient} is at a free mail service, not at the company’s own address.`);
     if (!companyOwns(company, recipient)) return hold('scam', `${recipient} does not look like an address of ${company}.`);
     if (source === 'recruiter' && siteOf(sender) !== siteOf(recipient) && !companyOwns(company, sender)) return hold('scam', `The email came from ${sender}, which does not look like an address of ${company}.`);

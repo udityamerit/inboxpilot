@@ -61,7 +61,7 @@ export function setup(set, { provider, model, letters = true, autoSend = false }
   const resumes = set.resumes || [{ id: 'resume', name: 'resume.txt', text: `${set.profile.name}\n${set.profile.email}\n\nSkills: ${set.profile.skills}\n\nProjects: ${set.profile.projects}\n` }];
   state.attachments = resumes.map(({ id, name, text }) => { const bytes = Buffer.from(text); return { id, name, mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text, sha256: hash(bytes), approved: true, tags: '' }; });
   state.settings = {
-    ...state.settings, model, scanMode: 'important', calendar: true, notifications: false, resumeId: set.defaultResume || 'resume',
+    ...state.settings, model, scanMode: set.scanMode || 'important', calendar: true, notifications: false, resumeId: set.defaultResume || 'resume',
     lookbackDays: Math.min(90, Math.ceil((now - oldest) / DAY) + 1), autoDraft: letters, applications: autoSend ? 'automatic' : 'manual',
   };
   const clock = { now }, store = new MemoryStore(state), mailbox = new SyntheticMailbox(set, { now: () => clock.now }), events = [], model_ = instrument(provider);

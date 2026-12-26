@@ -95,6 +95,12 @@ test('a letter that passes every check is kept as it is; one that fails is writt
   assert.deepEqual([fixed.firstTry, fixed.letterNotes], [false, []]);
   assert.doesNotMatch(fixed.body, /40 services/);
 
+  // Talk of pay, dates or commitments is taken out by code, without a second try, and the rest of the letter stays.
+  const talk = fixture({ letters: [clean + ' I am available from 1 June and my commitment is full. I also enjoy careful testing.'] });
+  const cut = await talk.engine.prepareDraft(talk.alert, talk.message);
+  assert.deepEqual([talk.requests.length, cut.firstTry, cut.letterNotes], [1, false, []]);
+  assert.doesNotMatch(cut.body, /commitment|available/); assert.match(cut.body, /careful testing/); assert.match(cut.body, /Alex Example/);
+
   // A second try that is worse is thrown away, and what is still wrong stays listed for you.
   const stubborn = fixture({ letters: [clean + ' I shipped 40 services.', clean + ' I shipped 40 services for 90 clients at https://nowhere.example.'] });
   const kept = await stubborn.engine.prepareDraft(stubborn.alert, stubborn.message);
