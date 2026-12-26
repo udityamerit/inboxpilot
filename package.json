@@ -14,7 +14,7 @@
     "test:live": "node scripts/smoke.mjs",
     "test:automation": "node scripts/automation-smoke.mjs",
     "eval": "node eval/run.mjs",
-    "check": "node --check src/server.mjs && node --check src/ollama.mjs && node --check src/workflows.mjs && node --check public/app.js && node --check public/automation-ui.js && node --check src/mail/gmail-rest.mjs"
+    "check": "node --check src/server.mjs && node --check src/ollama.mjs && node --check src/workflows.mjs && node --check public/app.js && node --check public/automation-ui.js && node --check src/mail/gmail-rest.mjs && node --check src/automation.mjs && node --check src/ask.mjs && node --check public/ask-ui.js && node --check src/pipeline/copies.mjs && node --check src/pipeline/dates.mjs && node --check src/pipeline/genuine.mjs && node --check src/pipeline/link.mjs && node --check src/pipeline/model-queue.mjs && node --check src/pipeline/rules.mjs && node --check src/pipeline/structure.mjs"
   },
   "dependencies": {
     "mammoth": "1.13.1",

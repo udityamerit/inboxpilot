@@ -37,7 +37,7 @@ Read what InboxPilot does and how it keeps your mail private, then download it f
 
 ## Why InboxPilot
 
-Important messages such as interview invitations, test links, shortlists and job openings get lost among newsletters and job-board alerts. InboxPilot scans your Gmail on a schedule, matches every message against a profile you confirmed and surfaces only what needs you. Analysis runs on a local model through [Ollama](https://ollama.com/) by default, so your mail does not leave your computer unless you choose a cloud model.
+Important messages such as interview invitations, test links, shortlists and job openings get lost among newsletters and job-board alerts. InboxPilot follows your Gmail as mail arrives, matches every message against a profile you confirmed and surfaces only what needs you. Analysis runs on a local model through [Ollama](https://ollama.com/) by default, so your mail does not leave your computer unless you choose a cloud model.
 
 Nothing consequential happens on its own: calendar events and emails need permissions you grant, and every application draft waits for your approval.
 
@@ -88,7 +88,7 @@ flowchart LR
 2. Open it and choose **Install**. It installs for your Windows account only (no administrator rights) into `%LOCALAPPDATA%\Programs\InboxPilot` and adds InboxPilot to the Start menu and, if you keep the box ticked, the desktop. Node.js and the document parsers are bundled, so no `npm install` is needed. The installer is not code-signed, so Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**, after comparing the file with the published `.sha256` checksum if you like.
 3. InboxPilot opens in its own window, like any other desktop app. Opening it again from the Start menu or the desktop brings the open window to the front instead of starting a second copy.
 
-Scheduled scans run while InboxPilot is open. With **Start with Windows** on, InboxPilot starts with Windows as an icon in the notification area: closing its window then keeps it running there, and **Quit InboxPilot** in that icon's menu stops it. Without it, closing the window quits InboxPilot.
+Scans, live or scheduled, run while InboxPilot is open. With **Start with Windows** on, InboxPilot starts with Windows as an icon in the notification area: closing its window then keeps it running there, and **Quit InboxPilot** in that icon's menu stops it. Without it, closing the window quits InboxPilot.
 
 Links to other websites open in your default browser. If the WebView2 Runtime is missing, InboxPilot offers to download it or to open in your browser instead.
 
@@ -119,7 +119,7 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 
 1. **Model & setup**: pick and test a model. InboxPilot detects Ollama and starts it if it is installed but stopped. Model downloads start only when you request them.
 2. **Profile & resumes**: upload a resume, review the extracted text and approve the file. Check your name, email, student or employee ID, skills, projects and interests, then save.
-3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose scan times, time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
+3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose when scans run (Live by default), time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
 4. Optional: choose **Start with Windows** to scan whenever you are signed in.
 
 > [!TIP]
