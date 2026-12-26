@@ -2,6 +2,8 @@ import { AppError } from './errors.mjs';
 import { importResume, latexResume } from './documents.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
 import { validateSettings } from './automation.mjs';
+import { anyAutomatic, modeFor } from './agent/policy.mjs';
+import { canDraft } from './agent/routing.mjs';
 import { setStartup } from './windows.mjs';
 import { randomUUID } from 'node:crypto';
 import { extractProfile } from './profile-extract.mjs';
@@ -20,6 +22,15 @@ export function orderSkills(skills,jobSkills=[]) {
   return skills.map((skill,index)=>({skill,index,rank:score(skill)})).sort((a,b)=>b.rank-a.rank||a.index-b.index).map(item=>item.skill);
 }
 
+// What Automatic needs before it can be switched on. Every application still has to pass all eleven checks.
+function readyForAutomatic(state,settings) {
+  const fail=message=>{throw new AppError('AUTOMATIC_SETUP',message);};
+  if(!state.profile.confirmed||state.profile.reviewPending)fail('Confirm your profile before you switch to Automatic.');
+  if(!settings.model)fail('Choose a model for scanning before you switch to Automatic.');
+  if(!state.attachments.some(file=>file.approved))fail('Approve a resume before you switch to Automatic.');
+  if(!state.accounts.some(account=>canDraft(account)&&account.enabled!==false))fail('Connect your personal Gmail and allow drafts and sending before you switch to Automatic.');
+  if(isCloudModel(settings.model)&&!settings.automaticCloud)fail('You use an online model. Allow automatic sending with an online model under Application rules, or choose a model on this computer.');
+}
 // A resume of your library, as a file to read.
 function resumeFile(store,id){const file=store.read().attachments.find(item=>item.id===id);if(!file)throw new AppError('FILE_MISSING','That resume is no longer in your library.');return {name:file.name,data:file.data};}
 export async function automationApi(path,input,engine) {
@@ -93,8 +104,8 @@ export async function automationApi(path,input,engine) {
     if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
     const settings=validateSettings(input,store.read().settings);
     if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
-    if(settings.autoSend&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','Approve the selected resume before enabling automatic sending.');
-    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
+    if(anyAutomatic(settings)&&!anyAutomatic(store.read().settings))readyForAutomatic(store.read(),settings);
+    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;for(const draft of state.drafts)if(draft.status==='outbox'&&modeFor(settings,draft.source)!=='automatic')Object.assign(draft,{status:'review',sendAt:'',held:['You switched applications to Manual before it was sent.']});if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
   }
   if(path==='/api/startup'){const result=await setStartup(input.enabled===true);await store.update(state=>note(state,'settings',`Start with Windows turned ${input.enabled===true?'on':'off'}.`));return result;}
   if(path==='/api/scan')return engine.scan(input.accountId);
@@ -113,7 +124,7 @@ export async function automationApi(path,input,engine) {
     await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');file.approved=true;if(input.makeDefault)state.settings.resumeId=file.id;note(state,'resume',`Resume approved for applications: ${file.name}${input.makeDefault?' (default)':''}.`);});return {approved:true};
   }
   if(path==='/api/resumes/remove') {
-    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');const file=state.attachments.find(file=>file.id===input.id);state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id){state.settings.resumeId='';state.settings.autoSend=false;}if(file)note(state,'resume',`Resume removed from this computer: ${file.name}.`);});return {removed:true};
+    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');const file=state.attachments.find(file=>file.id===input.id);state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id)state.settings.resumeId='';if(file)note(state,'resume',`Resume removed from this computer: ${file.name}.`);});return {removed:true};
   }
   if(path==='/api/resumes/file') {
     const file=store.read().attachments.find(file=>file.id===input.id);if(!file)throw new AppError('FILE_MISSING','Resume not found.');return {name:file.name,data:file.data,mimeType:file.mimeType};
@@ -147,22 +158,24 @@ export async function automationApi(path,input,engine) {
     if(input.authorized!==true)throw new AppError('OVERLEAF_PERMISSION','Authorize this project before saving its link.');
     await store.update(state=>{state.overleaf={url:url.origin+url.pathname,authorizedAt:new Date().toISOString()};note(state,'settings','An Overleaf project was linked for resume suggestions.');});return {url:url.origin+url.pathname};
   }
-  if(path==='/api/drafts/update') {
-    await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft||draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent review drafts can be edited.');if(!address(input.to)||typeof input.body!=='string'||input.body.length>12000||typeof input.subject!=='string'||/[\r\n]/.test(input.subject)||input.subject.length>300||!Array.isArray(input.attachmentIds)||input.attachmentIds.length>3)throw new AppError('DRAFT','Check recipient, subject, body and attachments.');if(input.to!==draft.to){draft.threadId='';draft.messageId='';}Object.assign(draft,{to:address(input.to),subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,approval:null});draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));});
-    const state=store.read(),draft=state.drafts.find(item=>item.id===input.id);return {hash:approvalHash(draft,state.attachments)};
-  }
-  if(path==='/api/drafts/preview') {
-    const state=store.read(),draft=state.drafts.find(item=>item.id===input.id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');return {draft,hash:approvalHash(draft,state.attachments)};
-  }
+  if(path==='/api/drafts/update')return engine.updateDraft(input);
+  // Shows a draft as it stands in Gmail now, with the fingerprint an approval needs.
+  if(path==='/api/drafts/preview')return engine.previewDraft(input.id);
   if(path==='/api/style/learn')return engine.learnStyle(input.accountId);
   if(path==='/api/style/exclude')return engine.excludeStyleLetter(input.accountId,input.id);
   // Letters the person removed stay removed after forgetting and re-learning.
   if(path==='/api/style/clear'){await store.update(state=>{state.style={examples:[],signature:'',learnedAt:'',excluded:state.style?.excluded||[]};});return {cleared:true};}
   if(path==='/api/drafts/create'){if(input.recruiterEmail!==undefined&&(typeof input.recruiterEmail!=='string'||input.recruiterEmail.length>320))throw new AppError('OPENING_MISSING','Choose an opening from the list.');return engine.draftForAlert(input.alertId,input.recruiterEmail||'');}
   if(path==='/api/drafts/send')return engine.sendDraft(input.id,input.hash);
-  // Only unsent review drafts can be discarded; sent and uncertain ones stay as a record. A discarded job can be drafted again.
-  if(path==='/api/drafts/discard'){await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');if(draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent drafts can be discarded.');state.drafts=state.drafts.filter(item=>item.id!==input.id);});return {discarded:true};}
+  // Discard, and Cancel for one that waits in the outbox: it never goes out, and its draft is deleted from Gmail.
+  if(path==='/api/drafts/discard')return engine.outbox.discard(input.id);
+  // Takes an application out of the outbox, for you to read or change first.
+  if(path==='/api/drafts/keep')return engine.outbox.keep(input.id);
+  if(path==='/api/drafts/sync')return engine.outbox.sync({force:true});
   if(path==='/api/drafts/reconcile')return engine.reconcile(input.id);
+  if(path==='/api/sending/pause')return engine.outbox.pause();
+  if(path==='/api/sending/resume')return engine.outbox.resume();
+  if(path==='/api/sending/stop')return engine.emergencyStop();
   if(path==='/api/calendar/add')return engine.addCalendar(input.id);
   if(path==='/api/ask')return engine.ask(input.conversationId||'',input.question);
   if(path==='/api/ask/list')return {conversations:engine.conversations()};

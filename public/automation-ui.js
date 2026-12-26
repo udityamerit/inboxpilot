@@ -23,7 +23,7 @@ function renderAutomation() {
   renderScanStatus();if(s.running)watchScan();
   const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(...(s.accounts.length>1?[new Option('All accounts','all')]:[]));if(!s.accounts.length)$('scan-account').add(new Option('Connect a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=[...$('scan-account').options].some(option=>option.value===selectedAccount)?selectedAccount:$('scan-account').options[0]?.value||'';
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
-  renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();
+  renderAlerts();renderFiltered();renderSending();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used. Kept only on this PC. Up to 8 MB per file.`;
 }
@@ -43,7 +43,7 @@ function scanProgressText(p) {
 }
 // While a scan runs, update only the status line and the alert list so open panels and forms elsewhere stay as they are.
 async function refreshScanProgress() {
-  try{const before=automationState?.alerts.length;automationState=await api('/api/automation/state');renderScanStatus();if(automationState.alerts.length!==before){renderAlerts();renderFiltered();}}catch{}
+  try{const before=automationState?.alerts.length,drafts=draftsMark();automationState=await api('/api/automation/state');renderScanStatus();if(automationState.alerts.length!==before){renderAlerts();renderFiltered();}renderSending();if(draftsMark()!==drafts)renderDrafts();}catch{}
 }
 // Mail found by Live sync shows as it arrives: while the window is open, the brief is checked every 20 seconds.
 setInterval(async()=>{if(document.hidden||scanWatch||!automationState)return;await refreshScanProgress();if(automationState.running)watchScan();},20000);
@@ -53,6 +53,22 @@ function watchScan() {
   if(scanWatch)return;
   scanWatch=setInterval(async()=>{await refreshScanProgress();if(!automationState.running){clearInterval(scanWatch);scanWatch=null;await loadAutomation(false);}},5000);
 }
+// Changes whenever a card under Applications to review would read differently; minutes count while something waits to go out.
+function draftsMark() {
+  if(!automationState)return '';
+  return JSON.stringify(automationState.drafts.map(draft=>[draft.id,draft.status,draft.sendAt,draft.gmail?.messageId,draft.gmailError,draft.held?.length,draft.status==='outbox'?minutesTo(draft.sendAt):0]));
+}
+const minutesTo=value=>Math.max(0,Math.ceil((new Date(value)-Date.now())/60000));
+// How applications are sent now, and what has stopped them.
+function renderSending() {
+  const s=automationState,sending=s.sending||{},mode=s.settings.applications==='automatic'?'automatic':'manual',own=Object.values(s.settings.sources||{}).filter(value=>value!=='same'&&value!==mode).length;
+  if(document.activeElement!==$('applications-mode'))$('applications-mode').value=mode;
+  $('sending-pause').textContent=sending.paused?'Sending is paused':'Pause all sending';$('sending-pause').classList.toggle('is-paused',!!sending.paused);
+  $('applications-hint').textContent=(sending.automatic?`An application that passes all eleven checks goes out from your personal Gmail ${s.settings.undoMinutes?`after ${s.settings.undoMinutes} ${s.settings.undoMinutes===1?'minute':'minutes'}, and you can cancel it until then`:'straight away'}. The others wait here with the reason.`:'Every application waits here for you. Read it, then approve or discard it; nothing goes out by itself.')
+    +(own?' One source has its own setting under Accounts & schedules.':'')+(sending.today?` Sent today: ${sending.today} of ${s.settings.dailyCap}.`:'');
+  const text=sending.paused?'All sending is paused. Nothing goes out, not even what you approve, until you resume.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`:'';
+  $('sending-note').hidden=!text;$('sending-note-text').textContent=text;
+}
 function fillAutomationForms() {
   const s=automationState;
   for(const key of ['name','email','identity','skills','projects','interests','persona'])$('profile-'+key).value=s.profile[key]||'';
@@ -61,8 +77,10 @@ function fillAutomationForms() {
   $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
   $('schedule-portals').value=(s.settings.jobPortals||[]).join(', ');$('schedule-sync').value=s.settings.sync||'live';$('schedule-interval').value=s.settings.intervalMinutes||30;showSyncFields();
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('reminder-minutes').value=s.settings.reminderMinutes;
-  for(const [id,key] of [['schedule-enabled','enabled'],['schedule-notifications','notifications'],['schedule-calendar','calendar'],['auto-draft','autoDraft'],['auto-send','autoSend']])$(id).checked=s.settings[key];
-  $('application-template').value=s.settings.template;$('application-signature').value=s.settings.signature||'';$('auto-send-tailored').checked=!!s.settings.autoSendTailored;$('allowed-recruiters').value=s.settings.allowedRecruiters.join(', ');
+  for(const [id,key] of [['schedule-enabled','enabled'],['schedule-notifications','notifications'],['schedule-calendar','calendar'],['auto-draft','autoDraft'],['rules-cloud','automaticCloud']])$(id).checked=!!s.settings[key];
+  $('application-template').value=s.settings.template;$('application-signature').value=s.settings.signature||'';
+  $('rules-applications').value=s.settings.applications||'manual';$('rules-recruiter').value=s.settings.sources?.recruiter||'same';$('rules-placement').value=s.settings.sources?.placement||'same';$('rules-undo').value=s.settings.undoMinutes;$('rules-cap').value=s.settings.dailyCap;
+  $('rules-quiet').checked=!!s.settings.quietHours?.on;$('rules-quiet-from').value=s.settings.quietHours?.from||'23:00';$('rules-quiet-to').value=s.settings.quietHours?.to||'07:00';$('rules-only').value=(s.settings.onlyTo||[]).join(', ');$('rules-blocked').value=(s.settings.blocked||[]).join(', ');
   populateResumes($('default-resume'),s.settings.resumeId);
   if(s.overleaf){$('overleaf-url').value=s.overleaf.url;$('overleaf-authorized').checked=true;}
   fillModelSelect($('schedule-model'),s.settings.model||selected);
@@ -73,6 +91,7 @@ function renderAlerts() {
   if(!alerts.length){root.append(make('p','No matching emails yet. Connect Gmail and run your first scan.','empty-note'));return;}
   for(const alert of alerts.slice(0,100)) {
     const card=make('article',undefined,`record ${alert.importance}${alert.read?' is-read':''}`);card.append(make('span',alert.category,'badge'),make('span',alert.importance,'badge'),make('h3',alert.subject),make('p',`${alert.from} · ${dateText(alert.receivedAt)}`,'meta'),make('p',alert.summary));
+    if(alert.toDo)card.append(make('p',`For you to do: ${alert.toDo}`,'review-warning'));
     if(alert.match)card.append(make('p',alert.match.text,`fit-line fit-${alert.match.level}`));
     if(alert.eligibilityCheck)card.append(eligibilityLine(alert.eligibilityCheck));
     if(alert.copies?.length){const names=[...new Set(alert.copies.map(copy=>automationState.accounts.find(account=>account.id===copy.accountId)?.email).filter(Boolean))];card.append(make('p',`The same email also reached ${names.length?names.join(', '):'another inbox'}; it was read once.`,'meta'));}
@@ -150,21 +169,49 @@ function renderDrafts() {
   if(open&&automationState.drafts.some(draft=>draft.id===open&&draft.status==='review'))return;
   root.replaceChildren();
   if(!automationState.drafts.length){root.append(make('p','Job applications will appear here after scanning. Upload and approve a resume to enable attachments.','empty-note'));return;}
-  for(const draft of automationState.drafts.slice().reverse().slice(0,100)) {
-    const card=make('article',undefined,`record ${draft.status}`);card.append(make('span',draft.status,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to}`,'meta'));
-    card.append(make('p','Resume: '+draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name||'Missing file').join(', ')));
+  // What is about to go out comes first, the next one on top; then the newest.
+  const list=automationState.drafts.slice().reverse(),going=list.filter(draft=>draft.status==='outbox').sort((a,b)=>a.sendAt.localeCompare(b.sendAt));
+  for(const draft of [...going,...list.filter(draft=>draft.status!=='outbox')].slice(0,100)) {
+    const card=make('article',undefined,`record ${draft.status}`),waiting=draft.status==='outbox',stopped=automationState.sending?.paused||automationState.sending?.auto,wait=waiting?minutesTo(draft.sendAt):0;card.dataset.id=draft.id;
+    const label=waiting?(stopped?'waits: sending is paused':wait>90?`goes out ${dateText(draft.sendAt)}`:`goes out in ${wait||1} ${wait>1?'minutes':'minute'}`):{review:'waits for you',sending:'sending now',sent:'sent',uncertain:'not confirmed'}[draft.status]||draft.status;
+    card.append(make('span',label,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to||'no recipient yet'}`,'meta'));
+    card.append(make('p','Resume: '+(draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name||'Missing file').join(', ')||'none attached')));
+    if(draft.status==='sent')card.append(make('p',`Sent ${dateText(draft.sentAt)}${draft.sentFrom==='gmail'?' by you, from Gmail':draft.approval?.mode==='rule'?' automatically':' with your approval'}.`,'meta'));
     if(draft.writer)card.append(make('p',`Written for this job in your style by ${draft.writer}`,'meta'));
+    if(draft.editedInGmail&&draft.status!=='sent')card.append(make('p',`You changed this draft in Gmail (${dateText(draft.editedInGmail)}). InboxPilot uses that version.`,'meta'));
     if(draft.fit)card.append(make('p',draft.fit.text,'fit-line'));
     if(draft.resumeReason)card.append(make('p',draft.resumeReason,'meta'));
-    for(const note of draft.reviewNotes||[])card.append(make('p',note,'review-warning'));
+    if(draft.status==='review')for(const why of draft.held||[])card.append(make('p',`${draft.mode==='automatic'?'Held':'Worth checking'}: ${why}`,'review-warning'));
+    if(['review','outbox','uncertain'].includes(draft.status))for(const note of draft.reviewNotes||[])if(!(draft.held||[]).some(why=>why.endsWith(note)))card.append(make('p',note,'review-warning'));
+    if(draft.gmailError&&['review','outbox'].includes(draft.status))card.append(make('p',`This draft is not up to date in your Gmail yet. ${draft.gmailError}`,'review-warning'));
     if(draft.error)card.append(make('p',draft.error,'review-warning'));
+    if(draft.gates?.length)card.append(checksList(draft.gates));
     const actions=make('div',undefined,'actions');
-    if(draft.status==='review'){const review=make('button','Review application','secondary');review.onclick=()=>renderDraftEditor(card,draft);actions.append(review,action('Discard draft',async()=>{if(!await askUser({title:'Discard this application?',text:'It has not been sent. You can write it again from the email later.',yes:'Discard',danger:true}))return;await api('/api/drafts/discard',{id:draft.id});notify('Draft discarded.');}));}
+    if(waiting)actions.append(action('Cancel',async()=>{await api('/api/drafts/discard',{id:draft.id});notify('Cancelled. Nothing was sent, and its draft was deleted from your Gmail.');},''),action('Review first',async()=>{await api('/api/drafts/keep',{id:draft.id});notify('This application now waits for you.');}));
+    if(draft.status==='review'){const review=make('button','Review application','secondary');review.onclick=()=>openDraftEditor(review,card,draft);actions.append(review,action('Discard draft',async()=>{if(!await askUser({title:'Discard this application?',text:'It has not been sent. Its draft is deleted from your Gmail too. You can write it again from the email later.',yes:'Discard',danger:true}))return;await api('/api/drafts/discard',{id:draft.id});notify('Draft discarded.');}));}
     if(draft.status==='uncertain')actions.append(action('Check Sent mail',async()=>{const result=await api('/api/drafts/reconcile',{id:draft.id});notify(result.message);}));
-    card.append(actions);root.append(card);
+    if(actions.children.length)card.append(actions);root.append(card);
   }
 }
-function renderDraftEditor(card,draft) {
+const CHECKS={asks:'The email asks for applications by email',recipient:'The address is in the email and belongs to a recruiter',scam:'No sign of a scam',eligible:'You meet the criteria',fit:'The job fits you well enough',letter:'The letter passed every check and the resume is approved',duplicate:'You have not applied for this already',limits:'Within your daily limit',account:'It goes out from your personal Gmail',rules:'Your profile and rules have not changed',quiet:'Outside quiet hours'};
+function checksList(gates) {
+  const box=make('details'),passed=gates.filter(gate=>gate.ok).length,list=make('ul',undefined,'checks-list');box.append(make('summary',passed===gates.length?'All eleven checks passed':`${passed} of ${gates.length} checks passed`));
+  for(const gate of gates){const item=make('li',CHECKS[gate.id]||gate.id,gate.ok?'':'held');if(gate.why)item.append(make('small',gate.why));else if(gate.until)item.append(make('small',`It waits until your quiet hours end (${timeText(gate.until)}).`));list.append(item);}
+  box.append(list);return box;
+}
+// The editor opens on the draft as it stands in Gmail now.
+async function openDraftEditor(button,card,draft) {
+  if(card.querySelector('.draft-editor'))return;
+  button.disabled=true;
+  try {
+    const seen=await api('/api/drafts/preview',{id:draft.id});
+    if(seen.changedInGmail)notify('You changed this draft in Gmail. This is that version.');else if(seen.gmailError)notify(seen.gmailError,true);
+    renderDraftEditor(card,seen.draft,seen.hash);
+  }
+  catch(error){notify(friendlyError(error),true);await loadAutomation(false);}
+  finally{button.disabled=false;}
+}
+function renderDraftEditor(card,draft,seen) {
   if(card.querySelector('.draft-editor'))return;
   const editor=make('div',undefined,'draft-editor');editor.dataset.draft=draft.id;
   const field=(label,value,type='input')=>{const id='edit-'+draft.id+'-'+label.replaceAll(' ','');const l=make('label',label);l.htmlFor=id;const input=make(type);input.id=id;if(type==='input')input.type='text';input.value=value;editor.append(l,input);return input;};
@@ -172,7 +219,8 @@ function renderDraftEditor(card,draft) {
   const resume=make('select');resume.setAttribute('aria-label','Resume to attach');populateResumes(resume,draft.attachmentIds[0]);editor.append(make('p','Approved resume to attach'),resume);
   const payload=()=>({id:draft.id,to:to.value,subject:subject.value,body:body.value,attachmentIds:resume.value?[resume.value]:[]});
   editor.append(make('p','Sending uploads this message and selected resume to the recipient through the account shown above.','review-warning'));
-  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{await api('/api/drafts/update',payload());notify('Draft saved.');}),action('Approve & send now',async()=>{if(!await askUser({title:'Send this application?',text:`It goes to ${to.value} straight away and cannot be taken back.`,yes:'Send now',no:'Not yet'}))return;const saved=await api('/api/drafts/update',payload());await api('/api/drafts/send',{id:draft.id,hash:saved.hash});editor.remove();notify('Gmail accepted the approved application.');},''));
+  const unchanged=()=>to.value===draft.to&&subject.value===draft.subject&&body.value===draft.body&&resume.value===(draft.attachmentIds[0]||'')&&draft.attachmentIds.length<2;
+  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{const saved=await api('/api/drafts/update',payload());draft=saved.draft;seen=saved.hash;notify('Draft saved, here and in your Gmail.');}),action('Approve & send now',async()=>{if(!await askUser({title:'Send this application?',text:`It goes to ${to.value} straight away and cannot be taken back.`,yes:'Send now',no:'Not yet'}))return;const hash=unchanged()?seen:(await api('/api/drafts/update',payload())).hash;await api('/api/drafts/send',{id:draft.id,hash});editor.remove();notify('Gmail accepted the approved application.');},''));
   const close=make('button','Close','secondary');close.type='button';close.onclick=()=>{editor.remove();renderDrafts();};actions.append(close);
   editor.append(actions);card.append(editor);
 }
@@ -233,11 +281,13 @@ function renderAccounts() {
   for(const account of automationState.accounts) {
     const card=make('article',undefined,'record');card.append(make('h3',account.email),make('p',`Last complete scan: ${dateText(account.lastScan)}`,'meta'));
     if(account.personalClient)card.append(make('p','Signs in with its own Personal-mode Google app.','field-hint'));
+    if((account.scopes||[]).includes(SCOPE.drafts))card.append(make('p','Keeps your application drafts and sends them.','field-hint'));
+    else if((account.scopes||[]).includes(SCOPE.send))card.append(make('p','Can send what you approve. To keep drafts in this Gmail and to use Automatic, tick “Keep application drafts in this Gmail and send them” above, then choose Connect again.','review-warning'));
     if(account.scanCursor)card.append(make('p','More messages are queued for the next scan.'));
     if(account.lastError)card.append(make('p',account.lastError,'review-warning'));
     // Signing in again keeps the account's Google app and permissions, and adds any permission ticked above.
     const scopes=account.scopes||[];
-    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Connect again',()=>startGoogleSignIn({accountId:account.id,calendar:$('grant-calendar').checked||scopes.includes(SCOPE.calendar),send:$('grant-send').checked||scopes.includes(SCOPE.send)})),action('Disconnect account',async()=>{if(!await askUser({title:`Disconnect ${account.email}?`,text:'InboxPilot will stop reading this account and remove its summaries and drafts from this PC. Nothing in your Gmail changes.',yes:'Disconnect',danger:true}))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
+    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Connect again',()=>startGoogleSignIn({accountId:account.id,calendar:$('grant-calendar').checked||scopes.includes(SCOPE.calendar),send:$('grant-send').checked||scopes.includes(SCOPE.send)||scopes.includes(SCOPE.drafts)})),action('Disconnect account',async()=>{if(!await askUser({title:`Disconnect ${account.email}?`,text:'InboxPilot will stop reading this account and remove its summaries and drafts from this PC. Nothing in your Gmail changes.',yes:'Disconnect',danger:true}))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
   }
 }
 function renderSuggestions() {
@@ -270,6 +320,34 @@ async function runScan(accountId) {
   if(result.mode==='important'&&result.checked)return notify(`Sorted ${result.checked} new ${result.checked===1?'email':'emails'}: ${result.handled?`${result.handled} important ${result.handled===1?'one is':'ones are'} on your brief`:'nothing important'}${drafts}${result.more?'. More are queued for the next scan':''}.`);
   notify(result.handled?`Scanned ${result.handled} new ${result.handled===1?'email':'emails'}${result.more?'; more are queued for the next scan':''}.`:result.more?'Older emails are still being read; more are queued for the next scan.':'No new emails since your last scan.');
 }
+const listOf=id=>$(id).value.split(/[,\n]/).map(value=>value.trim()).filter(Boolean);
+// Automatic is a decision of its own, so InboxPilot asks before it is switched on.
+const askAutomatic=minutes=>askUser({title:'Let InboxPilot send applications by itself?',text:`Applications that pass all eleven checks go out from your personal Gmail${minutes?` after ${minutes} ${minutes===1?'minute':'minutes'}. You can cancel each one until then`:' straight away'}. Anything else waits for you, and you can switch back to Manual at any time.`,yes:'Switch to Automatic',no:'Keep Manual'});
+$('applications-mode').onchange=function(){
+  const mode=this.value;
+  perform(this,async()=>{
+    try {
+      if(mode==='automatic'&&!await askAutomatic(automationState.settings.undoMinutes)){this.value='manual';return;}
+      await api('/api/settings',{applications:mode});$('rules-applications').value=mode;
+      const left=mode==='manual'&&Object.values(automationState.settings.sources||{}).includes('automatic');
+      notify(mode==='automatic'?'Applications are now automatic. The ones that pass every check go out by themselves.':left?'Applications are now manual, except for the source you set to Automatic under Accounts & schedules.':'Applications are now manual. Each one waits for you.');
+    }
+    catch(error){this.value=mode==='automatic'?'manual':'automatic';throw error;}
+  });
+};
+async function resumeSending() {
+  const waiting=automationState.drafts.filter(draft=>draft.status==='outbox').length;
+  if(!await askUser({title:'Resume sending?',text:waiting?`${waiting} ${waiting===1?'application waits':'applications wait'} to go out. You can still cancel ${waiting===1?'it':'each one'} before it is sent.`:'Applications can go out again, as you have set it up.',yes:'Resume sending',no:'Not yet'}))return;
+  await api('/api/sending/resume',{});notify('Sending is on again.');
+}
+$('sending-pause').onclick=function(){perform(this,async()=>{if(automationState?.sending?.paused)return resumeSending();await api('/api/sending/pause',{});notify('All sending is paused. Nothing goes out until you resume.');});};
+$('sending-resume').onclick=function(){perform(this,resumeSending);};
+$('emergency-stop').onclick=function(){perform(this,async()=>{
+  if(!await askUser({title:'Stop everything now?',text:'InboxPilot stops all sending, signs out of every Gmail account at Google and, if you set a passphrase, locks your data. You will need to connect your accounts again.',yes:'Stop everything',danger:true}))return;
+  const result=await api('/api/sending/stop',{});
+  notify(result.byHand.length?`Sending has stopped. Google could not be reached for ${result.byHand.join(' and ')}. Open your Google Account’s security page and remove InboxPilot there.`:result.waiting.length?'Sending has stopped. Google could not be reached, so InboxPilot keeps trying to cancel its access.':`Sending has stopped${result.signedOut.length?' and InboxPilot is signed out of your Gmail':''}.`,!!result.byHand.length);
+  await loadAutomation(true);if(result.locking)setTimeout(checkLock,1500);
+},false);};
 $('scan-now').onclick=function(){perform(this,()=>runScan($('scan-account').value));};
 $('scan-mode').onchange=function(){const mode=this.value;perform(this,async()=>{try{await api('/api/settings',{scanMode:mode});}catch(error){this.value=mode==='all'?'important':'all';throw error;}automationState.settings.scanMode=mode;notify(mode==='all'?'Scans now read every email in full.':'Scans now show only important emails.');});};
 $('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resume-upload').files[0];if(!file)throw new Error('Choose a resume file first.');if(file.size>8*1024**2)throw new Error('Choose a file smaller than 8 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=65536)binary+=String.fromCharCode(...bytes.subarray(i,i+65536));await api('/api/resumes/upload',{name:file.name,data:btoa(binary),tags:$('resume-tags').value});$('resume-upload').value='';notify('Resume added. Approve it before it is attached to applications.');});};
@@ -294,7 +372,7 @@ function watchGoogleConnection() {
   };
   googleCheck=check;googleWatch=setInterval(check,2500);document.addEventListener('app-activated',check);
 }
-const SCOPE={calendar:'https://www.googleapis.com/auth/calendar.events',send:'https://www.googleapis.com/auth/gmail.send'};
+const SCOPE={calendar:'https://www.googleapis.com/auth/calendar.events',send:'https://www.googleapis.com/auth/gmail.send',drafts:'https://www.googleapis.com/auth/gmail.compose'};
 async function startGoogleSignIn(options) {
   const result=await api('/api/oauth/connect',{calendar:$('grant-calendar').checked,send:$('grant-send').checked,...options,desktop:!!desktopHost});
   window.open(result.url,'_blank','noopener,noreferrer');watchGoogleConnection();
@@ -306,12 +384,18 @@ $('connect-personal').onclick=function(){perform(this,()=>startGoogleSignIn({per
 document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});
 function showSyncFields(){$('schedule-interval-row').hidden=$('schedule-sync').value!=='interval';$('schedule-times-row').hidden=$('schedule-sync').value!=='times';}
 $('schedule-sync').onchange=showSyncFields;
-$('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,sync:$('schedule-sync').value,intervalMinutes:Number($('schedule-interval').value),jobPortals:$('schedule-portals').value.split(',').map(v=>v.trim()).filter(Boolean),times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};
+$('save-schedule').onclick=function(){perform(this,async()=>{const chosen=[$('rules-applications').value,$('rules-recruiter').value,$('rules-placement').value];if(chosen.includes('automatic')&&!automationState.sending?.automatic&&!await askAutomatic(Number($('rules-undo').value)))return;await api('/api/settings',{enabled:$('schedule-enabled').checked,sync:$('schedule-sync').value,intervalMinutes:Number($('schedule-interval').value),jobPortals:$('schedule-portals').value.split(',').map(v=>v.trim()).filter(Boolean),times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,resumeId:$('default-resume').value,applications:$('rules-applications').value,sources:{recruiter:$('rules-recruiter').value,placement:$('rules-placement').value},undoMinutes:Number($('rules-undo').value),dailyCap:Number($('rules-cap').value),quietHours:{on:$('rules-quiet').checked,from:$('rules-quiet-from').value,to:$('rules-quiet-to').value},onlyTo:listOf('rules-only'),blocked:listOf('rules-blocked'),automaticCloud:$('rules-cloud').checked,template:$('application-template').value,signature:$('application-signature').value});notify('Schedule and permissions saved.');});};
 $('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
 $('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};
 $('enable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:true});notify('InboxPilot will start after you sign in to Windows.');});};
 $('disable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:false});notify('InboxPilot no longer starts with Windows.');});};
 $('open-overleaf').onclick=function(){perform(this,async()=>{const result=await api('/api/overleaf/project',{url:$('overleaf-url').value.trim(),authorized:$('overleaf-authorized').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Your Overleaf project is open. Add your approved changes there.');});};
+// Opened from a notice about one application: show its card.
+document.addEventListener('open-application',async event=>{
+  showView('automation');await loadAutomation(false);
+  const card=[...$('drafts-list').children].find(item=>item.dataset.id===event.detail);if(!card)return;
+  card.scrollIntoView({block:'center'});card.tabIndex=-1;card.focus({preventScroll:true});
+});
 document.addEventListener('session-ready',()=>loadAutomation(true));
 document.addEventListener('models-ready',()=>{
   const select=$('schedule-model');fillModelSelect(select,select.value||automationState?.settings.model||selected);

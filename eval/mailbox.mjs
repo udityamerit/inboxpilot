@@ -4,6 +4,7 @@ import { strToU8, zipSync } from 'fflate';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { MailGateway } from '../src/mail/gateway.mjs';
 import { address } from '../src/mail.mjs';
+import { SyntheticDrafts, withDrafts } from './drafts.mjs';
 
 const PAGE = 50;
 const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ics: 'text/calendar' };
@@ -40,12 +41,13 @@ async function render(file) {
 }
 
 export class SyntheticMailbox extends MailGateway {
-  constructor(set) {
+  constructor(set, { now } = {}) {
     super('Synthetic mailbox');
     this.set = set;
     this.byId = new Map(set.emails.map(email => [email.id, email]));
     this.files = new Map();
-    this.sent = [];
+    withDrafts(this, new SyntheticDrafts({ now: now || (() => Date.parse(set.now)) }));
+    this.sent = this.box.sent;
     this.reads = { list: 0, summary: 0, message: 0, attachment: 0 };
   }
 
@@ -99,15 +101,5 @@ export class SyntheticMailbox extends MailGateway {
     return this.bytes(this.email(id), index);
   }
 
-  // Records what would have been sent. Nothing leaves the computer.
-  async send(accountId, raw, threadId = '') {
-    const mime = Buffer.from(raw, 'base64url').toString('utf8'), header = name => mime.match(new RegExp(`^${name}: (.*)$`, 'mi'))?.[1]?.trim() || '';
-    const record = { id: `sent-${this.sent.length + 1}`, threadId: threadId || `sent-thread-${this.sent.length + 1}`, accountId, to: address(header('To')), messageId: header('Message-ID') };
-    this.sent.push(record);
-    return { id: record.id, threadId: record.threadId };
-  }
-
-  async findSent(accountId, draftId) {
-    return this.sent.find(item => item.accountId === accountId && item.messageId === `<${draftId}@ollama-mail.local>`) || null;
-  }
+  // Drafts and sent mail are kept in memory (eval/drafts.mjs). Nothing leaves the computer.
 }

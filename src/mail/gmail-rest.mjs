@@ -1,5 +1,5 @@
 import { AppError } from '../errors.mjs';
-import { parseMessage } from '../mail.mjs';
+import { address, parseDraft, parseMessage } from '../mail.mjs';
 import { MailGateway } from './gateway.mjs';
 
 export const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -11,6 +11,8 @@ export const decodeEntities = text => String(text).replace(/&(?:#(\d+)|#x([\da-f
   if (code !== null) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
   return NAMED[name.toLowerCase()] ?? match;
 });
+
+const stored = draft => ({ id: draft.id, messageId: draft.message?.id || '', threadId: draft.message?.threadId || '' });
 
 // Gmail through its REST API. `google` (google.mjs) signs each request in as the account.
 export class GmailRest extends MailGateway {
@@ -76,8 +78,58 @@ export class GmailRest extends MailGateway {
     return null;
   }
 
-  async findSent(accountId, draftId) {
+  async findSent(accountId, draftId, { to = '', subject = '', since = 0 } = {}) {
     const result = await this.listMessages(accountId, `in:sent rfc822msgid:${draftId}@ollama-mail.local`);
-    return result.messages?.[0] || null;
+    if (result.messages?.[0] || !address(to)) return result.messages?.[0] || null;
+    const plain = value => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const recent = await this.listMessages(accountId, `in:sent to:${address(to)} after:${Math.floor(since / 1000)}`);
+    for (const item of (recent.messages || []).slice(0, 10)) if (plain((await this.messageSummary(accountId, item.id)).subject) === plain(subject)) return item;
+    return null;
+  }
+
+  async sentTo(accountId, to, days) {
+    if (!address(to)) return [];
+    const result = await this.listMessages(accountId, `in:sent to:${address(to)} newer_than:${days}d`);
+    return (result.messages || []).map(item => item.id);
+  }
+
+  async messageIdOf(accountId, id) {
+    const raw = await this.google.request(accountId, GMAIL + `/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Message-ID`);
+    return (raw.payload?.headers || []).find(item => String(item.name).toLowerCase() === 'message-id')?.value || '';
+  }
+
+  async createDraft(accountId, raw, threadId = '') {
+    return stored(await this.google.request(accountId, GMAIL + '/drafts', { method: 'POST', body: { message: { raw, ...(threadId ? { threadId } : {}) } } }));
+  }
+
+  async updateDraft(accountId, id, raw, threadId = '') {
+    const result = await this.google.request(accountId, GMAIL + `/drafts/${encodeURIComponent(id)}`, { method: 'PUT', body: { message: { raw, ...(threadId ? { threadId } : {}) } }, allowedStatuses: [404] });
+    return result.httpStatus === 404 ? null : stored(result);
+  }
+
+  async draft(accountId, id) {
+    const result = await this.google.request(accountId, GMAIL + `/drafts/${encodeURIComponent(id)}?format=full`, { allowedStatuses: [404] });
+    return result.httpStatus === 404 ? null : parseDraft(result);
+  }
+
+  async listDrafts(accountId) {
+    const drafts = [];
+    let pageToken = '';
+    for (let page = 0; page < 5; page++) {
+      const result = await this.google.request(accountId, GMAIL + '/drafts?' + new URLSearchParams({ maxResults: '100', ...(pageToken ? { pageToken } : {}) }));
+      drafts.push(...(result.drafts || []).map(item => ({ id: item.id, messageId: item.message?.id || '' })));
+      if (!result.nextPageToken) return { drafts, complete: true };
+      pageToken = result.nextPageToken;
+    }
+    return { drafts, complete: false };
+  }
+
+  async deleteDraft(accountId, id) {
+    const result = await this.google.request(accountId, GMAIL + `/drafts/${encodeURIComponent(id)}`, { method: 'DELETE', allowedStatuses: [404] });
+    return result.httpStatus !== 404;
+  }
+
+  async sendDraft(accountId, id) {
+    return this.google.request(accountId, GMAIL + '/drafts/send', { method: 'POST', body: { id } });
   }
 }

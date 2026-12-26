@@ -49,6 +49,23 @@ export function parseMessage(message) {
   return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (bestText(plain.join('\n'), html.join('\n')) || decodeEntities(message.snippet || '')).slice(0, 60000), calendars, attachments };
 }
 
+// Every address in a To, Cc or Bcc line.
+const addresses = value => (String(value || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).map(item => item.toLowerCase());
+// A draft as it stands in Gmail: who it goes to, its text and its files. Text written in Gmail's own editor has a formatted
+// part without the hard line breaks of the plain one, so that part is read when there is one.
+export function parseDraft(draft) {
+  const message = draft.message || {}, parsed = parseMessage(message);
+  const headers = Object.fromEntries((message.payload?.headers || []).map(h => [h.name.toLowerCase(), h.value]));
+  const plain = [], html = [];
+  (function walk(part) {
+    if (!part.filename && part.body?.data && part.mimeType === 'text/plain') plain.push(decode(part.body.data));
+    if (!part.filename && part.body?.data && part.mimeType === 'text/html') html.push(decode(part.body.data));
+    for (const child of part.parts || []) walk(child);
+  })(message.payload || {});
+  const body = html.length ? stripHtml(html.join('\n')) : plain.join('\n').replace(/\r/g, '').trim();
+  return { id: draft.id, messageId: message.id || '', threadId: message.threadId || '', to: addresses(headers.to), cc: addresses(headers.cc), bcc: addresses(headers.bcc), subject: headers.subject || '', body, attachments: parsed.attachments };
+}
+
 export function calendarEvent(ics, now = Date.now()) {
   if (typeof ics !== 'string' || ics.length > 200000 || /METHOD:CANCEL/i.test(ics)) return null;
   const events = [...ics.replace(/\r?\n[ \t]/g, '').matchAll(/BEGIN:VEVENT\r?\n([\s\S]*?)END:VEVENT/g)];
@@ -84,18 +101,19 @@ export function safeLinks(text) {
 }
 
 export function approvalHash(draft, attachments) {
-  return hash({ accountId: draft.accountId, to: draft.to, subject: draft.subject, body: draft.body, threadId: draft.threadId, messageId: draft.messageId, attachments: draft.attachmentIds.map(id => {
+  return hash({ accountId: draft.accountId, to: draft.to, subject: draft.subject, body: draft.body, threadId: draft.threadId, messageId: draft.messageId, ...(draft.gmail?.messageId ? { gmail: draft.gmail.messageId } : {}), attachments: draft.attachmentIds.map(id => {
     const file = attachments.find(file => file.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'An approved attachment is missing.');
     return { id, hash: file.sha256, name: file.name };
   }) });
 }
 
-export function mimeMessage(draft, from, attachments) {
-  if (!address(from) || !address(draft.to) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'Check the recipient’s email address and the subject, then try again.');
+// `unfinished` allows a draft without a recipient yet, which Gmail can keep but never send.
+export function mimeMessage(draft, from, attachments, { unfinished = false } = {}) {
+  if (!address(from) || (!address(draft.to) && !(unfinished && !draft.to)) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'Check the recipient’s email address and the subject, then try again.');
   const boundary = 'om_' + randomBytes(18).toString('hex');
   const encoded = value => `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`;
   const wrap = bytes => bytes.toString('base64').match(/.{1,76}/g)?.join('\r\n') || '';
-  const lines = [`From: ${from}`, `To: ${draft.to}`, `Subject: ${encoded(draft.subject)}`, `Message-ID: <${draft.id}@ollama-mail.local>`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`];
+  const lines = [`From: ${from}`, ...(draft.to ? [`To: ${draft.to}`] : []), `Subject: ${encoded(draft.subject)}`, `Message-ID: <${draft.id}@ollama-mail.local>`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`];
   if (/^<[^<>\s]+@[^<>\s]+>$/.test(draft.messageId || '')) lines.push(`In-Reply-To: ${draft.messageId}`, `References: ${draft.messageId}`);
   lines.push('', `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(draft.body)));
   for (const id of draft.attachmentIds) {

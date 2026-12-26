@@ -45,7 +45,8 @@ test('notices, questions and Windows notifications are in plain words', () => {
   let count = 0;
   for (const file of files('public', /\.js$/)) { const found = messages(read(file), /\b(?:notify|askUser|new Error)\(/g); count += found.length; plain(found, file); }
   for (const file of files('src', /\.mjs$/)) { const found = messages(read(file), /\bnotify(?:Person|Windows)?\(/g); count += found.length; plain(found, file); }
-  for (const file of ['scripts/desktop/InboxPilot.cs', 'scripts/installer/Setup.cs']) { const found = messages(read(file), /\bMessageWindow\.(?:Tell|Ask)\(|\bShowBalloonTip\(/g); count += found.length; plain(found, file); }
+  for (const file of files('src', /\.mjs$/)) { const found = messages(read(file), /\bthis\.tell\(/g); count += found.length; plain(found, file); }
+  for (const file of ['scripts/desktop/InboxPilot.cs', 'scripts/installer/Setup.cs']) { const found = messages(read(file), /\bMessageWindow\.(?:Tell|Ask)\(|\bShowBalloonTip\(|\bdone\(/g); count += found.length; plain(found, file); }
   assert.ok(count > 40, `${count} messages read`);
 });
 
@@ -56,7 +57,7 @@ test('the page itself is in plain words', () => {
 
 test('the browser’s own pop-ups, which show an address, are never used', () => {
   for (const file of files('public', /\.(?:js|html)$/)) assert.doesNotMatch(read(file), /(?<![\w.$])(?:window\.)?(?:alert|confirm|prompt)\(/, file);
-  for (const file of ['scripts/desktop/InboxPilot.cs', 'scripts/installer/Setup.cs']) assert.doesNotMatch(read(file), /\bMessageBox\.Show\(/, file);
+  for (const file of ['scripts/desktop/InboxPilot.cs', 'scripts/desktop/NoticeWindow.cs', 'scripts/installer/Setup.cs']) assert.doesNotMatch(read(file), /\bMessageBox\.Show\(/, file);
 });
 
 test('a message that still carries a technical detail is replaced before it is shown', async () => {

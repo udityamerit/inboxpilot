@@ -5,7 +5,11 @@ const desktopHost = window.chrome?.webview || null;
 // Asks the desktop window to come to the front, for example once Google sign-in in the browser has finished.
 function bringAppToFront() { try { desktopHost?.postMessage('focus'); } catch { /* Not in the desktop app. */ } }
 // The desktop app says "activated" when it is opened again (from the Start menu, or the browser after sign-in).
-desktopHost?.addEventListener('message', event => { if (event.data === 'activated') document.dispatchEvent(new Event('app-activated')); });
+desktopHost?.addEventListener('message', event => {
+  if (event.data === 'activated') document.dispatchEvent(new Event('app-activated'));
+  // Opened from a notice about one application.
+  else if (/^application:[0-9a-f-]{36}$/.test(event.data)) document.dispatchEvent(new CustomEvent('open-application', { detail: event.data.slice(12) }));
+});
 let preferred = '';
 try { preferred = localStorage.getItem('ollama-mail-model') || ''; } catch { /* Private browsing may disable storage. */ }
 const tasks = { summarize: 'Summarize email', extract: 'Extract job details', draft: 'Draft a reply' };

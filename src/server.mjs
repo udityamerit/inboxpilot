@@ -105,6 +105,13 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
+  const lockSoon = () => {
+    if (!lock || lock.locked || lock.protection !== 'passphrase') return false;
+    const until = Date.now() + 15 * 60_000;
+    const attempt = () => { if (!lock.locked && Date.now() < until) lock.lock().catch(error => { if (error.code === 'BUSY') setTimeout(attempt, 1000).unref(); }); };
+    setTimeout(attempt, 300).unref();
+    return true;
+  };
   const server = http.createServer(async (req, res) => {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const localhostOrigin = `http://localhost:${server.address().port}`;
@@ -170,12 +177,17 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         return json(200, await updates.requestInstall());
       }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
-      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style)(?:\/|$)/.test(url.pathname)) {
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume'].includes(url.pathname)?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
         const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
         active++;
-        try{return json(200,await automationApi(url.pathname,input,automation));}finally{active--;if(usesModel){busy=false;automation.modelBusy=false;}}
+        try {
+          const result=await automationApi(url.pathname,input,automation);
+          // Emergency stop also locks your data, as soon as this answer and a scan's current step are finished.
+          if(url.pathname==='/api/sending/stop')result.locking=lockSoon();
+          return json(200,result);
+        }finally{active--;if(usesModel){busy=false;automation.modelBusy=false;}}
       }
       if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
       if (req.method === 'POST' && ['/api/run', '/api/download', '/api/model/check'].includes(url.pathname)) {
@@ -262,7 +274,8 @@ const sendSessionToDesktop = secret => process.stdout.write(`session:${secret}\n
 // Words for the person, handed to the desktop app: a notice it shows as a Windows notification with InboxPilot's own name
 // and icon, and the reason InboxPilot could not start.
 const words = value => Buffer.from(String(value), 'utf8').toString('base64');
-const notifyDesktop = async (title, body) => { process.stdout.write(`notice:${words(title)}:${words(body)}\n`); };
+// About an application, the notice also carries its id and whether it can still be cancelled.
+const notifyDesktop = async (title, body, { draftId = '', cancel = false } = {}) => { process.stdout.write(`notice:${words(title)}:${words(body)}${draftId ? `:${draftId}:${cancel ? 'cancel' : 'open'}` : ''}\n`); };
 const problemToDesktop = message => process.stdout.write(`problem:${words(message)}\n`);
 const showLink = link => process.stdout.write(`Open InboxPilot: ${link}\n(The link works once, within 2 minutes. Run the same command again for a new one.)\n`);
 
@@ -309,7 +322,14 @@ async function main() {
       const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
       try {
         const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud }), google = new GoogleClient(store);
-        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyPerson });
+        // What stops automatic sending: a connection to a site InboxPilot does not use, or an audit log that does not add up.
+        const security = accepted => {
+          const blocked = egress.entries.findLast(entry => entry.blocked), site = blocked && { code: `site:${blocked.at}`, reason: `InboxPilot stopped a connection to ${blocked.host}, a site it does not use. Look at Network activity under Model & setup, then resume.` };
+          if (site && !accepted.includes(site.code)) return site;
+          const log = store.auditLog.verify(), broken = !log.ok && { code: `log:${log.brokenAt}`, reason: 'Entries in the record of what InboxPilot did were changed or removed by something else. Look at Data protection under Model & setup, then resume.' };
+          return broken && !accepted.includes(broken.code) ? broken : null;
+        };
+        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyPerson, security });
         await automation.initialize();
         automation.start();
         const jobs = backgroundJobs({ store, google });

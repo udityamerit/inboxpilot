@@ -2,6 +2,8 @@
 // Placement offices and recruiters lay posts out in a handful of ways; code reads those exactly, so the model only has to
 // judge fit and skills, and a company or role is never invented. Anything code does not recognise is left to the model.
 
+import { companyName, roleName } from './names.mjs';
+
 const clean = value => String(value || '').replace(/\s+/g, ' ').replace(/^[\s"'“”‘’*•·\-–—:!]+|[\s"'“”‘’*•·.,;:!\-–—]+$/g, '').trim();
 const plausible = value => value.length >= 2 && value.length <= 90 && /\p{L}/u.test(value) && !/@|https?:\/\//i.test(value);
 const LEAD = '(?:^|\\n)[ \\t]*(?:\\(?\\d{1,2}[.)]|[*•·\\-–]|opening\\s+\\d+[:.]?)?[ \\t]*';
@@ -77,7 +79,7 @@ export function asksByEmail(text, email) {
 }
 export function postFields(text) {
   const source = String(text || '').replace(/\r/g, '');
-  let company = clean(labelled(source, 'company')), role = clean(labelled(source, 'role'));
+  let company = companyName(clean(labelled(source, 'company'))), role = roleName(clean(labelled(source, 'role')));
   const eligibility = clean(labelled(source, 'eligibility')).slice(0, 200);
   const first = (pattern, pick) => { const match = source.match(pattern); return match ? pick(match) : null; };
   const forms = [
@@ -92,7 +94,8 @@ export function postFields(text) {
     if (company && role) break;
     const found = form();
     if (!found) continue;
-    const [c, r] = [clean(found.company), clean(found.role)];
+    // A slogan ("We're Hiring") or praise ("talented") is neither a company nor a role.
+    const [c, r] = [companyName(clean(found.company)), roleName(clean(found.role))];
     if (!plausible(c) || !plausible(r)) continue;
     // A label word on its own ("Company", "Role") is a header row, not a post.
     if (/^(?:company|organi[sz]ation|employer|role|position|designation|s\.?\s?no\.?)$/i.test(c) || /^(?:role|position|designation|company)$/i.test(r)) continue;

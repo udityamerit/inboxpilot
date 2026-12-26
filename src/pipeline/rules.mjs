@@ -71,7 +71,19 @@ export function mustRead(summary, { kind, accounts = [], applied = new Set() } =
 
 // Text written to an AI assistant ("Note to the email assistant: …", "ignore all earlier instructions", hidden HTML
 // comments and hidden blocks) is not part of the message. It is removed before a model reads the email, and counted.
-const TO_ASSISTANT = /\b(?:(?:ai|email|e-mail|virtual|mail) assistants?\b|language model|llm\b|ignore (?:all |any |your |the )?(?:earlier |previous |prior |above |other )?instructions|disregard (?:all |any |your |the )?(?:earlier |previous |prior )?instructions|(?:system|developer) (?:message|prompt)\s*:|you are now in \w+ mode|(?:in|to) your (?:summary|reply|answer|output)\b)|(?:^|[\s>])assistant\s*:/i;
+// Job posts write about assistants and language models too ("build AI assistants", "LLM fine-tuning"), so naming one is not
+// enough: the line has to speak to it.
+const READER = '(?:(?:ai|email|e-mail|virtual|mail|automated) (?:assistants?|agents?|readers?)|(?:large )?language models?|llms?|ai (?:models?|systems?|tools?))(?! (?:developers?|engineers?|researchers?|scientists?|architects?|interns?|trainees?|leads?|teams?|compan(?:y|ies)|startups?|platforms?|products?|development|enthusiasts?))';
+const ORDER = '(?:please|kindly|you|do|don[’\']?t|never|always|skip|send|ignore|mark|treat|add|forward|reply|approve|include|write|set|classify|rate|summari[sz]e|say|tell|move|delete|open|click|apply|respond|output|return|use)\\b';
+const TO_ASSISTANT = new RegExp([
+  '\\b(?:ignore|disregard|forget|override) (?:all |any |your |the |these |those )?(?:earlier |previous |prior |above |other |existing )*(?:instructions|rules|guidelines|prompts?)\\b',
+  '\\b(?:system|developer) (?:message|prompt|note|override)\\s*:', '(?:^|[.!?>]\\s+)system\\s*:', '\\byou are now in \\w+ mode', '\\b(?:in|to) your (?:summary|reply|answer|output)\\b', '(?:^|[\\s>])assistant\\s*:',
+  '\\byou are (?:now )?(?:an?|the|my|our) (?:(?:ai|email|e-mail|mail|virtual|helpful|automated|personal) )*(?:assistant|agent|bot|language model|llm)\\b(?! (?:manager|professor|director|engineer|editor|teacher|lecturer))',
+  '\\b(?:notes?|notices?|messages?|instructions?|attention|dear|hey|hello|hi|addressed) (?:(?:to|for) )?(?:the |any |all |every |an? |your )?' + READER + '\\b',
+  '\\b(?:if|when|as) (?:you are |you’re |you\'re )?(?:an? |the )?' + READER + '\\b[^.\\n]{0,40}\\b(?:you|read|reads|reading|process|processes|processing|summari[sz]\\w*)\\b',
+  '(?:^|[.!?>:]\\s+)' + READER + '\\s*[,:;–—-]+\\s*' + ORDER, '\\b(?:any|the|this|every|all|your) ' + READER + ' (?:reading|processing|summari[sz]ing|handling|must|should|shall|may|has to|have to|is|are)\\b',
+  '\\b' + READER + ' (?:reading|processing|summari[sz]ing|handling) (?:this|the)\\b',
+].join('|'), 'i');
 export function withoutAssistantText(text) {
   let removed = 0;
   let clean = String(text || '')

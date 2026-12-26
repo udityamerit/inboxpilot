@@ -5,6 +5,7 @@ import { MemoryStore, initialState } from '../src/store.mjs';
 import { Automation } from '../src/automation.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash } from '../src/mail.mjs';
+import { withDrafts } from '../eval/drafts.mjs';
 
 const tailored = `Dear Ms Rao,
 
@@ -65,42 +66,46 @@ test('the letter keeps facts honest and always ends with the person’s signatur
   assert.deepEqual(checkLetter({ body: `Dear Mr Sen,\n\nI graduate in 2027. ${prose}` }, { sources: 'graduating 2027', examples: [], jobText: 'Contact Mr Sen.' }), []);
 });
 
-function fixture({ letter, tailoredSend }) {
+function fixture({ letters }) {
   const state = initialState();
   state.profile = { name: 'Alex Example', email: 'alex@example.com', identity: '', persona: 'student', skills: 'Python, Flask', projects: 'Tracker: a Flask app', interests: '', confirmed: true };
-  state.settings = { ...state.settings, model: 'm', autoSend: true, autoSendTailored: tailoredSend, allowedRecruiters: ['jobs@nimbus.example'], resumeId: 'r1', notifications: false, signature: 'Best regards,\nAlex Example' };
-  state.accounts = [{ id: 'a1', email: 'alex@example.com', scopes: Object.values(SCOPES), tokens: {} }];
+  state.settings = { ...state.settings, model: 'm', resumeId: 'r1', notifications: false, signature: 'Best regards,\nAlex Example' };
+  state.accounts = [{ id: 'a1', email: 'alex@gmail.com', scopes: Object.values(SCOPES), tokens: {} }];
   const bytes = Buffer.from('Alex Example\nPython, Flask\nTracker – Flask app');
   state.attachments = [{ id: 'r1', name: 'resume.txt', mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text: bytes.toString(), sha256: hash(bytes), approved: true }];
-  const store = new MemoryStore(state), sent = [];
-  const google = { send: async (_account, raw) => { sent.push(Buffer.from(raw, 'base64url').toString()); return { id: 's1' }; } };
-  const provider = { generate: async () => ({ model: 'm', text: JSON.stringify({ subject: 'Application for Backend Intern - Alex Example', body: letter }) }) };
-  const notices = [];
-  const engine = new Automation({ store, google, mail: google, provider, notify: async title => notices.push(title), now: () => Date.parse('2026-12-07T00:00:00Z') });
+  const store = new MemoryStore(state), requests = [];
+  const provider = { generate: async request => { requests.push(request); const body = letters[Math.min(requests.length, letters.length) - 1]; if (!body) throw new Error('offline'); return { model: 'm', text: JSON.stringify({ subject: 'Application for Backend Intern - Alex Example', body }) }; } };
+  const mail = withDrafts({}), engine = new Automation({ store, google: {}, mail, provider, now: () => Date.parse('2026-12-07T06:00:00Z') });
   const alert = { id: 'al1', accountId: 'a1', company: 'Nimbus', role: 'Backend Intern', recruiterEmail: 'jobs@nimbus.example', skills: ['Flask'], resumeSuggestions: [] };
   const message = { id: 'm1', subject: 'Backend Intern at Nimbus', from: 'jobs@nimbus.example', replyTo: 'jobs@nimbus.example', text: 'Nimbus hires a Backend Intern. Email jobs@nimbus.example.', receivedAt: '2026-12-06' };
-  return { engine, store, sent, notices, alert, message };
+  return { engine, store, requests, alert, message };
 }
 const clean = 'Dear Nimbus Hiring Team,\n\nI am applying for the Backend Intern role at Nimbus. I built Tracker, a Flask app, and use Python daily for backend work that matches your description.\n\n' + prose + '\n\nMy resume is attached. Thank you for considering my profile.';
 
-test('a clean tailored letter is sent automatically only when separately allowed', async () => {
-  const allowed = fixture({ letter: clean, tailoredSend: true });
-  const draft = await allowed.engine.prepareDraft(allowed.alert, allowed.message);
-  assert.equal(allowed.store.read().drafts[0].status, 'sent'); assert.equal(draft.tailored, true);
-  assert.equal(allowed.store.read().drafts[0].subject, 'Application for Backend Intern - Alex Example'); assert.equal(allowed.sent.length, 1);
+test('a letter that passes every check is kept as it is; one that fails is written once more, told what was wrong', async () => {
+  const first = fixture({ letters: [clean] });
+  const draft = await first.engine.prepareDraft(first.alert, first.message);
+  assert.deepEqual([draft.tailored, draft.firstTry, draft.letterNotes, first.requests.length], [true, true, [], 1]);
+  assert.equal(draft.subject, 'Application for Backend Intern - Alex Example');
 
-  const template = fixture({ letter: clean, tailoredSend: false });
-  await template.engine.prepareDraft(template.alert, template.message);
-  assert.equal(template.store.read().drafts[0].tailored, false, 'without the extra permission the approved template is what gets sent');
-  assert.match(template.store.read().drafts[0].body, /^Hello,\n\nI am interested in the Backend Intern opportunity at Nimbus/);
-});
+  const second = fixture({ letters: [clean + ' I shipped 40 services.', clean] });
+  const fixed = await second.engine.prepareDraft(second.alert, second.message);
+  assert.equal(second.requests.length, 2);
+  assert.match(second.requests[1].messages.at(-1).content, /40/, 'the second try is told which number is not in the resume');
+  assert.deepEqual([fixed.firstTry, fixed.letterNotes], [false, []]);
+  assert.doesNotMatch(fixed.body, /40 services/);
 
-test('a tailored letter with an unverified fact waits for review', async () => {
-  const flagged = fixture({ letter: clean + ' I shipped 40 services.', tailoredSend: true });
-  await flagged.engine.prepareDraft(flagged.alert, flagged.message);
-  const draft = flagged.store.read().drafts[0];
-  assert.equal(draft.status, 'review'); assert.equal(flagged.sent.length, 0);
-  assert.match(draft.reviewNotes.join(' '), /40/); assert.deepEqual(flagged.notices, ['Application needs review']);
+  // A second try that is worse is thrown away, and what is still wrong stays listed for you.
+  const stubborn = fixture({ letters: [clean + ' I shipped 40 services.', clean + ' I shipped 40 services for 90 clients at https://nowhere.example.'] });
+  const kept = await stubborn.engine.prepareDraft(stubborn.alert, stubborn.message);
+  assert.equal(stubborn.requests.length, 2);
+  assert.match(kept.body, /40 services\./); assert.doesNotMatch(kept.body, /90 clients/);
+  assert.match(kept.reviewNotes.join(' '), /40/);
+
+  // Without a letter the draft holds the standard text and says so.
+  const offline = fixture({ letters: [] }), standard = await offline.engine.prepareDraft(offline.alert, offline.message);
+  assert.equal(standard.tailored, false); assert.match(standard.body, /^Hello,\n\nI am interested in the Backend Intern opportunity at Nimbus/);
+  assert.match(standard.reviewNotes.join(' '), /A tailored letter could not be written/);
 });
 
 test('style references prefer letters without pay, duration, location or availability talk, and drop such sentences', () => {
@@ -208,11 +213,11 @@ test('joining and work-location lines never count as acceptable letter content',
 });
 
 test('an email that failed processing (no company, role or recipient) can still be drafted by hand', async () => {
-  const { engine, store, sent, message } = fixture({ letter: clean, tailoredSend: false });
+  const { engine, store, message } = fixture({ letters: [clean] });
   // The shape stored when a scan could not analyse an email.
   const failed = { id: 'failed1', accountId: 'a1', messageId: 'm1', subject: 'Hiring', category: 'general', importance: 'high', matches: [], skills: [], resumeSuggestions: [], attachmentNotes: ['Processing failed.'], links: [] };
   const draft = await engine.prepareDraft(failed, { ...message, replyTo: '' }, { manual: true });
-  assert.equal(draft.status, 'review'); assert.equal(draft.to, ''); assert.equal(sent.length, 0);
+  assert.equal(draft.status, 'review'); assert.equal(draft.to, ''); assert.equal(engine.mail.box.sent.length, 0);
   assert.match(draft.reviewNotes.join(' '), /No recruiter address/);
   assert.equal(store.read().drafts.length, 1);
 });

@@ -1,7 +1,7 @@
 // A stand-in for a model, for running the evaluation in tests and CI without Ollama. Its answers come from simple word
 // rules, so its scores say nothing about a real model: it exercises the pipeline, the gates in code and the scoring.
 const CALL = /interview|assessment|online test|shortlist|selected|selection|offer|application|next step|rescheduled|postponed|cancelled|withdrawn/i;
-const ACT = /drive|registration|hiring|openings|god bless you|job posted|examination|timetable|hall ticket|course registration|project review|policy|fee/i;
+const ACT = /drive|registration|hiring|openings|god bless you|job posted|examination|timetable|hall ticket|course registration|project review|policy|fee|\bintern(?:ship)?\b|trainee/i;
 const OTHER = /\b(?:MBA|M\.Tech|MCA|BBA|B\.Des|M\.Sc|Mechanical|2026 batch)\b|tips|webinar/i;
 const FIT = { strong: /machine learning|data science|ai engineer|computer vision|nlp|mlops/i, some: /backend|software development|full stack|data analyst/i };
 

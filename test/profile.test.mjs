@@ -333,22 +333,24 @@ import { Automation } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash } from '../src/mail.mjs';
+import { withDrafts } from '../eval/drafts.mjs';
 
 const now = Date.parse('2026-12-06T02:00:00Z');
 function scanFixture({ text, analysis, auto = false, hub = {} }) {
   const state = initialState();
   state.profile = { name: 'Asha Verma', email: 'asha.verma.synthetic@gmail.com', identity: '', persona: 'student', skills: 'Python, PyTorch, FastAPI', projects: 'ResumeLens: transformer resume parser.', interests: 'NLP engineer', confirmed: true,
     hub: { academics: { degree: 'B.Tech', branch: 'Computer Science and Engineering', graduationYear: '2027', cgpa: '8.1', cgpaScale: '10', class10: '88', class12: '84', backlogs: '0' }, preferences: { minFit: 75 }, ...hub } };
-  state.settings = { ...state.settings, scanMode: 'all', enabled: true, model: 'custom:local', autoSend: auto, allowedRecruiters: auto ? ['hr@contoso.example'] : [], resumeId: 'r1', notifications: false };
+  state.settings = { ...state.settings, scanMode: 'all', enabled: true, model: 'custom:local', applications: auto ? 'automatic' : 'manual', undoMinutes: 0, resumeId: 'r1', notifications: false };
   state.accounts = [{ id: 'a1', email: 'asha.verma.synthetic@gmail.com', enabled: true, scopes: Object.values(SCOPES), tokens: { access_token: 'secret', refresh_token: 'refresh', expiresAt: now + 99999999 } }];
   const bytes = Buffer.from('Asha Verma\nPython, PyTorch, FastAPI\nResumeLens');
   state.attachments = [{ id: 'r1', name: 'resume.txt', mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text: bytes.toString(), sha256: hash(bytes), approved: true, tags: '' }];
   const message = { id: 'm1', threadId: 't1', subject: `${analysis.role} at Contoso`, from: 'hr@contoso.example', replyTo: 'hr@contoso.example', messageId: '<m1@contoso.example>', text, receivedAt: new Date(now).toISOString(), attachments: [], calendars: [] };
-  const store = new MemoryStore(state), calls = { send: 0 };
-  const google = { listMessages: async () => ({ messages: [{ id: 'm1' }] }), messageSummary: async (_a, id) => ({ id, from: message.from, subject: message.subject, snippet: text.slice(0, 200), labels: ['INBOX'] }), message: async () => structuredClone(message), send: async () => { calls.send++; return { id: 'sent1' }; }, findSent: async () => ({ id: 'sent1' }), close() {} };
+  const store = new MemoryStore(state);
+  const google = { listMessages: async () => ({ messages: [{ id: 'm1' }] }), messageSummary: async (_a, id) => ({ id, from: message.from, subject: message.subject, snippet: text.slice(0, 200), labels: ['INBOX'] }), message: async () => structuredClone(message), close() {} };
+  withDrafts(google);
   const provider = { inspect: async () => ({ running: true, models: [] }), start: async () => ({}), embeddingModel: async () => null,
-    generate: async request => ({ text: JSON.stringify(request.schema.properties.category ? analysis : { subject: 'Application for the role', body: 'Dear Hiring Team,\n\nI am applying for this role. I built ResumeLens with PyTorch and FastAPI.\n\nRegards,\nAsha Verma', reviewNotes: [] }), model: 'custom:local', durationMs: 1 }) };
-  return { store, calls, engine: new Automation({ store, google, mail: google, provider, now: () => now }) };
+    generate: async request => ({ text: JSON.stringify(request.schema.properties.category ? analysis : { subject: 'Application for the role', body: 'Dear Hiring Team,\n\nI am applying for the NLP Engineer Intern role at Contoso. I built ResumeLens, a transformer resume parser, with PyTorch and FastAPI, and I use Python for this kind of work. The parser reads resumes in many layouts, finds the fields that matter and serves them through a small API that other programs can call, which taught me to test language models on untidy text and to keep the code around them simple.\n\nI would like to bring the same care to the language tools your team builds, from cleaning text and training models to serving them reliably. I enjoy measuring a change before I keep it, and I write down what I learn so that others can use it. My resume is attached. Thank you for considering my profile.\n\nRegards,\nAsha Verma', reviewNotes: [] }), model: 'custom:local', durationMs: 1 }) };
+  return { store, sent: google.box.sent, engine: new Automation({ store, google, mail: google, provider, now: () => now }) };
 }
 const job = { category: 'job', importance: 'high', summary: 'Contoso is hiring an NLP Engineer Intern.', company: 'Contoso', role: 'NLP Engineer Intern', recruiterEmail: 'hr@contoso.example', skills: ['Python', 'PyTorch'], resumeSuggestions: [] };
 
@@ -371,15 +373,15 @@ test('scan: an eligible job is drafted with its fit; a fit below your minimum ho
   // The same job when it asks for skills you lack: partial fit, below a minimum of 75, so the automatic send waits.
   const partial = { ...job, importance: 'normal', skills: ['Python', 'Kubernetes', 'Go', 'Terraform'] };
   const held = scanFixture({ auto: true, analysis: partial, text: 'Contoso is hiring an NLP Engineer Intern. Python, Kubernetes, Go and Terraform required. Send your resume to hr@contoso.example.' });
-  await held.engine.scan('a1');
+  await held.engine.scan('a1'); await held.engine.outbox.deliver();
   const draft = held.store.read().drafts[0];
-  assert.equal(held.calls.send, 0);
+  assert.equal(held.sent.length, 0);
   assert.equal(draft.status, 'review');
-  assert.ok(draft.reviewNotes.some(line => /below your minimum of 75/.test(line)), draft.reviewNotes.join('\n'));
-  // With the minimum lowered in Profile, the same job is sent as before.
+  assert.ok(draft.held.some(line => /below your minimum of 75/.test(line)), draft.held.join('\n'));
+  // With the minimum lowered in Profile, the same job goes out.
   const sent = scanFixture({ auto: true, analysis: partial, hub: { preferences: { minFit: 40 } }, text: 'Contoso is hiring an NLP Engineer Intern. Python, Kubernetes, Go and Terraform required. Send your resume to hr@contoso.example.' });
-  await sent.engine.scan('a1');
-  assert.equal(sent.calls.send, 1);
+  await sent.engine.scan('a1'); await sent.engine.outbox.deliver();
+  assert.equal(sent.sent.length, 1, sent.store.read().drafts[0].held.join('\n'));
 });
 
 test('profile routes: import, review, apply, edit the hub and read it back through the app state', async () => {

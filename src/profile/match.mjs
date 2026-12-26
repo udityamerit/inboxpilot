@@ -1,5 +1,6 @@
 import { hubOf, skillList } from './hub.mjs';
 import { splitTop } from './markdown.mjs';
+import { sameCompany } from '../pipeline/link.mjs';
 
 // Matching: eligibility is plain code (cut-offs against your academics); fit combines the model's judgement of the post
 // with code's measures (skills covered, closeness to your own work, target roles) and names the projects closest to the
@@ -165,6 +166,18 @@ export function roleMatch(role, profile) {
   return best;
 }
 
+const LEVEL_WORDS = new Set(['intern', 'internship', 'trainee', 'junior', 'graduate', 'fresher', 'role', 'position', 'opening', 'the', 'a', 'an', 'for', 'of', 'in', 'and', 'summer', 'winter']);
+// Do two titles name the same role? "ML Intern" and "Machine Learning Intern" do; so do "Data Analyst" and "Data Analyst
+// (Python)". When one says less than the other they count as the same, because this guards against applying twice.
+export function sameRole(a, b) {
+  if (!tidySkill(a) || !tidySkill(b)) return false;
+  const terms = value => new Set(tidySkill(value).split(/[\s/.-]+/).filter(word => word && !LEVEL_WORDS.has(word)).flatMap(word => (canonicalMap.get(word) || word).split(' ')));
+  const [x, y] = [terms(a), terms(b)];
+  if (!x.size || !y.size) return !x.size && !y.size;
+  const [few, many] = x.size <= y.size ? [x, y] : [y, x];
+  return [...few].every(word => many.has(word));
+}
+
 const LEVEL = score => score >= 75 ? 'strong' : score >= 50 ? 'partial' : 'low';
 const BAND = { strong: [70, 100], some: [45, 80], none: [0, 45] };
 // The fit score from 0 to 100. With the model's judgement (strong, some or none), the score stays in that judgement's
@@ -176,6 +189,18 @@ export function fitScore({ label = '', coverage = null, closeness = null, role =
   let score = band ? band[0] + raw * (band[1] - band[0]) : raw * 100;
   if (!band && importance === 'low') score = Math.min(score, 45);
   return Math.round(Math.max(0, Math.min(100, score)));
+}
+
+// What in your preferences speaks against a job, in words, or '': a company you skip, or a kind of job you do not look for.
+// `kind` is what the post says it is (application-writer.mjs jobKind); a post that does not say is never ruled out by it.
+export function preferenceConflict({ company = '', kind = '' }, profile) {
+  const { skipCompanies, jobTypes } = hubOf(profile).preferences;
+  if (company && skipCompanies.some(name => sameCompany(name, company))) return `${company} is on your list of companies to skip`;
+  if (jobTypes.length === 1) {
+    if (jobTypes[0] === 'Internship' && kind === 'full-time job') return 'it is a full-time job, and your profile looks for internships';
+    if (jobTypes[0] === 'Full-time' && kind === 'internship') return 'it is an internship, and your profile looks for full-time jobs';
+  }
+  return '';
 }
 
 // The projects and experience closest to the job, from the knowledge search, kept only when they are in your profile.

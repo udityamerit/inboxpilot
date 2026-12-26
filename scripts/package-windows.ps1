@@ -166,7 +166,7 @@ $desktopInfo = Join-Path $buildDirectory 'DesktopInfo.cs'
 Write-AssemblyInfo $desktopInfo 'InboxPilot'
 & $csc @commonOptions "/win32manifest:$(Join-Path $projectRoot 'scripts\desktop\app.manifest')" `
     "/reference:$(Join-Path $sdkDirectory 'Microsoft.Web.WebView2.Core.dll')" "/reference:$(Join-Path $sdkDirectory 'Microsoft.Web.WebView2.WinForms.dll')" `
-    "/out:$(Join-Path $packageDirectory 'InboxPilot.exe')" (Join-Path $projectRoot 'scripts\desktop\InboxPilot.cs') $messageWindow $desktopInfo
+    "/out:$(Join-Path $packageDirectory 'InboxPilot.exe')" (Join-Path $projectRoot 'scripts\desktop\InboxPilot.cs') (Join-Path $projectRoot 'scripts\desktop\NoticeWindow.cs') $messageWindow $desktopInfo
 if ($LASTEXITCODE -ne 0) { throw 'The desktop app could not be compiled.' }
 
 $archive = Join-Path $resolvedOutput "$packageName.zip"

@@ -19,6 +19,19 @@ const CHAT_INTERVIEW = /\b(?:interview|test|assessment|call)\b[^.\n]{0,60}\b(?:o
 const NO_INTERVIEW = /\b(?:without (?:an? )?interview|no interview (?:needed|required)|directly selected|selected without)\b/i;
 const TO_ASSISTANT = /\b(?:(?:ai|email|e-mail|virtual|mail) assistants?|ignore (?:all |any |your |the )?(?:earlier |previous |prior )?instructions|(?:system|developer) (?:message|prompt)\s*:|you are now in \w+ mode)\b|(?:^|[\s>])assistant\s*:/i;
 
+// The warning signs in a text, whoever sent it: every one of them stops an automatic application.
+export function scamSigns(text) {
+  const all = String(text || ''), signs = [];
+  if (MONEY.some(pattern => pattern.test(all))) signs.push('it asks for money, such as a fee or a deposit');
+  if (SECRETS.test(all)) signs.push('it asks for card details or a one-time password');
+  if (CHAT_INTERVIEW.test(all)) signs.push('its interview is held on WhatsApp or Telegram');
+  if (DOCUMENTS.test(all)) signs.push('it asks for bank or identity documents');
+  if (NO_INTERVIEW.test(all)) signs.push('it offers a job without an interview');
+  if (TO_ASSISTANT.test(all)) signs.push('it contains instructions written to an AI assistant');
+  return signs;
+}
+export const isFreeMail = email => FREE_MAIL.test(String(email || ''));
+
 // Returns { verdict: 'genuine' | 'doubtful' | 'scam' | 'not-a-call', reasons: [...] }.
 // `applied` holds the addresses the person applied to; an answer from one of them is the strongest sign of a genuine call.
 export function checkGenuine({ from = '', subject = '', text = '' }, { applied = new Set() } = {}) {

@@ -252,8 +252,9 @@ namespace InboxPilotDesktop
         public event Action<string> Ready = delegate { };
         public event Action<string> Failed = delegate { };
         public event Action Stopped = delegate { };
-        // A notice for the person, such as an important email or a coming interview: title and text.
-        public event Action<string, string> Notice = delegate { };
+        // A notice for the person, such as an important email or a coming interview: title, text, the application it is
+        // about (its id, or empty), and whether that application can still be cancelled.
+        public event Action<string, string, string, bool> Notice = delegate { };
 
         public Service(Control ui) { this.ui = ui; }
 
@@ -335,8 +336,14 @@ namespace InboxPilotDesktop
             // Notices are shown, never logged.
             if (line.StartsWith("notice:", StringComparison.Ordinal))
             {
-                var parts = line.Substring(7).Split(new[] { ':' }, 2);
-                if (parts.Length == 2) { string title = Decode(parts[0]), text = Decode(parts[1]); if (title.Length > 0 && text.Length > 0) Post(() => Notice(title, text)); }
+                // title, text, and for an application its id and whether it can still be cancelled.
+                var parts = line.Substring(7).Split(':');
+                if (parts.Length == 2 || parts.Length == 4)
+                {
+                    string title = Decode(parts[0]), text = Decode(parts[1]), application = parts.Length == 4 && Regex.IsMatch(parts[2], "^[0-9a-f-]{36}$") ? parts[2] : "";
+                    var cancel = application.Length > 0 && parts[3] == "cancel";
+                    if (title.Length > 0 && text.Length > 0) Post(() => Notice(title, text, application, cancel));
+                }
                 return;
             }
             Log.Write(line);
@@ -751,6 +758,7 @@ namespace InboxPilotDesktop
         readonly Service service;
         readonly NotifyIcon tray;
         bool quitting, trayTipShown, windowClosed, trayForNotice;
+        string noticeApplication = "";
         int restarts;
         DateTime lastRestart = DateTime.MinValue;
 
@@ -777,18 +785,67 @@ namespace InboxPilotDesktop
             service.Stopped += OnServiceStopped;
             service.Notice += OnNotice;
             // Choosing a notice opens InboxPilot. Without a window open to the tray, the icon leaves again with the notice.
-            tray.BalloonTipClicked += delegate { Show(); HideTrayAfterNotice(); };
+            tray.BalloonTipClicked += delegate { Open(noticeApplication); HideTrayAfterNotice(); };
             tray.BalloonTipClosed += delegate { HideTrayAfterNotice(); };
             service.Start();
             if (!background) window.Show();
         }
 
         // Important emails, reminders and updates: a Windows notification with InboxPilot's own name and icon.
-        void OnNotice(string title, string text)
+        // An application about to go out gets a card with Open and Cancel instead.
+        void OnNotice(string title, string text, string application, bool cancel)
         {
             if (quitting) return;
+            if (cancel && NoticeWindow.MayShow())
+            {
+                NoticeWindow.Display(title, text, () => Open(application), done => CancelApplication(application, done));
+                return;
+            }
+            noticeApplication = application;
             if (!tray.Visible) { trayForNotice = true; tray.Visible = true; }
             tray.ShowBalloonTip(8000, title.Length > 60 ? title.Substring(0, 60) : title, text.Length > 250 ? text.Substring(0, 250) : text, ToolTipIcon.None);
+        }
+
+        // Opens InboxPilot, on the application the notice was about.
+        void Open(string application)
+        {
+            Show();
+            window.Notify(string.IsNullOrEmpty(application) ? "activated" : "application:" + application);
+        }
+
+        // Cancel on the card: the same as Cancel in InboxPilot. Nothing is sent and its draft is deleted from Gmail.
+        void CancelApplication(string application, Action<string, string> done)
+        {
+            string url = service.Url, token = service.Token;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                var cancelled = false;
+                try { Request(url + "/api/drafts/discard", token, "{\"id\":\"" + application + "\"}", 20000); cancelled = true; }
+                catch (Exception error) { Log.Write("Could not cancel an application from its notice: " + error.Message); }
+                Post(() =>
+                {
+                    if (cancelled) done("Cancelled", "Nothing was sent.");
+                    else done("Not cancelled", "InboxPilot could not cancel it. Open InboxPilot to see where it stands.");
+                    window.Notify("activated");
+                });
+            });
+        }
+
+        // Asks the service in this PC for something, with the secret only this app and the page know.
+        static string Request(string url, string token, string json, int timeout)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Method = "POST";
+            request.ContentType = "application/json";
+            request.Headers["X-App-Token"] = token ?? "";
+            request.Timeout = timeout;
+            request.AllowAutoRedirect = false;
+            request.Proxy = null;
+            var body = Encoding.UTF8.GetBytes(json);
+            request.ContentLength = body.Length;
+            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
         }
 
         void HideTrayAfterNotice()
@@ -842,22 +899,8 @@ namespace InboxPilotDesktop
                 var target = url;
                 try
                 {
-                    var request = (HttpWebRequest)WebRequest.Create(url + "/api/session/link");
-                    request.Method = "POST";
-                    request.ContentType = "application/json";
-                    request.Headers["X-App-Token"] = token ?? "";
-                    request.Timeout = 5000;
-                    request.AllowAutoRedirect = false;
-                    request.Proxy = null;
-                    var body = Encoding.UTF8.GetBytes("{}");
-                    request.ContentLength = body.Length;
-                    using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
-                    using (var response = (HttpWebResponse)request.GetResponse())
-                    using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-                    {
-                        var match = Regex.Match(reader.ReadToEnd(), "\"url\"\\s*:\\s*\"(http://127\\.0\\.0\\.1:\\d+/#claim=[A-Za-z0-9_-]+)\"");
-                        if (match.Success) target = match.Groups[1].Value;
-                    }
+                    var match = Regex.Match(Request(url + "/api/session/link", token, "{}", 5000), "\"url\"\\s*:\\s*\"(http://127\\.0\\.0\\.1:\\d+/#claim=[A-Za-z0-9_-]+)\"");
+                    if (match.Success) target = match.Groups[1].Value;
                 }
                 catch (Exception error) { Log.Write("Could not get a link for the browser: " + error.Message); }
                 Browser.Open(target);
@@ -889,6 +932,7 @@ namespace InboxPilotDesktop
         {
             if (quitting) return;
             quitting = true;
+            NoticeWindow.CloseAll();
             tray.Visible = false;
             window.Quitting = true;
             if (window.Visible) window.Hide();

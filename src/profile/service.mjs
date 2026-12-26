@@ -276,6 +276,9 @@ export class ProfileService {
     return found.results.filter(close).map(result => letterPassage(result.chunk)).filter(passage => passage.body.split(/\s+/).length >= 15).map(passage => passage.text.slice(0, 900)).slice(0, 4);
   }
 
+  // Every passage of your own work a letter may draw on: what a letter you changed yourself is checked against.
+  ownWork(state = this.store.read()) { return (state.knowledge || []).filter(chunk => LETTER_USE.has(chunk.category)).map(chunk => letterPassage(chunk).text.slice(0, 900)).filter(Boolean); }
+
   // The approved resume closest to the job by meaning, or by the job's skills without an embedding model. Your default
   // resume wins a near tie.
   async chooseResume(files, job, preferred = '') {

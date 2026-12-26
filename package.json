@@ -1,6 +1,6 @@
 {
   "name": "inboxpilot-local",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Local email workspace powered by any installed Ollama text model",
@@ -14,7 +14,7 @@
     "test:live": "node scripts/smoke.mjs",
     "test:automation": "node scripts/automation-smoke.mjs",
     "eval": "node eval/run.mjs",
-    "check": "node --check src/server.mjs && node --check src/ollama.mjs && node --check src/workflows.mjs && node --check public/app.js && node --check public/automation-ui.js && node --check src/mail/gmail-rest.mjs && node --check src/automation.mjs && node --check src/ask.mjs && node --check public/ask-ui.js && node --check src/pipeline/copies.mjs && node --check src/pipeline/dates.mjs && node --check src/pipeline/genuine.mjs && node --check src/pipeline/link.mjs && node --check src/pipeline/model-queue.mjs && node --check src/pipeline/rules.mjs && node --check src/pipeline/structure.mjs && node --check src/profile/markdown.mjs && node --check src/profile/hub.mjs && node --check src/profile/importers.mjs && node --check src/profile/knowledge.mjs && node --check src/profile/match.mjs && node --check src/profile/roles.mjs && node --check src/profile/service.mjs && node --check src/download.mjs && node --check src/voice.mjs && node --check public/voice-ui.js && node --check public/voice-capture.js && node --check public/profile-ui.js"
+    "check": "node --check src/server.mjs && node --check src/ollama.mjs && node --check src/workflows.mjs && node --check public/app.js && node --check public/automation-ui.js && node --check src/mail/gmail-rest.mjs && node --check src/automation.mjs && node --check src/ask.mjs && node --check public/ask-ui.js && node --check src/agent/hours.mjs && node --check src/agent/outbox.mjs && node --check src/agent/policy.mjs && node --check src/agent/routing.mjs && node --check src/pipeline/copies.mjs && node --check src/pipeline/dates.mjs && node --check src/pipeline/genuine.mjs && node --check src/pipeline/link.mjs && node --check src/pipeline/model-queue.mjs && node --check src/pipeline/names.mjs && node --check src/pipeline/rules.mjs && node --check src/pipeline/senders.mjs && node --check src/pipeline/structure.mjs && node --check src/profile/markdown.mjs && node --check src/profile/hub.mjs && node --check src/profile/importers.mjs && node --check src/profile/knowledge.mjs && node --check src/profile/match.mjs && node --check src/profile/roles.mjs && node --check src/profile/service.mjs && node --check src/download.mjs && node --check src/voice.mjs && node --check public/voice-ui.js && node --check public/voice-capture.js && node --check public/profile-ui.js"
   },
   "dependencies": {
     "mammoth": "1.13.1",

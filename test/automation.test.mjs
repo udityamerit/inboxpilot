@@ -15,7 +15,7 @@ const message={id:'m1',threadId:'t1',subject:'Python Developer at Acme',from:'re
 const analysis={category:'job',importance:'high',summary:'Acme is hiring a Python Developer.',company:'Acme',role:'Python Developer',recruiterEmail:'recruiter@example.com',skills:['Python'],resumeSuggestions:['Highlight the existing Python project.']};
 function fixture({auto=false}={}) {
   const state=initialState();state.profile={name:'Alex Example',email:'alex@example.com',identity:'STU001',persona:'student',skills:'Python, SQL',projects:'Built a reporting tool.',interests:'Developer roles',confirmed:true};
-  state.settings={...state.settings,scanMode:'all',enabled:true,model:'custom:local',autoSend:auto,allowedRecruiters:auto?['recruiter@example.com']:[],resumeId:'r1',notifications:false};
+  state.settings={...state.settings,scanMode:'all',enabled:true,model:'custom:local',applications:auto?'automatic':'manual',resumeId:'r1',notifications:false};
   state.accounts=[{id:'a1',email:'alex@gmail.com',enabled:true,scopes:Object.values(SCOPES),tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}}];
   const bytes=Buffer.from('Alex Example\nPython, SQL\nBuilt a reporting tool.');
   state.attachments=[{id:'r1',name:'resume.txt',mimeType:'text/plain',data:bytes.toString('base64'),size:bytes.length,text:bytes.toString(),sha256:hash(bytes),approved:true,tags:'Python'}];
@@ -39,7 +39,7 @@ test('schedule uses local time, coalesces due slots and survives engine restart'
 });
 test('validates schedule, timezone and unattended send permissions',()=>{
   const settings=initialState().settings;
-  for(const input of [{times:['25:00']},{times:[]},{timezone:'Mars/Test'},{autoSend:true},{lookbackDays:999}])assert.throws(()=>validateSettings(input,settings));
+  for(const input of [{times:['25:00']},{times:[]},{timezone:'Mars/Test'},{applications:'always'},{undoMinutes:61},{dailyCap:0},{quietHours:{on:true,from:'25:00',to:'07:00'}},{blocked:['not an address']},{lookbackDays:999}])assert.throws(()=>validateSettings(input,settings));
   assert.deepEqual(validateSettings({times:['09:00','07:00','09:00']},settings).times,['07:00','09:00']);
   assert.deepEqual(validateSettings({times:['7:00',' 13:30']},settings).times,['07:00','13:30']);
   assert.throws(()=>validateSettings({lookbackDays:0},settings),/whole number of days from 1 to 90/);
@@ -49,9 +49,10 @@ test('the same message ID is isolated across connected accounts',async()=>{
   // Different emails that happen to share a Gmail message id in two accounts stay apart.
   await engine.scan('a1');engine.mail.message=async()=>({...structuredClone(message),text:message.text+' Second account copy with other details.'});await engine.scan('a2');assert.equal(store.read().alerts.length,2);assert.equal(store.read().drafts.length,2);
 });
-test('unapproved automatic recipients never send; approved rule sends once',async()=>{
-  const {engine,store,calls}=fixture({auto:true});await engine.scan('a1');await engine.scan('a1');assert.equal(calls.send,1);assert.equal(store.read().drafts[0].status,'sent');
-  const denied=fixture({auto:true});await denied.store.update(state=>{state.settings.allowedRecruiters=['someoneelse@example.com'];});await denied.engine.scan('a1');assert.equal(denied.calls.send,0);assert.equal(denied.store.read().drafts[0].status,'review');
+test('Automatic mode holds an application whose address does not belong to the company; the rest of the rules are in agent.test.mjs',async()=>{
+  const {engine,store,calls}=fixture({auto:true});await engine.scan('a1');await engine.scan('a1');await engine.outbox.deliver();
+  const draft=store.read().drafts[0];assert.equal(calls.send,0);assert.equal(store.read().drafts.length,1);assert.equal(draft.status,'review');
+  assert.ok(draft.held.some(why=>/recruiter@example\.com does not look like an address of Acme/.test(why)),draft.held.join('\n'));
 });
 test('job classification alone cannot authorize an application to a campus notice',async()=>{
   const {engine,google,calls,store}=fixture({auto:true});google.message=async()=>({...message,subject:'Campus placement test candidate list',text:'Please check your student ID in the candidate list: STU001'});
@@ -392,7 +393,7 @@ test('a placement office list of openings drafts posts that fit at least partly,
   assert.deepEqual(state.drafts.map(draft=>draft.to).sort(),['jobs.ml@orbit.example','talent@nimbus.example'],'a post that does not fit is not drafted');
   const draft=state.drafts.find(draft=>draft.to==='talent@nimbus.example');
   assert.deepEqual([draft.to,draft.accountId,draft.threadId,draft.alertId],['talent@nimbus.example','a1','',list.id],'sent from the personal account as a new thread');
-  assert.equal(draft.reviewNotes.some(note=>/Send permission/.test(note)),false);
+  assert.equal(draft.reviewNotes.some(note=>/allow drafts and sending/.test(note)),false);
   assert.deepEqual(calls.alertsAtLetter,[2,2],'the letters are written once both emails are on the brief');
   const letter=JSON.stringify(calls.letters.find(request=>/Nimbus/.test(JSON.stringify(request.messages))).messages);
   assert.match(letter,/Data Science Intern at Nimbus Analytics/);
@@ -409,7 +410,7 @@ test('an opening can be drafted by hand, and a university account never sends',a
   await assert.rejects(engine.sendDraft(stored.id,approvalHash(stored,store.read().attachments)),/personal Gmail, never from a university/);
   const alone=placementFixture();await alone.store.update(data=>{data.accounts=data.accounts.filter(account=>account.id==='u1');});
   await alone.engine.scan('u1');
-  assert.match(alone.store.read().drafts[0].reviewNotes.join(' '),/Connect your personal Gmail with Send permission/);
+  assert.match(alone.store.read().drafts[0].reviewNotes.join(' '),/Connect your personal Gmail and allow drafts and sending/);
 });
 test('your ID comes from the profile or from the register number in a university address',()=>{
   assert.deepEqual(yourIds({identity:'STU001'},[{email:'alex@gmail.com'},{email:'alex.23bcs10042@uni.ac.in'},{email:'dean@uni.ac.in'}]),['stu001','23bcs10042']);

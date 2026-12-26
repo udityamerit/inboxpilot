@@ -19,7 +19,9 @@ test('activity names the settings that decide what InboxPilot may do by itself, 
   await automationApi('/api/settings', { enabled: true, model: 'qwen3:8b' }, app);
   await automationApi('/api/settings', { scanMode: 'all', lookbackDays: 3 }, app);
   assert.deepEqual(activity(app), [['settings', 'Settings saved: scheduled scanning turned on and scanning model changed to qwen3:8b.']]);
-  assert.deepEqual(settingsChanges({ autoSend: false, allowedRecruiters: [] }, { autoSend: true, allowedRecruiters: ['hr@acme.example'] }), ['automatic sending turned on', 'approved recruiter addresses changed (1 now)']);
+  const quiet = { on: true, from: '23:00', to: '07:00' };
+  assert.deepEqual(settingsChanges({ applications: 'manual', onlyTo: [], quietHours: quiet, undoMinutes: 10 }, { applications: 'automatic', onlyTo: ['hr@acme.example'], quietHours: { ...quiet, on: false }, undoMinutes: 5 }),
+    ['applications set to Automatic', 'automatic applications limited to 1 address or company', 'time to cancel an application set to 5 minutes', 'quiet hours turned off']);
 });
 
 test('keys, OAuth clients and disconnected accounts are recorded without the secrets themselves', async () => {

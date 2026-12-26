@@ -12,7 +12,7 @@ test('OAuth uses state and PKCE, rejects wrong state, and saves only granted sco
     return json({emailAddress:'alex@example.com'});
   }});t.after(()=>google.close());
   const auth=new URL((await google.beginAuth({send:true})).url),redirect=auth.searchParams.get('redirect_uri');
-  assert.equal(auth.searchParams.get('code_challenge_method'),'S256');assert.match(auth.searchParams.get('scope'),/gmail.send/);
+  assert.equal(auth.searchParams.get('code_challenge_method'),'S256');assert.match(auth.searchParams.get('scope'),/gmail\.compose/);assert.doesNotMatch(auth.searchParams.get('scope'),/gmail\.(?:send|modify)|mail\.google\.com/);
   assert.equal((await fetch(redirect+'?state=wrong&code=code')).status,400);
   const result=await fetch(redirect+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:'code'}));assert.equal(result.status,200);
   assert.equal(createHash('sha256').update(exchanged.get('code_verifier')).digest('base64url'),auth.searchParams.get('code_challenge'));

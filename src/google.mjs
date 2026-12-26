@@ -6,6 +6,7 @@ import { listText, note } from './activity.mjs';
 import { clientOf, validClient } from './oauth-clients.mjs';
 import { queueRevoke } from './background.mjs';
 import { GMAIL } from './mail/gmail-rest.mjs';
+import { accountKind } from './pipeline/rules.mjs';
 
 // Signing in to Google and Google Calendar. Gmail itself is reached through a mail gateway (mail/gateway.mjs).
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -22,7 +23,9 @@ export function callbackPage({ ok, heading, detail, returnToApp }) {
     + 'p{margin:0 0 12px;color:#58707b}.bad{color:#9b2c2c}a{display:inline-block;margin-top:6px;padding:10px 17px;border-radius:7px;background:#173f50;color:#fff;font-weight:600;text-decoration:none}</style></head>'
     + `<body><main><h1${ok ? '' : ' class="bad"'}>${escapeHtml(heading)}</h1><p>${escapeHtml(detail)}</p><p>${next}</p>${back ? `<a href="${back}">Open InboxPilot</a>` : ''}</main></body></html>`;
 }
-export const SCOPES = { read: 'https://www.googleapis.com/auth/gmail.readonly', send: 'https://www.googleapis.com/auth/gmail.send', calendar: 'https://www.googleapis.com/auth/calendar.events' };
+// compose covers drafts and sending; `send` alone was asked for before 0.7 and still works for accounts that hold it. The
+// app never asks for gmail.modify or full access, so it cannot delete, move or forward your mail.
+export const SCOPES = { read: 'https://www.googleapis.com/auth/gmail.readonly', compose: 'https://www.googleapis.com/auth/gmail.compose', send: 'https://www.googleapis.com/auth/gmail.send', calendar: 'https://www.googleapis.com/auth/calendar.events' };
 
 // Google's reasons for refusing a sign-in that you can act on.
 const CONSENT_ERRORS = {
@@ -77,13 +80,15 @@ export class GoogleClient {
       return this.request(accountId, url, { method, body, retryAuth: false, allowedStatuses });
     }
     if (allowedStatuses.includes(response.status)) return { httpStatus: response.status };
-    if (!response.ok) throw new AppError(response.status === 401 ? 'AUTH_REVOKED' : response.status === 429 ? 'RATE_LIMIT' : 'GOOGLE_API', response.status === 401 ? 'Google ended InboxPilot’s access to this account. Choose Connect again under Accounts & schedules.' : response.status === 403 ? 'Google did not allow this. Choose Connect again under Accounts & schedules and tick every permission.' : response.status === 429 ? 'Google asked InboxPilot to slow down. It tries again by itself in a few minutes.' : 'Google could not do this right now. Try again in a few minutes.', response.status === 401 ? 401 : 502);
-    if (response.status === 204) return {};
+    if (!response.ok) throw Object.assign(new AppError(response.status === 401 ? 'AUTH_REVOKED' : response.status === 429 ? 'RATE_LIMIT' : 'GOOGLE_API', response.status === 401 ? 'Google ended InboxPilot’s access to this account. Choose Connect again under Accounts & schedules.' : response.status === 403 ? 'Google did not allow this. Choose Connect again under Accounts & schedules and tick every permission.' : response.status === 429 ? 'Google asked InboxPilot to slow down. It tries again by itself in a few minutes.' : 'Google could not do this right now. Try again in a few minutes.', response.status === 401 ? 401 : 502), { httpStatus: response.status });
+    // A deleted draft is answered with an empty page.
+    if (response.status === 204 || method === 'DELETE') return {};
     return response.json();
   }
   // Opens Google's sign-in. With `personal`, the account signs in with that Personal-mode client, which is saved with
   // the account once the sign-in succeeds. With `accountId`, that account signs in again with the client it already
-  // uses. Otherwise the shared Google app is used.
+  // uses. Otherwise the shared Google app is used. `send` asks for drafts and sending, which only a personal Gmail is
+  // ever asked for: a university or work account is read-only.
   async beginAuth({ calendar = false, send = false, returnToApp = false, accountId = '', personal = null } = {}) {
     const data = this.store.read();
     const existing = accountId ? data.accounts.find(account => account.id === accountId) : null;
@@ -99,7 +104,8 @@ export class GoogleClient {
     // A new attempt starts clean, so the app can tell this attempt's failure from an earlier one.
     this.lastAuthError = '';
     const state = randomBytes(32).toString('base64url'), verifier = randomBytes(48).toString('base64url');
-    const scopes = [SCOPES.read, ...(send ? [SCOPES.send] : []), ...(calendar ? [SCOPES.calendar] : [])];
+    const askToSend = send && (!existing || accountKind(existing.email) === 'personal');
+    const scopes = [SCOPES.read, ...(askToSend ? [SCOPES.compose] : []), ...(calendar ? [SCOPES.calendar] : [])];
     let used = false, timer, redirect;
     const callback = http.createServer(async (req, res) => {
       res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-store'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'");
@@ -122,6 +128,12 @@ export class GoogleClient {
         const profile = await profileResponse.json();
         if (typeof profile.emailAddress !== 'string') throw new AppError('GMAIL_PROFILE', 'Gmail did not return the account address.');
         const id = hash(profile.emailAddress.toLowerCase()).slice(0,24);
+        // Google says which address signed in only now. One that must stay read-only is not kept with permission to send.
+        if (accountKind(profile.emailAddress) !== 'personal' && (granted.includes(SCOPES.compose) || granted.includes(SCOPES.send))) {
+          // Cancelling it at Google would also end a connection this account already has, so then it is only thrown away.
+          if (!this.store.read().accounts.some(account => account.id === id)) await this.revoke(tokens.refresh_token || tokens.access_token);
+          throw new AppError('READ_ONLY_ACCOUNT', `${profile.emailAddress} is not a personal Gmail address, so InboxPilot only reads it and never sends from it. Untick the box about drafts and sending, then connect it again.`);
+        }
         await this.store.update(data => {
           const previous = data.accounts.find(account => account.id === id);
           const own = client.personal ? { clientId: client.clientId, clientSecret: client.clientSecret, personal: true } : null;
@@ -133,7 +145,7 @@ export class GoogleClient {
           const { oauth: previousClient, ...rest } = previous || {};
           const account = { ...rest, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, ...(own ? { oauth: own } : {}), lastError: '', connectedAt: new Date().toISOString() };
           data.accounts = [...data.accounts.filter(item => item.id !== id), account];
-          const allowed = [granted.includes(SCOPES.read) && 'read your mail', granted.includes(SCOPES.send) && 'send mail you approve', granted.includes(SCOPES.calendar) && 'add calendar events'].filter(Boolean);
+          const allowed = [granted.includes(SCOPES.read) && 'read your mail', (granted.includes(SCOPES.compose) ? 'keep application drafts in your Gmail and send them' : granted.includes(SCOPES.send) && 'send mail you approve'), granted.includes(SCOPES.calendar) && 'add calendar events'].filter(Boolean);
           note(data, 'account', `${profile.emailAddress} was connected${previous ? ' again' : ''}${own ? ' with its own Personal-mode Google app' : ''}. Google allows InboxPilot to ${listText(allowed)}.`);
         });
         this.access.set(id, { token: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
@@ -188,5 +200,7 @@ export class GoogleClient {
       return response.status === 400 && value.error === 'invalid_token';
     } catch { return false; }
   }
+  // Drops the short-lived access kept in memory, for Emergency stop.
+  forget() { this.access.clear(); }
   close() { for (const server of this.pending) server.close(); this.pending.clear(); }
 }

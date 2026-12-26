@@ -181,38 +181,52 @@ export function checkLetter(letter, { sources, examples, jobText, candidate = nu
   return notes;
 }
 
-export async function writeApplication({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', signal, evidence = [], neverClaim = [] }) {
+// What a letter may draw on and what it is checked against: your resume, profile, closest work and signature, and the job.
+export function letterFacts({ profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [] }) {
   // References learned before the logistics rule are cleaned here too.
   const examples = (style.examples || []).slice(0, 2).map(example => ({ ...example, body: withoutLogistics(example.body) }));
   const sign = (signature || style.signature || `Best regards,\n${profile.name}`).trim();
   // The resume's hyperlinks travel separately so a long resume cannot push them out of the prompt.
   const [resumeBody, linkBlock = ''] = cleanResumeText(resumeText).split(/\n+Document links\n/);
   const resume = resumeBody.slice(0, 7000), resumeLinks = linkBlock.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 40), jobText = `${job.subject}\nFrom: ${job.from}\nReceived: ${humanDate(job.receivedAt)}\n${String(job.text).slice(0, 6000)}`;
-  const result = await provider.generate({
-    model, schema, signal, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000,
-    messages: [
-      { role: 'system', content: instructions(profile.name) },
-      { role: 'user', content: JSON.stringify({
-        // Profile lines about joining dates or work locations would invite exactly the talk the letter must avoid.
-        candidate: { name: profile.name, email: profile.email, persona: profile.persona, verifiedSkills: profile.skills, projectsAndExperience: profile.projects, interests: String(profile.interests || '').split('\n').filter(line => !LOGISTICS.test(line) && !/\b(?:remote|hybrid)\b/i.test(line)).join('\n') },
-        resume, resumeLinks, signature: sign, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40),
-        pastApplicationsForStyleOnly: examples.map(example => example.body.slice(0, 2600)),
-        today: humanDate(new Date().toISOString()), jobEmail: jobText, jobKind: jobKind(jobText), extractedFromJobEmail: { company: alert.company, role: alert.role, recruiterEmail: alert.recruiterEmail, requiredSkills: alert.skills },
-      }) },
-    ],
-  });
-  let letter; try { letter = JSON.parse(result.text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
-  if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
-  let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
-  // Always end with the person's own signature, exactly once.
-  const closingAt = body.search(CLOSING);
-  if (closingAt >= 0) body = body.slice(0, closingAt).trim();
-  body = `${body}\n\n${sign}`.slice(0, 12000);
-  const role = alert.role || '';
-  // A plain, consistent subject line: "Application for <Role> - <Name>".
-  const modelSubject = letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim();
-  const subject = (/^Application for .+ - .+/i.test(modelSubject) ? modelSubject : `Application for ${role || 'the opportunity'} - ${profile.name}`).slice(0, 300);
   const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, sign].join('\n');
-  const notes = checkLetter({ subject, body }, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim });
-  return { subject, body, notes, model: result.model };
+  return { examples, sign, resume, resumeLinks, jobText, check: letter => checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim }) };
+}
+
+export async function writeApplication({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', signal, evidence = [], neverClaim = [] }) {
+  const { examples, sign, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
+  const messages = [
+    { role: 'system', content: instructions(profile.name) },
+    { role: 'user', content: JSON.stringify({
+      // Profile lines about joining dates or work locations would invite exactly the talk the letter must avoid.
+      candidate: { name: profile.name, email: profile.email, persona: profile.persona, verifiedSkills: profile.skills, projectsAndExperience: profile.projects, interests: String(profile.interests || '').split('\n').filter(line => !LOGISTICS.test(line) && !/\b(?:remote|hybrid)\b/i.test(line)).join('\n') },
+      resume, resumeLinks, signature: sign, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40),
+      pastApplicationsForStyleOnly: examples.map(example => example.body.slice(0, 2600)),
+      today: humanDate(new Date().toISOString()), jobEmail: jobText, jobKind: jobKind(jobText), extractedFromJobEmail: { company: alert.company, role: alert.role, recruiterEmail: alert.recruiterEmail, requiredSkills: alert.skills },
+    }) },
+  ];
+  const ask = async list => {
+    const result = await provider.generate({ model, schema, signal, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
+    let letter; try { letter = JSON.parse(result.text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
+    if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
+    let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+    // Always end with the person's own signature, exactly once.
+    const closingAt = body.search(CLOSING);
+    if (closingAt >= 0) body = body.slice(0, closingAt).trim();
+    body = `${body}\n\n${sign}`.slice(0, 12000);
+    // A plain, consistent subject line: "Application for <Role> - <Name>".
+    const modelSubject = letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim();
+    const subject = (/^Application for .+ - .+/i.test(modelSubject) ? modelSubject : `Application for ${alert.role || 'the opportunity'} - ${profile.name}`).slice(0, 300);
+    return { subject, body, notes: check({ subject, body }), model: result.model, raw: result.text };
+  };
+  const first = await ask(messages);
+  let best = first;
+  // One second try when a check fails, told exactly what to change. The version with fewer points left is kept.
+  if (first.notes.length) {
+    try {
+      const second = await ask([...messages, { role: 'assistant', content: String(first.raw).slice(0, 6000) }, { role: 'user', content: `This letter did not pass these checks:\n${first.notes.map(item => `- ${item}`).join('\n')}\nWrite the complete letter again with every point corrected, and keep everything else as it was. Every rule above still applies. Return the same JSON with subject and body.` }]);
+      if (second.notes.length < first.notes.length) best = second;
+    } catch { /* The first letter stands, with its points shown. */ }
+  }
+  return { subject: best.subject, body: best.body, notes: best.notes, model: best.model, firstNotes: first.notes };
 }

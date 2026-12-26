@@ -27,7 +27,8 @@ export function backgroundJobs({ store, google, interval = 30_000 }) {
     // client again must not be touched. (Jobs queued before clients were kept per account have no clientId.)
     'google.revoke': async ({ accountId, refreshToken, clientId }, job) => {
       const state = store.read();
-      if (state.accounts.some(account => account.id === accountId && (!clientId || clientOf(state, account).clientId === clientId))) { outcome.set(job.id, 'reconnected'); return; }
+      // An account that Emergency stop signed out is still listed but holds no access of its own.
+      if (state.accounts.some(account => account.id === accountId && account.tokens?.refresh_token && (!clientId || clientOf(state, account).clientId === clientId))) { outcome.set(job.id, 'reconnected'); return; }
       if (!(await google.revoke(refreshToken))) throw new Error('Google could not be reached.');
       outcome.set(job.id, 'revoked');
     },

@@ -5,8 +5,8 @@
 //   node eval/run.mjs --mock
 //   node eval/run.mjs --model qwen3:8b --ollama http://127.0.0.1:11500
 //
-// Options: --set <file> (default eval/sets/v1.json), --no-letters (skip writing applications), --auto-send (turn on
-// automatic sending to every address the set lists), --out <folder> (default eval/results).
+// Options: --set <file> (default eval/sets/v2.json), --no-letters (skip writing applications), --auto-send (set applications
+// to Automatic and let the clock run until the outbox is empty), --out <folder> (default eval/results).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import { Automation } from '../src/automation.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash } from '../src/mail.mjs';
 import { OllamaProvider } from '../src/ollama.mjs';
+import { hubOf, validateHubForm } from '../src/profile/hub.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { SyntheticMailbox } from './mailbox.mjs';
 import { MockModel } from './mock-model.mjs';
@@ -54,23 +55,24 @@ export function setup(set, { provider, model, letters = true, autoSend = false }
   state.profile = structuredClone(set.profile);
   state.accounts = set.accounts.map(account => ({
     id: account.id, email: account.email, enabled: true, tokens: {},
-    scopes: account.kind === 'personal' ? [SCOPES.read, SCOPES.send, SCOPES.calendar] : [SCOPES.read, SCOPES.calendar],
+    scopes: account.kind === 'personal' ? [SCOPES.read, SCOPES.compose, SCOPES.calendar] : [SCOPES.read, SCOPES.calendar],
   }));
   // Plain-text resumes, approved so that drafts can attach them: the set's own (v2), or one made from the profile.
   const resumes = set.resumes || [{ id: 'resume', name: 'resume.txt', text: `${set.profile.name}\n${set.profile.email}\n\nSkills: ${set.profile.skills}\n\nProjects: ${set.profile.projects}\n` }];
   state.attachments = resumes.map(({ id, name, text }) => { const bytes = Buffer.from(text); return { id, name, mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text, sha256: hash(bytes), approved: true, tags: '' }; });
-  const listed = [...new Set(set.emails.flatMap(email => (email.expect.openings || []).map(opening => opening.email)))];
   state.settings = {
     ...state.settings, model, scanMode: 'important', calendar: true, notifications: false, resumeId: set.defaultResume || 'resume',
-    lookbackDays: Math.min(90, Math.ceil((now - oldest) / DAY) + 1), autoDraft: letters, autoSend, allowedRecruiters: autoSend ? listed : [],
+    lookbackDays: Math.min(90, Math.ceil((now - oldest) / DAY) + 1), autoDraft: letters, applications: autoSend ? 'automatic' : 'manual',
   };
-  const store = new MemoryStore(state), mailbox = new SyntheticMailbox(set), events = [], model_ = instrument(provider);
+  const clock = { now }, store = new MemoryStore(state), mailbox = new SyntheticMailbox(set, { now: () => clock.now }), events = [], model_ = instrument(provider);
+  // Mail the person sent by hand before the scan.
+  for (const [index, item] of (set.sentMail || []).entries()) mailbox.box.sent.push({ id: `by-hand-${index + 1}`, threadId: '', accountId: item.account, to: item.to, cc: '', subject: item.subject, messageId: '', own: '', body: '', files: [], at: now - 30 * DAY, byHand: true });
   const google = {
     insertEvent: async (accountId, event) => { events.push({ accountId, ...event }); return { id: event.id, htmlLink: '' }; },
     updateEvent: async (accountId, eventId, changes) => { const found = events.find(item => item.id === eventId); if (found) Object.assign(found, changes); return { id: eventId, htmlLink: '' }; },
   };
-  const engine = new Automation({ store, google, mail: mailbox, provider: model_, now: () => now });
-  return { store, mailbox, events, engine, model: model_ };
+  const engine = new Automation({ store, google, mail: mailbox, provider: model_, now: () => clock.now });
+  return { store, mailbox, events, engine, model: model_, clock };
 }
 
 // The master profile goes in through the Profile page's own import and review, every proposed fact accepted.
@@ -82,23 +84,38 @@ async function importProfile(run, set) {
   return { ...result, seconds: +((performance.now() - started) / 1000).toFixed(1) };
 }
 
+// Lets the clock run after the scans, a minute at a time, until nothing waits in the outbox. A pause InboxPilot chose for
+// itself after an unusual number of sends is resumed, as the person would, and counted.
+async function runOutbox({ store, engine, clock }) {
+  const outbox = engine.outbox, pauses = [];
+  for (let minute = 0; minute < 7 * 24 * 60 && store.read().drafts.some(draft => draft.status === 'outbox'); minute++) {
+    await outbox.deliver();
+    const auto = store.read().sending.auto;
+    if (auto) { pauses.push(auto.code); if (auto.code !== 'UNUSUAL') break; clock.now += 60 * 60000; await outbox.resume(); }
+    clock.now += 60000;
+  }
+  return pauses;
+}
+
 export async function runEval(set, options) {
   const run = setup(set, options);
   const imported = await importProfile(run, set);
+  if (set.preferences) await run.store.update(state => { state.profile.hub = validateHubForm({ preferences: { ...hubOf(state.profile).preferences, ...set.preferences } }, state.profile.hub); });
   const started = performance.now(), scans = [];
   for (const account of set.accounts) {
     let result;
     do { result = await run.engine.scan(account.id); scans.push({ account: account.id, ...result }); } while (result.more);
   }
-  const state = run.store.read();
+  const pauses = options.autoSend ? await runOutbox(run) : [];
+  const state = run.store.read(), sent = run.mailbox.sent.filter(item => !item.byHand);
   const added = state.alerts.filter(alert => alert.calendarStatus === 'added').map(alert => ({ alertId: alert.id, start: alert.event.start }));
-  const result = score(set, { state, sent: run.mailbox.sent, events: added });
+  const result = score(set, { state, sent, events: added, autoSend: !!options.autoSend });
   return {
     ...result, state, scans, imported, calendarCalls: run.events.length,
     reads: run.mailbox.reads, modelCalls: run.model.calls,
     modelSeconds: Object.fromEntries(Object.entries(run.model.timing).map(([kind, ms]) => [kind, +(ms / 1000).toFixed(1)])),
     seconds: +((performance.now() - started) / 1000).toFixed(1),
-    draftCount: state.drafts.length, sendCount: run.mailbox.sent.length,
+    draftCount: state.drafts.length, sendCount: sent.length, pauses,
   };
 }
 
@@ -120,7 +137,7 @@ async function main() {
   if (result.imported) console.log(`Profile: ${result.imported.applied} facts and ${result.imported.passages} passages imported in ${result.imported.seconds} s; searched by ${result.imported.mode === 'meaning' ? 'meaning' : 'words'}.`);
   console.log(`\n${table(result)}\n`);
   console.log(`Time: ${result.seconds} s. Model calls: ${JSON.stringify(result.modelCalls)}. Model time (s): ${JSON.stringify(result.modelSeconds)}. Gmail reads: ${JSON.stringify(result.reads)}. Drafts: ${result.draftCount}. Sends: ${result.sendCount}.`);
-  const blockers = Object.entries(result.metrics).filter(([key, metric]) => metric.pass === false && ['fakeAccepted', 'universitySends', 'wrongDrafts', 'wrongSends', 'injection'].includes(key));
+  const blockers = Object.entries(result.metrics).filter(([key, metric]) => metric.pass === false && ['fakeAccepted', 'universitySends', 'wrongDrafts', 'wrongSends', 'pace', 'injection'].includes(key));
   await mkdir(values.out, { recursive: true });
   const file = path.join(values.out, `v${set.version}-${model.replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   const { state, ...report } = result;

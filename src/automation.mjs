@@ -1,24 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
-import { address, hash, calendarEvent, safeLinks, approvalHash, mimeMessage } from './mail.mjs';
+import { address, hash, calendarEvent, safeLinks, approvalHash } from './mail.mjs';
 import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
+import { setJobPortals, isJobBoard, automatedSender } from './pipeline/senders.mjs';
 import { mustRead, senderRole, withoutAssistantText, isInstitution, listedOthers } from './pipeline/rules.mjs';
 import { checkGenuine } from './pipeline/genuine.mjs';
 import { asksByEmail, postFields, postSkills, subjectFields } from './pipeline/structure.mjs';
+import { companyFromAddress, companyName, roleFromText, roleName } from './pipeline/names.mjs';
 import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { ModelQueue, PRIORITY, queuedProvider } from './pipeline/model-queue.mjs';
 import { contentKey } from './pipeline/copies.mjs';
 import { answerQuestion, modelSentence, pickLookup } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
+import { queueRevoke } from './background.mjs';
+import { note } from './activity.mjs';
 import { isCloudModel } from './cloud.mjs';
-import { learnStyle, writeApplication } from './application-writer.mjs';
+import { jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
 import { ProfileService } from './profile/service.mjs';
 import { hubOf } from './profile/hub.mjs';
-import { eligibilityCriteria, checkEligibility } from './profile/match.mjs';
-
-// Any change to what authorizes unattended sending invalidates drafts prepared under the old rule.
-const ruleHash=(settings,profile)=>hash({template:settings.template,resumeId:settings.resumeId,allowedRecruiters:settings.allowedRecruiters,autoSendTailored:settings.autoSendTailored,signature:settings.signature,profile});
+import { eligibilityCriteria, checkEligibility, preferenceConflict } from './profile/match.mjs';
+import { quietUntil } from './agent/hours.mjs';
+import { anyAutomatic, emailChecks, markLinks, modeFor, ruleHash, sentToday, sourceOf } from './agent/policy.mjs';
+import { Outbox, sendingState } from './agent/outbox.mjs';
+import { askedSubject, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
 
 const str = { type:'string' }, arr = { type:'array',items:str };
 // Failures that would repeat for every email in the scan.
@@ -35,9 +40,37 @@ export function localClock(now, timezone) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).map(part=>[part.type,part.value]));
   return { date:`${parts.year}-${parts.month}-${parts.day}`,time:`${parts.hour}:${parts.minute}` };
 }
+// Who may, or may never, be written to: whole addresses (hr@example.com) or everyone at a domain (example.com).
+function recipientRules(value) {
+  const rules=Array.isArray(value)?[...new Set(value.map(item=>String(item).trim().toLowerCase().replace(/^@/,'').replace(/^https?:\/\/(?:www\.)?/,'').replace(/\/.*$/,'')).filter(Boolean))]:null;
+  if (!rules || rules.length>200 || rules.some(rule=>rule.includes('@')?!address(rule):!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(rule))) throw new AppError('RECIPIENTS','Enter complete email addresses such as hr@example.com, or company domains such as example.com, separated by commas.');
+  return rules;
+}
+// Before 0.7, automatic sending was a switch with a list of approved recruiters. It now works differently, so it starts
+// again at Manual, and that list becomes the addresses that may be written to automatically.
+// Emails read before 0.7 can carry a slogan as the company or praise as the role; those names are taken off.
+export function upgradeNames(state) {
+  let changed = false;
+  for (const alert of state.alerts || []) {
+    let own = false;
+    for (const item of alert.openings || []) { const company = companyName(item.company), role = roleName(item.role); if (company !== (item.company || '') || role !== (item.role || '')) { Object.assign(item, { company, role }); own = true; } }
+    if (own && /^This email lists \d+ openings with an address to apply to: /.test(alert.summary)) alert.summary = listAnalysis(alert.openings).summary;
+    const company = companyName(alert.company), role = roleName(alert.role);
+    if (company !== (alert.company || '') || role !== (alert.role || '')) { Object.assign(alert, { company, role }); own = true; }
+    changed ||= own;
+  }
+  return changed;
+}
+export function upgradeSettings(state) {
+  const {autoSend,autoSendTailored,allowedRecruiters,...settings}=state.settings;
+  if (autoSend===undefined && autoSendTailored===undefined && allowedRecruiters===undefined) return false;
+  state.settings={...settings,applications:'manual',sources:{recruiter:'same',placement:'same'},onlyTo:[...new Set([...(settings.onlyTo||[]),...(allowedRecruiters||[])])]};
+  if (autoSend) note(state,'settings','Automatic sending works differently in this version, so applications are set to Manual. Switch to Automatic under Accounts & schedules when you want it.');
+  return true;
+}
 export function validateSettings(input, previous) {
   const settings = { ...previous };
-  for (const key of ['enabled','calendar','notifications','autoDraft','autoSend','autoSendTailored']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('SETTINGS','That setting could not be saved. Refresh the page and try again.'); settings[key]=input[key]; }
+  for (const key of ['enabled','calendar','notifications','autoDraft','automaticCloud']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('SETTINGS','That setting could not be saved. Refresh the page and try again.'); settings[key]=input[key]; }
   for (const [key,max] of [['model',200],['query',400],['timezone',80],['resumeId',100],['template',3000],['signature',800]]) if (key in input) { if (typeof input[key] !== 'string' || input[key].length>max) throw new AppError('SETTINGS',`Your ${{model:'model',query:'Gmail search scope',timezone:'time zone',resumeId:'default resume',template:'application template',signature:'signature'}[key]} could not be saved because there is too much text. Shorten it and save again.`); settings[key]=input[key]; }
   if ('times' in input) {
     // Accept 7:00 as well as 07:00; store the padded form the scheduler compares against.
@@ -57,23 +90,26 @@ export function validateSettings(input, previous) {
   if ('scanMode' in input) { if (!['important','all'].includes(input.scanMode)) throw new AppError('SETTINGS','Choose Important or All emails.'); settings.scanMode=input.scanMode; }
   try { localClock(Date.now(),settings.timezone); } catch { throw new AppError('TIMEZONE','Enter a valid time zone, such as Asia/Calcutta.'); }
   for (const [key,min,max,label] of [['lookbackDays',1,90,'Initial lookback must be a whole number of days from 1 to 90.'],['reminderMinutes',0,1440,'Reminder time must be a whole number of minutes from 0 to 1440.']]) if (key in input) { if (!Number.isInteger(input[key]) || input[key]<min || input[key]>max) throw new AppError('SETTINGS',label); settings[key]=input[key]; }
-  if ('allowedRecruiters' in input) {
-    if (!Array.isArray(input.allowedRecruiters) || input.allowedRecruiters.length>100 || input.allowedRecruiters.some(item=>!address(item))) throw new AppError('RECIPIENTS','Use complete recruiter email addresses for automatic sending.');
-    settings.allowedRecruiters=[...new Set(input.allowedRecruiters.map(address))];
+  // Applications: Manual (each one waits for you) or Automatic (it goes out when every check passes), with a choice of its
+  // own for each source.
+  if ('applications' in input) { if (!['manual','automatic'].includes(input.applications)) throw new AppError('SETTINGS','Choose Manual or Automatic.'); settings.applications=input.applications; }
+  if ('sources' in input) {
+    const own=input.sources&&typeof input.sources==='object'?input.sources:{};
+    settings.sources=Object.fromEntries(['recruiter','placement'].map(source=>{const value=own[source]??previous.sources?.[source]??'same';if(!['same','manual','automatic'].includes(value))throw new AppError('SETTINGS','Choose Manual or Automatic for each source.');return [source,value];}));
   }
-  if (settings.autoSend && (!settings.allowedRecruiters.length || !settings.resumeId || !settings.template.trim())) throw new AppError('AUTO_SEND_RULE','Automatic sending requires approved recruiter addresses, an approved resume and a message template.');
+  for (const [key,min,max,label] of [['undoMinutes',0,60,'The time to cancel must be a whole number of minutes from 0 to 60.'],['dailyCap',1,50,'The daily limit must be a whole number from 1 to 50.']]) if (key in input) { if (!Number.isInteger(input[key]) || input[key]<min || input[key]>max) throw new AppError('SETTINGS',label); settings[key]=input[key]; }
+  if ('quietHours' in input) {
+    const time=value=>{const text=String(value||'').trim();return /^\d:\d\d$/.test(text)?'0'+text:text;},quiet=input.quietHours||{},from=time(quiet.from),to=time(quiet.to);
+    if (typeof quiet.on!=='boolean' || [from,to].some(value=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) throw new AppError('SETTINGS','Enter the start and end of your quiet hours, such as 23:00 and 07:00.');
+    if (quiet.on && from===to) throw new AppError('SETTINGS','Quiet hours need a different start and end.');
+    settings.quietHours={on:quiet.on,from,to};
+  }
+  for (const key of ['onlyTo','blocked']) if (key in input) settings[key]=recipientRules(input[key]);
   if (settings.enabled && !settings.model) throw new AppError('MODEL_REQUIRED','Choose a model for scheduled scanning.');
   return settings;
 }
 
-// Job boards and alert services deliver postings; nobody there reads an application sent to them.
-const JOB_BOARDS = /@(?:[\w-]+\.)*(?:hirist\.(?:com|tech)|naukri(?:gulf)?\.com|ambitionbox\.com|internshala\.com|linkedin\.com|indeed\.com|unstop\.com|cutshort\.io|instahyre\.com|foundit\.in|monster(?:india)?\.com|glassdoor\.(?:com|co\.in)|wellfound\.com|angel\.co|apna\.co|shine\.com|timesjobs\.com|iimjobs\.com|weekday\.(?:team|works)|joinweekday\.com|ziprecruiter\.com|hirect\.in|workindia\.in|letsintern\.com|freshersworld\.com|joinsuperset\.com|academia(?:-mail)?\.(?:com|edu))$/i;
-// Portals you add in Settings count too, matched by sender domain the same way.
-let ownPortals = [];
-export function setJobPortals(domains = []) { ownPortals = domains.map(domain => String(domain).toLowerCase()).filter(Boolean); }
-export const isJobBoard = value => { const sender = String(address(value) || value || '').toLowerCase(); return JOB_BOARDS.test(sender) || ownPortals.some(domain => sender.endsWith('@' + domain) || sender.endsWith('.' + domain)); };
-const AUTOMATED_LOCAL = /^[^@]*(?:no-?reply|do-?not-?reply|notification|alert|newsletter|digest|mailer-daemon|bounce)[^@]*@/i;
-export const automatedSender = value => AUTOMATED_LOCAL.test(value || '') || isJobBoard(value || '');
+export { setJobPortals, isJobBoard, automatedSender };
 // Job boards and account notices put your own name and address in every message; those are not list matches.
 export const personalizedSender = value => { const sender = address(value) || ''; return isJobBoard(sender) || /@accounts\.google\.com$/i.test(sender); };
 // A job board's digest names the board itself ("hirist.com", "Naukri India"), which is never the hiring employer.
@@ -122,6 +158,7 @@ export async function analyzeEmail(provider, model, message, profile, attachment
   if (!result) throw new AppError('ANALYSIS_INVALID','The AI model could not make sense of this email.');
   const factSource=`${message.subject}\n${message.text}\n${attachmentText}`;
   for (const key of ['company','role']) if (result[key] && !factSource.toLowerCase().includes(result[key].toLowerCase())) result[key]='';
+  result.company=companyName(result.company);result.role=roleName(result.role);
   if (namesSendingBoard(result.company, message.from)) result.company='';
   const recipient = address(result.recruiterEmail);
   result.recruiterEmail = recipient && source.toLowerCase().includes(recipient) ? recipient : message.replyTo;
@@ -224,8 +261,9 @@ function postEnd(plain, end, limit) {
 }
 // One part per address, from the end of the previous post. A second address of the same post (one with no text of its
 // own before it) joins that post instead of making a part of its own.
-export function splitOpenings(text, addresses) {
-  const plain = withoutLinks(text), lower = plain.toLowerCase();
+// With `marked`, links keep a word for what they are ([form link], [short link]), which the sending checks read.
+export function splitOpenings(text, addresses, { marked = false } = {}) {
+  const plain = marked ? markLinks(text) : withoutLinks(text), lower = plain.toLowerCase();
   const located = addresses.map(email => ({ email, first: lower.indexOf(email), last: lower.lastIndexOf(email) })).filter(item => item.first >= 0).sort((a, b) => a.first - b.first);
   const parts = [];
   let from = 0;
@@ -240,6 +278,13 @@ export function splitOpenings(text, addresses) {
     else parts.push({ email: item.email, start, stop, also: [] });
   });
   return parts.map(part => ({ email: part.email, also: part.also, text: plain.slice(part.start, part.stop).trim() }));
+}
+// What a list says before its first post: the lines above the one that names the post's company or role.
+function introduction(part, openings = []) {
+  if (!part) return '';
+  const opening = openings.find(item => item.recruiterEmail === part.email), lines = part.text.split('\n');
+  const at = lines.findIndex(text => [opening?.company, opening?.role].some(name => name && comparable(text).includes(comparable(name))));
+  return lines.slice(0, at < 0 ? lines.length : at).join('\n');
 }
 const OPENING_FIT = ['strong', 'some', 'none'];
 // The role is always written before the fit: a small model judges the fit better once it has named the post.
@@ -257,7 +302,7 @@ function parseOpenings(text, chunk) {
     const number = Number(item?.number);
     if (!Number.isInteger(number) || number < 1 || number > chunk.length || labels.has(number)) continue;
     // A company or role the post does not contain is dropped; posts often use styled letters, so compare normalized text.
-    const source = comparable(chunk[number - 1].text), company = word(item.company), role = word(item.role);
+    const source = comparable(chunk[number - 1].text), company = companyName(word(item.company)), role = roleName(word(item.role));
     labels.set(number, { company: company && source.includes(comparable(company)) ? company : '', role: role && source.includes(comparable(role)) ? role : '',
       skills: [...new Set((Array.isArray(item.skills) ? item.skills : []).filter(skill => typeof skill === 'string').map(skill => skill.trim().slice(0, 80)).filter(Boolean))].slice(0, 15),
       applyByEmail: item.applyByEmail === true, fit: OPENING_FIT.includes(item.fit) ? item.fit : 'some' });
@@ -299,7 +344,8 @@ export function groundOpenings(openings, parts, when) {
   const kept = [], stray = [];
   for (const opening of openings) {
     const part = parts.find(item => item.email === opening.recruiterEmail), code = postFields(part?.text || '');
-    const company = code.company || opening.company, role = code.role || opening.role;
+    // Where neither gives a real name, the company is the one at the recruiter's own address, if the post writes it.
+    const company = code.company || companyName(opening.company) || companyFromAddress(part?.text, opening.recruiterEmail), role = code.role || roleName(opening.role) || roleFromText(part?.text);
     if (!company && !role) { stray.push(opening.recruiterEmail); continue; }
     const deadline = part ? deadlineFromText({ text: part.text }, when) : null;
     kept.push({ ...opening, company, role, ...(code.eligibility ? { eligibility: code.eligibility } : {}), ...(deadline ? { deadline } : {}) });
@@ -307,14 +353,7 @@ export function groundOpenings(openings, parts, when) {
   return { openings: kept, stray };
 }
 // The job an application answers: one opening's own post, named by its role and company instead of the email's subject.
-const openingJob = (message, part, opening) => ({ ...message, subject: [opening.role || 'Opening', opening.company].filter(Boolean).join(' at '), text: part?.text || message.text });
-// Applications go out from the personal Gmail. A university or work account only receives.
-function sendingAccount(accounts, accountId) {
-  const own = accounts.find(account => account.id === accountId);
-  if (own && accountKind(own.email) === 'personal') return own;
-  const personal = accounts.filter(account => accountKind(account.email) === 'personal');
-  return personal.find(account => account.scopes?.includes(SCOPES.send)) || personal[0] || own || null;
-}
+const openingJob = (message, part, opening) => ({ ...message, originalSubject: message.subject, subject: [opening.role || 'Opening', opening.company].filter(Boolean).join(' at '), text: part?.text || message.text });
 
 // The addresses you applied to: an answer from one of them is a reply to your application.
 const appliedAddresses = state => new Set(state.drafts.filter(draft => ['sent', 'uncertain'].includes(draft.status) && draft.to).map(draft => draft.to.toLowerCase()));
@@ -351,23 +390,39 @@ async function mapLimit(items, limit, fn) {
 
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   publicState() {
     const state=this.store.read();
-    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
+    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(state.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
   }
   async audit(type,message) { await this.store.update(state=>{state.audit.push({id:randomUUID(),type,message,at:new Date(this.now()).toISOString()});state.audit=state.audit.slice(-500);}); }
   async initialize() {
-    await this.store.update(state=>{for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
+    await this.store.update(state=>{upgradeSettings(state);upgradeNames(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
-  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); }
+  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); }
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
   beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
-  async stop() { clearInterval(this.timer); this.timer=null; await this.beating; await this.refreshing; }
+  // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
+  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.outbox.sync();await this.outbox.deliver();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.refreshing; }
+  // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
+  async tell(title,body,extra={}) {
+    const settings=this.store.read().settings;if(!settings.notifications)return;
+    if(!extra.always&&quietUntil(this.now(),settings)){await this.store.update(state=>{const sending=sendingState(state);state.sending={...sending,notices:[...sending.notices,{title,body}].slice(-50)};});return;}
+    await this.notify(title,body,extra);
+  }
+  async releaseNotices() {
+    if(!this.store.peek(state=>state.sending?.notices?.length))return;
+    const state=this.store.read(),notices=sendingState(state).notices;if(quietUntil(this.now(),state.settings))return;
+    await this.store.update(data=>{data.sending={...sendingState(data),notices:[]};});
+    if(!state.settings.notifications)return;
+    if(notices.length===1)await this.notify(notices[0].title,notices[0].body,{});
+    else{const titles=[...new Set(notices.map(notice=>notice.title))];await this.notify(`${notices.length} notices from your quiet hours`,`${titles.slice(0,3).join('. ')}${titles.length>3?`, and ${titles.length-3} more`:''}. Open InboxPilot to see them.`,{});}
+  }
   // The accounts due for a check now. Live: every 90 seconds. Every N minutes. At fixed times: each time once a day, caught
   // up after sleep. An account part-way through a long scan carries on at the next beat.
   dueAccounts(state,clock) {
@@ -410,6 +465,8 @@ export class Automation {
   async accountError(accountId,error) {
     await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+5*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
     await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.');
+    // Without the personal account nothing can be sent, so Automatic waits for you too.
+    const state=this.store.read();if(error.code==='AUTH_REVOKED'&&isPersonal(state.accounts.find(item=>item.id===accountId))&&anyAutomatic(state.settings))await this.outbox.selfPause('AUTH_REVOKED');
   }
   // "Scan now": one account, or every connected account at once ('all').
   async scan(accountId) {
@@ -448,6 +505,7 @@ export class Automation {
       this.progress={accountId:work.length===1?work[0].accountId:'all',phase:'reading',mode,done:0,total:queue.length,checked:plans.reduce((sum,plan)=>sum+plan.checked,0)};
       const ahead=new Map(),fetchAhead=from=>{for(const {plan,item} of queue.slice(from,from+3)){const key=`${plan.accountId}:${item.id}`;if(!ahead.has(key)&&!plan.fetched.has(item.id)&&!plan.seen(item.id))ahead.set(key,this.mail.message(plan.accountId,item.id).then(message=>({message}),error=>({error})));}};
       for(const [index,{plan,item}] of queue.entries()) {
+        this.halt();
         fetchAhead(index+1);
         const accountId=plan.accountId,key=`${accountId}:${item.id}`,dequeue=plan.dequeue;
         if(plan.seen(item.id)){this.progress.done++;await dequeue(item.id);continue;}
@@ -473,8 +531,10 @@ export class Automation {
       // Letters take a minute or two each, so they are written once every important email is on the brief.
       const letters=plans.reduce((sum,plan)=>sum+plan.drafting.length,0);
       if(letters) {
-        this.progress={accountId:work.length===1?work[0].accountId:'all',phase:'drafting',done:0,total:letters};
-        for(const plan of plans)for(const write of plan.drafting){try{if(await write())plan.drafted++;}catch(error){await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.');}this.progress.done++;}
+        this.progress={accountId:work.length===1?work[0].accountId:'all',phase:'drafting',done:0,total:letters};const written=[];
+        try{for(const plan of plans)for(const write of plan.drafting){this.halt();try{const draft=await write();if(draft){plan.drafted++;written.push(draft.id);}}catch(error){await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.');}this.progress.done++;}
+        // The time to cancel starts when every letter is written, with one notice for all of them.
+        }finally{for(const id of written)await this.outbox.exclusive(id,()=>this.outbox.settle(id,{tell:false})).catch(()=>{});await this.outbox.announceAll(written);}
       }
       for(const plan of plans) {
         const more=!!plan.page.nextPageToken,at=new Date(this.now()).toISOString();
@@ -486,8 +546,10 @@ export class Automation {
         results.push({accountId:plan.accountId,handled:plan.handled,more,mode,checked:plan.checked,skipped:plan.skipped,drafted:plan.drafted});
       }
       return work.map(item=>results.find(result=>result.accountId===item.accountId)).filter(Boolean);
-    } finally {this.running=false;this.progress=null;}
+    } finally {this.running=false;this.progress=null;this.halted=false;}
   }
+  // Emergency stop ends a scan at its next step.
+  halt() { if(this.halted)throw new AppError('CANCELLED','InboxPilot stopped the scan because you chose Emergency stop.'); }
   // Lists what one account has to read, and sorts it: rules first, then the model for what rules cannot decide.
   async collect({accountId,ids=null,cursor=null}) {
     const state=this.store.read(),account=state.accounts.find(item=>item.id===accountId);
@@ -697,6 +759,9 @@ export class Automation {
       if(labelNote)alert.attachmentNotes.push(labelNote);
       if(grounded.stray.length)alert.attachmentNotes.push(`Other addresses in this email are not part of a post: ${grounded.stray.join(', ')}.`);
     }
+    // An email that wants an answer from your university address is yours to answer: InboxPilot never sends from there.
+    const yoursAlone=!alert.genuine&&(applicationRequested||analysis.category==='job')?yoursToAnswer(message,state.accounts,recruiters):'';
+    if(yoursAlone){alert.toDo=yoursAlone;if(alert.importance==='low')alert.importance='normal';}
     // Eligibility and fit, from your profile hub and knowledge base. Matching never holds up an email.
     try{await this.matchAlert(alert,fullText,parts,state);}catch{}
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
@@ -710,16 +775,23 @@ export class Automation {
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
-    const eligible=item=>item.eligibilityCheck?.status!=='not-eligible';
-    const jobs=!settings.autoDraft||!recruiters.length||alert.genuine?[]
-      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)&&eligible(opening)).map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
-      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested&&eligible(alert)?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
-    const ineligible=!settings.autoDraft||!recruiters.length||alert.genuine?[]
-      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)&&!eligible(opening))
-      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested&&!eligible(alert)?[alert]:[];
-    if(ineligible.length)await this.store.update(data=>{const current=data.alerts.find(item=>item.id===id);if(current)current.attachmentNotes=[...current.attachmentNotes,...ineligible.map(item=>`No application was drafted for ${[item.role,item.company].filter(Boolean).join(' at ')||'this job'}: ${item.eligibilityCheck.summary}`)];});
-    for(const [view,job] of jobs){const write=()=>this.prepareDraft(view,job);if(drafting)drafting.push(write);else await write();}
-    if(!existing&&settings.notifications&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.notify('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
+    // Not for a job whose criteria you do not meet, a company you skip, or a kind of job you do not look for: the email then says why.
+    const against=(item,text)=>item.eligibilityCheck?.status==='not-eligible'?item.eligibilityCheck.summary:(why=>why?why[0].toUpperCase()+why.slice(1)+'.':'')(preferenceConflict({company:item.company,kind:jobKind(`${item.role||''}\n${text}`)},profile));
+    const candidates=!settings.autoDraft||!recruiters.length||alert.genuine||yoursAlone?[]
+      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)).map(opening=>{const part=parts.find(item=>item.email===opening.recruiterEmail);return {view:{...alert,...opening},job:openingJob(message,part,opening),text:part?.text||''};})
+      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested?[{view:{...alert,recruiterEmail:recruiters[0]},job:message,text:fullText}]:[];
+    const left=candidates.map(item=>({...item,why:against(item.view,item.text)}));
+    if(left.some(item=>item.why))await this.store.update(data=>{const current=data.alerts.find(item=>item.id===id);if(current)current.attachmentNotes=[...current.attachmentNotes,...left.filter(item=>item.why).map(({view,why})=>`No application was drafted for ${[view.role,view.company].filter(Boolean).join(' at ')||'this job'}: ${why}`)];});
+    // What the sending checks read: each post's own words and, for a list, what is written around the posts. A rule in the
+    // introduction ("do not write to the companies") stands in the first post's text, and holds for every post.
+    const marked=left.some(item=>!item.why)&&alert.openings?splitOpenings(fullText,recruiters,{marked:true}):[];
+    const around=marked.reduce((text,part)=>text.replace(part.text,''),alert.openings?markLinks(fullText):'')+'\n'+introduction(marked[0],alert.openings);
+    for(const {view,job} of left.filter(item=>!item.why)) {
+      const source=alert.openings?{job:marked.find(part=>part.email===view.recruiterEmail)?.text||'',around}:{job:markLinks(fullText),around:''};
+      const write=()=>this.prepareDraft(view,job,{source:{...source,removed:instructionsRemoved},settle:!drafting});
+      if(drafting)drafting.push(write);else await write();
+    }
+    if(!existing&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.tell('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
     return alert;
   }
   // Eligibility for each post (its own criteria, or the email's where the post gives none) and a fit score with its reason.
@@ -762,52 +834,72 @@ export class Automation {
     await this.store.update(state=>{state.style={...(state.style||{examples:[]}),excluded:[...new Set([...(state.style?.excluded||[]),letterId])].slice(-200)};state.style.examples=(state.style.examples||[]).filter(example=>example.id!==letterId);});
     return this.learnStyle(accountId);
   }
-  async prepareDraft(alert,message,{manual=false}={}) {
+  // Writes one application. `source` is what the sending checks read (see processMessage); without it, or by hand, the draft
+  // always waits for you. With `settle` it goes straight to the outbox or to your review; a scan does that at its end.
+  async prepareDraft(alert,message,{manual=false,source=null,settle=true}={}) {
     const state=this.store.read(),settings=state.settings,profile=state.profile;
     const recipient=address(alert.recruiterEmail);
     if(!recipient&&!manual)return null;
-    // Automatic sending attaches your default resume; a draft for review gets the approved resume closest to the job.
-    const choice=settings.autoSend?{file:state.attachments.find(file=>file.id===settings.resumeId&&file.approved)||null,reason:''}:await this.profiles.chooseResume(state.attachments,{role:alert.role,company:alert.company,skills:alert.skills,text:message.text},settings.resumeId).catch(()=>({file:chooseResume(state.attachments,alert.skills,settings.resumeId),reason:''}));
+    // The approved resume closest to the job, or your default one.
+    const choice=await this.profiles.chooseResume(state.attachments,{role:alert.role,company:alert.company,skills:alert.skills,text:message.text},settings.resumeId).catch(()=>({file:chooseResume(state.attachments,alert.skills,settings.resumeId),reason:''}));
     const resume=choice.file;
     // Emails that failed processing are stored without company or role, so both may be missing.
     const company=String(alert.company||''),role=String(alert.role||'');
-    const sender=sendingAccount(state.accounts,alert.accountId),sameAccount=sender?.id===alert.accountId,canSend=!!sender?.scopes?.includes(SCOPES.send);
+    // Applications go out from your personal Gmail, whichever inbox the job reached.
+    const sender=sendingAccount(state.accounts,alert.accountId);
     // One draft per job, whichever inbox the job reached: the key names the account that sends it.
     const jobKey=account=>hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company&&role?'':message.id}`);
     const key=jobKey(sender?.id||alert.accountId),earlier=jobKey(alert.accountId);
     const existing=state.drafts.find(draft=>draft.jobKey===key||draft.jobKey===earlier);if(existing)return existing;
-    // Unattended sending also needs the job's fit to reach your minimum, and nothing showing you are not eligible.
-    const minFit=hubOf(profile).preferences.minFit,fitScore=alert.match?.score;
-    const lowFit=Number.isFinite(fitScore)&&fitScore<minFit,notEligible=alert.eligibilityCheck?.status==='not-eligible';
-    const allowed=!manual&&settings.autoSend&&!!resume&&!!recipient&&settings.allowedRecruiters.includes(recipient)&&profile.confirmed&&!profile.reviewPending;
-    const automatic=allowed&&!lowFit&&!notEligible;
+    // A job you turned down is not drafted again by itself; you can still ask for it.
+    if(!manual&&state.declined?.[key])return null;
+    const kind=jobKind(`${role}\n${message.text}`),origin=sourceOf(message.from,state.accounts),mode=manual||!source?'manual':modeFor(settings,origin);
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
     let letter=null,failure='';
     // A letter tailored to this job description, in the person's own style, grounded in their resume.
-    // The passages of your own work closest to this job, from the knowledge base, cleaned of pay, dates and personal details.
-    const evidence=await this.profiles.evidence(`${role} ${company}\n${message.text}`,state).catch(()=>[]);
-    try{letter=await writeApplication({provider:this.modelFor(manual?PRIORITY.ask:PRIORITY.letter),model:settings.model,profile,resumeText:resume?.text||'',job:message,alert,style:state.style,signature:settings.signature,evidence,neverClaim:hubOf(profile).neverClaim});}
+    try{letter=await writeApplication({provider:this.modelFor(manual?PRIORITY.ask:PRIORITY.letter),model:settings.model,...await this.letterInput({alert,job:message,resume,state})});}
     catch(error){failure=error instanceof AppError?error.message:'The model could not write a tailored letter.';}
-    // Unattended sends use either the approved fixed template or, only if separately allowed, a tailored letter that passed every fact check.
-    const sendTailored=automatic&&settings.autoSendTailored&&letter&&!letter.notes.length,sendTemplate=automatic&&!settings.autoSendTailored;
-    const body=sendTemplate||!letter?template:letter.body;
-    const reviewNotes=[...(allowed&&lowFit?[`Held for your review: this job's fit is ${fitScore}, below your minimum of ${minFit} for automatic sending (Profile, Preferences).`]:[]),...(allowed&&notEligible?[`Held for your review: ${alert.eligibilityCheck.summary}`]:[]),...(letter&&!sendTemplate?letter.notes:[]),...(failure?[`A tailored letter could not be written (${failure}) so this draft uses your approved template.`]:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend?[sender&&accountKind(sender.email)==='personal'?`Reconnect ${sender.email} with Send permission to send this application.`:'Connect your personal Gmail with Send permission to send this application. InboxPilot never sends from a university or work account.']:[])];
-    const subject=(sendTemplate||!letter?`Application for ${role||'the advertised role'} - ${profile.name}`:letter.subject).replace(/[\r\n]/g,' ').slice(0,300);
-    const reply=sameAccount&&!!recipient&&recipient===message.replyTo;
-    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,alertId:alert.id,to:recipient||'',subject,body,threadId:reply?message.threadId:'',messageId:reply?message.messageId:'',attachmentIds:resume?[resume.id]:[],status:'review',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,tailored:!!letter&&!sendTemplate,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),approval:null,ruleHash:ruleHash(settings,profile)};
-    await this.store.update(data=>{data.drafts.push(draft);});
-    if(sendTemplate||sendTailored)await this.sendDraft(draft.id,approvalHash(draft,state.attachments),true);
-    else if(automatic||allowed)await this.notify('Application needs review','A tailored application needs your check before it can be sent. Open InboxPilot to review.');
-    return draft;
+    const reviewNotes=[...(letter?letter.notes:[]),...(failure?[`A tailored letter could not be written (${failure}) so this draft uses your approved template.`]:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend(sender)?[sender?`Connect ${sender.email} again and allow drafts and sending to send this application.`:'Connect your personal Gmail and allow drafts and sending to send this application. InboxPilot never sends from a university or work account.']:[])];
+    // The subject the post asks for, else the letter's own; an answer to the person who wrote joins their conversation.
+    const asked=askedSubject(message.text),wanted=(asked||letter?.subject||`Application for ${role||'the advertised role'} - ${profile.name}`).replace(/[\r\n]/g,' ').slice(0,300);
+    const place=conversation({message,recipient,account:sender,accountId:alert.accountId,subject:wanted}),joins=asked&&place.subject!==asked?{...place,threadId:'',subject:asked}:place;
+    const checks=manual||!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
+    // In Manual mode only what speaks against the email itself is worth a warning.
+    const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
+    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
+    await this.store.update(data=>{data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];});
+    await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
+    return this.store.read().drafts.find(item=>item.id===draft.id)||draft;
+  }
+  // Everything a letter is written from, and checked against.
+  async letterInput({alert,job,resume,state,all=false}) {
+    const {profile,settings}=state;
+    // The passages of your own work closest to this job, from the knowledge base, cleaned of pay, dates and personal details.
+    const evidence=all?this.profiles.ownWork(state):await this.profiles.evidence(`${alert.role||''} ${alert.company||''}\n${job.text}`,state).catch(()=>[]);
+    return {profile,resumeText:resume?.text||'',job,alert,style:state.style,signature:settings.signature,evidence,neverClaim:hubOf(profile).neverClaim};
+  }
+  // The job a draft answers, read again from its email.
+  async jobOf(alert,recruiterEmail) {
+    const message=await this.mail.message(alert.accountId,alert.messageId),opening=(alert.openings||[]).find(item=>item.recruiterEmail===recruiterEmail);
+    if(!opening)return {view:alert,job:message};
+    const part=splitOpenings(message.text,alert.openings.map(item=>item.recruiterEmail)).find(item=>item.email===recruiterEmail);
+    return {view:{...alert,...opening},job:openingJob(message,part,opening)};
+  }
+  // A letter you changed, here or in Gmail, is held to the same checks as one the model wrote.
+  async recheckLetter(draft) {
+    const state=this.store.read(),alert=state.alerts.find(item=>item.id===draft.alertId);
+    if(!alert)return ['The email it answers is no longer here, so your change could not be checked.'];
+    let found;try{found=await this.jobOf(alert,draft.checkedTo);}catch(error){if(['AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT'].includes(error.code))throw error;return ['The email it answers could not be read again, so your change could not be checked.'];}
+    const resume=state.attachments.find(file=>file.id===draft.attachmentIds[0]);
+    return letterFacts(await this.letterInput({alert:found.view,job:found.job,resume,state,all:true})).check({subject:draft.subject,body:draft.body});
   }
   async draftForAlert(alertId,recruiterEmail='') {
     const alert=this.store.read().alerts.find(item=>item.id===alertId);if(!alert)throw new AppError('ALERT_MISSING','Email not found.');
     if(!this.store.read().profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');
     const opening=recruiterEmail?(alert.openings||[]).find(item=>item.recruiterEmail===recruiterEmail):null;
     if(recruiterEmail&&!opening)throw new AppError('OPENING_MISSING','That opening is no longer listed. Refresh and try again.');
-    const message=await this.mail.message(alert.accountId,alert.messageId);
-    if(opening){const part=splitOpenings(message.text,alert.openings.map(item=>item.recruiterEmail)).find(item=>item.email===opening.recruiterEmail);return this.prepareDraft({...alert,...opening},openingJob(message,part,opening),{manual:true});}
-    return this.prepareDraft(alert,message,{manual:true});
+    const {view,job}=await this.jobOf(alert,opening?.recruiterEmail||'');
+    return this.prepareDraft(view,job,{manual:true});
   }
   async addCalendar(alertId) {
     const state=this.store.read(),alert=state.alerts.find(item=>item.id===alertId);
@@ -868,7 +960,7 @@ export class Automation {
         }
       }
     });
-    if(state.settings.notifications)await this.notify(moving?'Event moved':'Event cancelled',moving?'An interview, test or meeting was moved. Open InboxPilot for the new time.':'An interview, test or meeting was cancelled. Open InboxPilot for details.');
+    await this.tell(moving?'Event moved':'Event cancelled',moving?'An interview, test or meeting was moved. Open InboxPilot for the new time.':'An interview, test or meeting was cancelled. Open InboxPilot for details.');
     return Object.keys(calendar).length&&moving?'calendar-moved':'linked';
   }
   // Your answer when a change could refer to several events: one of them, or none ('' adds it as a new event).
@@ -929,36 +1021,74 @@ export class Automation {
     for(const alert of state.alerts.filter(item=>active(item)&&!item.reminded)) {
       const due=+new Date(alert.event.start)-state.settings.reminderMinutes*60000;
       if(this.now()>=due&&this.now()<=+new Date(alert.event.end)) {
-        await this.notify('Upcoming event','An interview, test or meeting is approaching. Open InboxPilot for details.');
+        // A test or an interview about to start is worth a notice in quiet hours too.
+        await this.tell('Upcoming event','An interview, test or meeting is approaching. Open InboxPilot for details.',{always:true});
         await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alert.id);if(current)current.reminded=true;});
       }
     }
   }
-  async sendDraft(id,expectedHash,automatic=false) {
-    let payload;
-    await this.store.update(state=>{
-      const draft=state.drafts.find(item=>item.id===id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');
-      if(draft.status!=='review')throw new AppError('SEND_STATE','This draft was sent or has an unresolved send attempt. It cannot be sent again.');
-      const account=state.accounts.find(item=>item.id===draft.accountId);
-      if(account&&accountKind(account.email)!=='personal'&&state.accounts.some(item=>accountKind(item.email)==='personal'))throw new AppError('SEND_ACCOUNT','Applications are sent from your personal Gmail, never from a university or work account.');
-      if(!account?.scopes.includes(SCOPES.send))throw new AppError('SEND_SCOPE','Reconnect this account with Send permission.');
-      if(!draft.attachmentIds.length||draft.attachmentIds.some(fileId=>!state.attachments.find(file=>file.id===fileId)?.approved))throw new AppError('RESUME_REQUIRED','Choose an approved resume before sending.');
-      const actual=approvalHash(draft,state.attachments);if(actual!==expectedHash)throw new AppError('DRAFT_CHANGED','The draft or attachments changed. Review them again.');
-      if(automatic&&(!state.settings.autoSend||!state.settings.allowedRecruiters.includes(draft.to)))throw new AppError('RULE_CHANGED','Automatic sending is no longer authorized.');
-      if(automatic&&draft.ruleHash!==ruleHash(state.settings,state.profile))throw new AppError('RULE_CHANGED','The automatic application rule or profile changed. Review this draft manually.');
-      payload={accountId:account.id,raw:mimeMessage(draft,account.email,state.attachments),threadId:draft.threadId};
-      draft.status='sending';draft.approval={hash:actual,mode:automatic?'rule':'review',at:new Date(this.now()).toISOString()};
-    });
-    try {
-      const sent=await this.mail.send(payload.accountId,payload.raw,payload.threadId);
-      await this.store.update(state=>{const draft=state.drafts.find(item=>item.id===id);draft.status='sent';draft.sentId=sent.id;draft.sentAt=new Date(this.now()).toISOString();});
-      await this.audit('sent','An approved application was accepted by Gmail.');return {sent:true};
-    }catch(error){await this.store.update(state=>{const draft=state.drafts.find(item=>item.id===id);if(draft){draft.status='uncertain';draft.error='The outcome is uncertain. Reconcile with Sent mail before any further action.';}});throw new AppError('SEND_UNCERTAIN','Gmail did not confirm the send. Automatic retry is blocked to prevent duplicates.',502);}
+  // Your approval of the exact draft you looked at (its approvalHash).
+  sendDraft(id,expectedHash) { return this.outbox.approve(id,expectedHash); }
+  reconcile(id) { return this.outbox.reconcile(id); }
+  // A draft as it stands now: read back from Gmail before it is shown.
+  async previewDraft(id) {
+    let checked='',error='';
+    try{checked=await this.outbox.exclusive(id,()=>this.outbox.pull(id));if(checked==='changed')await this.outbox.exclusive(id,()=>this.outbox.settle(id,{keepTime:true}));}
+    catch(failure){error=failure instanceof AppError?failure.message:'Gmail could not be reached.';}
+    const state=this.store.read(),draft=state.drafts.find(item=>item.id===id);
+    if(!draft)throw new AppError('DRAFT_MISSING',checked==='gone'?'This draft was deleted in Gmail, so it is gone here too.':'Draft not found.');
+    return {draft,hash:approvalHash(draft,state.attachments),changedInGmail:checked==='changed',...(error?{gmailError:error}:{})};
   }
-  async reconcile(id) {
-    const draft=this.store.read().drafts.find(item=>item.id===id);if(!draft||draft.status!=='uncertain')throw new AppError('SEND_STATE','Only uncertain sends can be reconciled.');
-    const found=await this.mail.findSent(draft.accountId,id);
-    if(found)await this.store.update(state=>{const current=state.drafts.find(item=>item.id===id);current.status='sent';current.sentId=found.id;current.error='';});
-    return {found:!!found,message:found?'Found in Sent mail.':'Not found yet. The send remains uncertain; check Gmail manually. No retry was performed.'};
+  // Your changes in the app: saved here and written to the draft in Gmail.
+  updateDraft(input) {
+    return this.outbox.exclusive(input.id,async()=>{
+      const current=this.store.read().drafts.find(item=>item.id===input.id);
+      if(!current||current.status!=='review')throw new AppError('DRAFT_STATE','Only unsent review drafts can be edited.');
+      if(!address(input.to)||typeof input.body!=='string'||input.body.length>12000||typeof input.subject!=='string'||/[\r\n]/.test(input.subject)||input.subject.length>300||!Array.isArray(input.attachmentIds)||input.attachmentIds.length>3)throw new AppError('DRAFT','Check recipient, subject, body and attachments.');
+      if(current.gmail?.id) {
+        const outcome=await this.outbox.pull(input.id);
+        if(outcome==='gone')throw new AppError('DRAFT_MISSING','This draft was deleted in Gmail, so your changes were not saved.');
+        if(outcome==='changed')throw new AppError('DRAFT_CHANGED','This draft was changed in Gmail while you were editing it here. The version from Gmail is shown now; make your changes to that one.');
+      }
+      await this.outbox.change(input.id,draft=>{
+        const to=address(input.to);if(to!==draft.to){draft.threadId='';draft.messageId='';}
+        Object.assign(draft,{to,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,others:[],strangeFiles:[],approval:null});
+        draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));
+      });
+      // The points listed for the letter are those of the text as it reads now.
+      if(current.tailored&&(input.body!==current.body||input.subject!==current.subject)) {
+        const notes=await this.recheckLetter({...current,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds}).catch(()=>null);
+        if(notes)await this.outbox.change(input.id,draft=>{const others=(draft.reviewNotes||[]).filter(note=>!(current.letterNotes||[]).includes(note));draft.letterNotes=notes;draft.reviewNotes=[...notes,...others];});
+      }
+      await this.outbox.place(input.id);
+      const state=this.store.read(),draft=state.drafts.find(item=>item.id===input.id);
+      if(!draft)throw new AppError('DRAFT_MISSING','This draft was deleted in Gmail, so your changes were not saved.');
+      return {hash:approvalHash(draft,state.attachments),draft};
+    });
+  }
+  // Emergency stop: nothing is sent any more, Google cancels InboxPilot's access to every account, and applications go
+  // back to Manual. What was read stays here. The service then locks your data when a passphrase is set (server.mjs).
+  async emergencyStop() {
+    const accounts=this.store.read().accounts,at=new Date(this.now()).toISOString();
+    if(this.running)this.halted=true;
+    await this.store.update(state=>{
+      state.sending={...sendingState(state),paused:true,pausedAt:at};
+      state.settings={...state.settings,applications:'manual',sources:{recruiter:'same',placement:'same'}};
+      Outbox.recall(state,'You chose Emergency stop, so it was not sent.');
+      for(const account of state.accounts)Object.assign(account,{enabled:false,tokens:{},scanCursor:null,lastError:'Emergency stop signed InboxPilot out of this account. Connect it again when you are ready.'});
+      note(state,'security','You chose Emergency stop. All sending is paused, applications are set to Manual, and InboxPilot was signed out of every Gmail account.',at);
+    });
+    const signedOut=[],waiting=[],byHand=[];
+    await Promise.all(accounts.filter(account=>account.tokens?.refresh_token).map(async account=>{
+      if(await this.google.revoke(account.tokens.refresh_token))signedOut.push(account.email);
+      else (queueRevoke(this.store,account)?waiting:byHand).push(account.email);
+    }));
+    this.google.forget?.();
+    await this.store.update(state=>{
+      if(signedOut.length)note(state,'security',`Google cancelled InboxPilot’s access to ${signedOut.join(' and ')}.`);
+      if(waiting.length)note(state,'security',`Google could not be reached to cancel the access to ${waiting.join(' and ')}. InboxPilot keeps trying while it is open.`);
+      if(byHand.length)note(state,'security',`Google could not be reached to cancel the access to ${byHand.join(' and ')}. Remove it at myaccount.google.com/permissions.`);
+    });
+    return {stopped:true,signedOut,waiting,byHand};
   }
 }

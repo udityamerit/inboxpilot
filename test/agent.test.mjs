@@ -1,0 +1,396 @@
+// The agent that applies: the eleven checks, routing, quiet hours, the outbox and what stops it (plan sections 6 and 7.3).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Automation, upgradeNames, upgradeSettings, validateSettings } from '../src/automation.mjs';
+import { automationApi } from '../src/automation-api.mjs';
+import { AppError } from '../src/errors.mjs';
+import { quietUntil } from '../src/agent/hours.mjs';
+import { GATES, SEND_GAP, companyOwns, decide, emailChecks, markLinks, modeFor, ruleHash, sourceOf } from '../src/agent/policy.mjs';
+import { askedSubject, canDraft, canSend, conversation, sendingAccount, yoursToAnswer } from '../src/agent/routing.mjs';
+import { SCOPES } from '../src/google.mjs';
+import { approvalHash, hash } from '../src/mail.mjs';
+import { companyFromAddress, companyName, roleFromText, roleName } from '../src/pipeline/names.mjs';
+import { MemoryStore, initialState } from '../src/store.mjs';
+import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
+
+const START = Date.parse('2026-12-07T06:00:00Z');   // 11:30 in Asia/Calcutta
+const MINUTE = 60000;
+const LETTER = 'Dear Hiring Team,\n\nI am applying for the Backend Intern role at Contoso. I built Tracker, a Flask app that records daily tasks, and I use Python for the services behind it, from the first sketch to the version people use.\n\nWorking on Tracker taught me to keep an interface small, to write tests before I change a query, and to look at real requests before I decide what to make faster. I also documented every endpoint so that a classmate could build a second screen on top of it without asking me how it works.\n\nThe work your posting describes is close to what I enjoy most: clear services, careful data handling and code that others can read. I would bring the same habits to your team and learn from the people who run these systems every day.\n\nMy resume is attached. Thank you for considering my profile.';
+const POST = 'Contoso is hiring a Backend Intern. Python and Flask required. Send your resume to hr@contoso.example.';
+
+// An engine on a synthetic mailbox with a clock you move. Two accounts: personal (p) and university (u, read only).
+function agent({ mode = 'automatic', settings = {}, text = POST, from = 'hr@contoso.example', subject = 'Backend Intern at Contoso', account = 'p', company = 'Contoso', role = 'Backend Intern', letter = LETTER, recruiterEmail = 'hr@contoso.example', skills = ['Python', 'Flask'], emails, scopes, hub = {} } = {}) {
+  const clock = { now: START };
+  const state = initialState();
+  state.profile = { name: 'Alex Example', email: 'alex@gmail.com', identity: '', persona: 'student', skills: 'Python, Flask, SQL', projects: 'Tracker: a Flask app for daily tasks.', interests: 'Backend Intern', confirmed: true, hub: { academics: { degree: 'B.Tech', branch: 'Computer Science', graduationYear: '2027', cgpa: '8.1', cgpaScale: '10' }, preferences: { minFit: 50 }, ...hub } };
+  state.settings = { ...state.settings, scanMode: 'all', enabled: true, model: 'local', resumeId: 'r1', notifications: true, applications: mode, signature: 'Best regards,\nAlex Example', ...settings };
+  state.accounts = [{ id: 'p', email: 'alex@gmail.com', enabled: true, scopes: scopes || [SCOPES.read, SCOPES.compose], tokens: { refresh_token: 'personal' } }, { id: 'u', email: 'alex.23bcs10042@uni.ac.in', enabled: true, scopes: [SCOPES.read], tokens: { refresh_token: 'university' } }];
+  const bytes = Buffer.from('Alex Example\nPython, Flask, SQL\nTracker – a Flask app');
+  state.attachments = [{ id: 'r1', name: 'resume.txt', mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text: bytes.toString(), sha256: hash(bytes), approved: true, tags: '' }];
+  const inbox = emails || [{ id: 'm1', account, text, from, subject, company, role, recruiterEmail, skills }];
+  const byId = id => inbox.find(item => item.id === id);
+  const mail = withDrafts({
+    listMessages: async accountId => ({ messages: inbox.filter(item => item.account === accountId).map(({ id }) => ({ id })) }),
+    messageSummary: async (_account, id) => ({ id, from: byId(id).from, subject: byId(id).subject, snippet: byId(id).text.slice(0, 200), labels: ['INBOX'] }),
+    message: async (_account, id) => { const item = byId(id); return { id, threadId: `t-${id}`, subject: item.subject, from: item.from, replyTo: item.replyTo || item.from, messageId: `<${id}@mail.example>`, text: item.text, receivedAt: new Date(START - 3600000).toISOString(), attachments: [], calendars: [] }; },
+  }, new SyntheticDrafts({ now: () => clock.now }));
+  const provider = { inspect: async () => ({ running: true, models: [] }), embeddingModel: async () => null, generate: async request => {
+    if (request.schema.properties.category) { const asked = JSON.stringify(request.messages), item = inbox.find(entry => asked.includes(entry.subject)) || inbox[0]; return { model: 'local', text: JSON.stringify({ category: 'job', importance: 'high', summary: 'A job.', company: item.company ?? company, role: item.role ?? role, recruiterEmail: item.recruiterEmail ?? '', skills: item.skills || skills, resumeSuggestions: [] }) }; }
+    return { model: 'local', text: JSON.stringify({ subject: 'Application for Backend Intern - Alex Example', body: typeof letter === 'function' ? letter(request) : letter }) };
+  } };
+  const notices = [], revoked = [], store = new MemoryStore(state), warnings = [];
+  const google = { revoke: async token => { revoked.push(token); return true; }, forget() {}, close() {} };
+  const engine = new Automation({ store, google, mail, provider, now: () => clock.now, notify: async (title, body, extra) => { notices.push({ title, body, ...extra }); }, security: accepted => warnings.find(item => !accepted.includes(item.code)) || null });
+  const draft = () => store.read().drafts[0];
+  return { engine, store, mail, box: mail.box, notices, revoked, warnings, clock, draft, api: (path, input = {}) => automationApi(path, input, engine), pass: minutes => { clock.now += minutes * MINUTE; } };
+}
+const why = draft => draft.held.join('\n');
+
+// ---------- The outbox ----------
+test('Automatic: an application becomes a Gmail draft, waits, says so, and goes out once', async () => {
+  const run = agent();
+  await run.engine.scan('p');
+  const waiting = run.draft();
+  assert.equal(waiting.status, 'outbox', why(waiting));
+  assert.deepEqual(waiting.gates.map(gate => gate.id), Object.keys(GATES), 'all eleven checks are recorded, in order');
+  assert.ok(waiting.gates.every(gate => gate.ok));
+  assert.equal(+new Date(waiting.sendAt), START + 10 * MINUTE);
+  assert.equal(run.box.drafts.size, 1, 'it is a real draft in Gmail');
+  const notice = run.notices.find(item => /^Sending your application to Contoso in 10 minutes$/.test(item.title));
+  assert.ok(notice, JSON.stringify(run.notices)); assert.deepEqual([notice.draftId, notice.cancel], [waiting.id, true]);
+
+  run.pass(9); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 0, 'nothing goes out before the time to cancel is over');
+  run.pass(1); await run.engine.outbox.deliver(); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 1);
+  const [sent] = run.box.sent, done = run.draft();
+  assert.deepEqual([sent.accountId, sent.to, sent.cc, sent.files], ['p', 'hr@contoso.example', '', ['resume.txt']]);
+  assert.equal(sent.threadId, 't-m1', 'an answer to an email in the personal inbox stays in its conversation');
+  assert.deepEqual([done.status, done.approval.mode, done.sentId, done.sentMessageId], ['sent', 'rule', 'sent-1', '<sent-1@mail.synthetic.test>']);
+  assert.equal(run.box.drafts.size, 0);
+  await run.engine.scan('p'); run.pass(30); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 1, 'the same email is never applied to twice');
+});
+
+test('Manual: every application waits for you and goes out only with your approval of what stands in Gmail', async () => {
+  const run = agent({ mode: 'manual' });
+  await run.engine.scan('p'); run.pass(60); await run.engine.outbox.deliver();
+  assert.deepEqual([run.draft().status, run.box.sent.length, run.box.drafts.size], ['review', 0, 1]);
+  const seen = await run.api('/api/drafts/preview', { id: run.draft().id });
+  await assert.rejects(run.api('/api/drafts/send', { id: run.draft().id, hash: 'something else' }), { code: 'DRAFT_CHANGED' });
+  await run.api('/api/drafts/send', { id: run.draft().id, hash: seen.hash });
+  assert.deepEqual([run.draft().status, run.draft().approval.mode, run.box.sent.length], ['sent', 'review', 1]);
+  await assert.rejects(run.api('/api/drafts/send', { id: run.draft().id, hash: seen.hash }), { code: 'SEND_STATE' });
+});
+
+test('a draft edited in Gmail is the version that gets sent, once its new text passed the checks', async () => {
+  const run = agent();
+  await run.engine.scan('p');
+  const id = run.draft().gmail.id;
+  run.box.edit(id, { body: LETTER.replace('clear services', 'small services') + '\n\nBest regards,\nAlex Example' });
+  run.pass(3); await run.engine.outbox.sync({ force: true });
+  assert.match(run.draft().body, /small services/); assert.ok(run.draft().editedInGmail);
+  assert.deepEqual([run.draft().status, +new Date(run.draft().sendAt)], ['outbox', START + 10 * MINUTE], 'an edit that passes keeps its time');
+  // Changed again just before it goes out: it is read back before it is sent.
+  run.box.edit(id, { body: LETTER.replace('clear services', 'tidy services') + '\n\nBest regards,\nAlex Example' });
+  run.pass(7); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 1, why(run.draft())); assert.match(run.box.sent[0].body, /tidy services/);
+
+  // A claim your resume does not support holds it.
+  const claimed = agent(); await claimed.engine.scan('p');
+  claimed.box.edit(claimed.draft().gmail.id, { body: LETTER + '\n\nI led 45 engineers.\n\nBest regards,\nAlex Example' });
+  claimed.pass(10); await claimed.engine.outbox.deliver();
+  assert.deepEqual([claimed.draft().status, claimed.box.sent.length], ['review', 0]); assert.match(why(claimed.draft()), /45/);
+
+  // A copy to someone else, another recipient, or a file you did not approve is never sent.
+  for (const [change, expected] of [[{ cc: 'friend@else.example' }, /also goes to friend@else\.example/], [{ to: 'other@contoso.example' }, /recipient was changed to other@contoso\.example/], [{ addFile: { name: 'other.pdf', bytes: Buffer.from('x') } }, /not one of your approved resumes: other\.pdf/]]) {
+    const changed = agent(); await changed.engine.scan('p');
+    changed.box.edit(changed.draft().gmail.id, change);
+    changed.pass(10); await changed.engine.outbox.deliver();
+    assert.equal(changed.box.sent.length, 0); assert.equal(changed.draft().status, 'review'); assert.match(why(changed.draft()), expected);
+  }
+});
+
+test('an approval is for the text you saw: a change in Gmail since then stops the send', async () => {
+  const run = agent({ mode: 'manual' });
+  await run.engine.scan('p');
+  const seen = await run.api('/api/drafts/preview', { id: run.draft().id });
+  run.box.edit(run.draft().gmail.id, { html: `<div>${LETTER.replace(/\n\n/g, '</div><div><br></div><div>')}</div><div><br></div><div>One more line.</div>` });
+  await assert.rejects(run.api('/api/drafts/send', { id: run.draft().id, hash: seen.hash }), { code: 'DRAFT_CHANGED' });
+  assert.equal(run.box.sent.length, 0);
+  const again = await run.api('/api/drafts/preview', { id: run.draft().id });
+  assert.match(again.draft.body, /One more line\.$/);
+  // Your change in the app is written to the Gmail draft too, and is what goes out.
+  const saved = await run.api('/api/drafts/update', { id: again.draft.id, to: again.draft.to, subject: 'Backend Intern - Alex Example', body: again.draft.body, attachmentIds: ['r1'] });
+  assert.equal((await run.mail.draft('p', run.draft().gmail.id)).subject, 'Backend Intern - Alex Example');
+  await run.api('/api/drafts/send', { id: again.draft.id, hash: saved.hash });
+  assert.deepEqual([run.box.sent[0].subject, /One more line/.test(run.box.sent[0].body)], ['Backend Intern - Alex Example', true]);
+});
+
+test('Cancel deletes the draft in Gmail, and that job is not written to again by itself', async () => {
+  const run = agent();
+  await run.engine.scan('p');
+  await run.api('/api/drafts/discard', { id: run.draft().id });
+  assert.deepEqual([run.store.read().drafts.length, run.box.drafts.size], [0, 0]);
+  run.pass(30); await run.engine.outbox.deliver(); assert.equal(run.box.sent.length, 0);
+  await run.store.update(state => { state.processed = {}; state.accounts[0].scanCursor = null; });
+  await run.engine.scan('p'); assert.equal(run.store.read().drafts.length, 0);
+  // You can still ask for it.
+  await run.api('/api/drafts/create', { alertId: run.store.read().alerts[0].id }); assert.equal(run.draft().status, 'review');
+});
+
+test('a draft deleted or sent in Gmail is gone or sent here too; "Review first" takes it out of the outbox', async () => {
+  const removed = agent(); await removed.engine.scan('p');
+  await removed.mail.deleteDraft('p', removed.draft().gmail.id); removed.pass(3); await removed.engine.outbox.sync();
+  assert.equal(removed.store.read().drafts.length, 0);
+  const sent = agent(); await sent.engine.scan('p');
+  sent.box.sendFromGmail('p', sent.draft().gmail.id); sent.pass(3); await sent.engine.outbox.sync();
+  assert.deepEqual([sent.draft().status, sent.draft().sentFrom], ['sent', 'gmail']);
+  sent.pass(10); await sent.engine.outbox.deliver(); assert.equal(sent.box.sent.length, 1);
+  const kept = agent(); await kept.engine.scan('p');
+  await kept.api('/api/drafts/keep', { id: kept.draft().id }); kept.pass(20); await kept.engine.outbox.deliver();
+  assert.deepEqual([kept.draft().status, kept.box.sent.length, kept.box.drafts.size], ['review', 0, 1]);
+});
+
+test('the daily limit and the three minutes between two sends hold across a scan', async () => {
+  const emails = ['Contoso', 'Fabrikam', 'Northwind'].map((name, index) => ({ id: `m${index}`, account: 'p', company: name, role: 'Backend Intern', from: `hr@${name.toLowerCase()}.example`, recruiterEmail: `hr@${name.toLowerCase()}.example`, subject: `Backend Intern at ${name}`, text: POST.replaceAll('Contoso', name).replaceAll('contoso', name.toLowerCase()) }));
+  const run = agent({ emails, settings: { dailyCap: 2 }, letter: request => LETTER.replaceAll('Contoso', /Fabrikam/.test(JSON.stringify(request.messages)) ? 'Fabrikam' : /Northwind/.test(JSON.stringify(request.messages)) ? 'Northwind' : 'Contoso') });
+  await run.engine.scan('p');
+  const drafts = run.store.read().drafts, going = drafts.filter(draft => draft.status === 'outbox').map(draft => +new Date(draft.sendAt)).sort();
+  assert.equal(going.length, 2, drafts.map(why).join('\n')); assert.equal(going[1] - going[0], SEND_GAP);
+  assert.match(why(drafts.find(draft => draft.status === 'review')), /daily limit/);
+  assert.equal(run.notices.filter(item => /Sending 2 applications/.test(item.title)).length, 1, 'one notice for the scan, not one for each');
+  for (let minute = 0; minute < 30; minute++) { run.pass(1); await run.engine.outbox.deliver(); }
+  assert.equal(run.box.sent.length, 2); assert.ok(run.box.sent[1].at - run.box.sent[0].at >= SEND_GAP);
+});
+
+test('quiet hours hold notifications and automatic sends until they end, and nothing else', async () => {
+  const settings = { timezone: 'Asia/Calcutta', quietHours: { on: true, from: '23:00', to: '07:00' } };
+  assert.equal(quietUntil(Date.parse('2026-12-07T17:30:00Z'), settings), Date.parse('2026-12-08T01:30:00Z'), '23:00 to 07:00 crosses midnight');
+  assert.equal(quietUntil(Date.parse('2026-12-07T17:29:59Z'), settings), 0);
+  assert.equal(quietUntil(Date.parse('2026-12-08T01:30:00Z'), settings), 0);
+  assert.equal(quietUntil(START, { ...settings, quietHours: { on: false, from: '00:00', to: '23:59' } }), 0);
+  const run = agent({ settings });
+  run.clock.now = Date.parse('2026-12-07T20:00:00Z');   // 01:30
+  await run.engine.scan('p');
+  assert.equal(run.store.read().alerts.length, 1, 'mail is still read'); assert.equal(run.notices.length, 0);
+  assert.equal(run.draft().status, 'outbox', why(run.draft())); assert.equal(run.draft().sendAt, '2026-12-08T01:40:00.000Z', 'it goes out ten minutes after quiet hours end');
+  for (let hour = 0; hour < 5; hour++) { run.pass(60); await run.engine.pulse(); }
+  assert.deepEqual([run.box.sent.length, run.notices.length], [0, 0]);
+  run.clock.now = Date.parse('2026-12-08T01:31:00Z'); await run.engine.pulse(); assert.equal(run.notices.length, 1);
+  run.clock.now = Date.parse('2026-12-08T01:40:00Z'); await run.engine.pulse(); assert.equal(run.box.sent.length, 1);
+});
+
+test('after the app was closed, an overdue application gets a new time to cancel; after a day it is yours to look at', async () => {
+  const run = agent(); await run.engine.scan('p');
+  run.pass(120); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 0); assert.equal(+new Date(run.draft().sendAt), run.clock.now + 10 * MINUTE);
+  run.pass(10); await run.engine.outbox.deliver(); assert.equal(run.box.sent.length, 1);
+  const old = agent(); await old.engine.scan('p'); old.pass(26 * 60); await old.engine.outbox.deliver();
+  assert.deepEqual([old.draft().status, old.box.sent.length], ['review', 0]); assert.match(why(old.draft()), /more than a day ago/);
+});
+
+// ---------- What stops it ----------
+test('Pause stops everything at once, your approvals too; Resume gives what waited a new time to cancel', async () => {
+  const run = agent(); await run.engine.scan('p');
+  await run.api('/api/sending/pause'); run.pass(15); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 0);
+  await run.api('/api/drafts/keep', { id: run.draft().id });
+  const seen = await run.api('/api/drafts/preview', { id: run.draft().id });
+  await assert.rejects(run.api('/api/drafts/send', { id: run.draft().id, hash: seen.hash }), { code: 'SENDING_PAUSED' });
+  await run.api('/api/sending/resume');
+  await run.api('/api/drafts/send', { id: run.draft().id, hash: seen.hash }); assert.equal(run.box.sent.length, 1);
+  const waited = agent(); await waited.engine.scan('p'); await waited.api('/api/sending/pause'); waited.pass(15); await waited.api('/api/sending/resume');
+  assert.equal(+new Date(waited.draft().sendAt), waited.clock.now + 10 * MINUTE);
+});
+
+test('a send Gmail did not confirm is never repeated, and Automatic pauses itself', async () => {
+  // Gmail took the message but its answer was lost: Sent mail settles it.
+  const lost = agent(); await lost.engine.scan('p'); lost.box.fail.sendAnswer = new Error('timeout'); lost.pass(10); await lost.engine.outbox.deliver();
+  assert.deepEqual([lost.draft().status, lost.box.sent.length], ['sent', 1]);
+  // Nothing can be found out: it stays uncertain and sending stops.
+  const run = agent(); await run.engine.scan('p');
+  run.box.fail.sendDraft = new Error('timeout'); run.box.fail.draft = undefined;
+  run.pass(10); await run.engine.outbox.deliver();
+  assert.equal(run.draft().status, 'uncertain'); assert.equal(run.store.read().sending.auto.code, 'UNCERTAIN');
+  assert.ok(run.notices.some(item => item.title === 'Automatic sending is paused'));
+  run.pass(10); await run.engine.outbox.deliver(); assert.equal(run.box.sent.length, 0);
+  // The draft is still in Gmail, so it was not sent: it comes back to you, not to the outbox.
+  await run.engine.outbox.sync({ force: true });
+  assert.deepEqual([run.draft().status, run.box.sent.length], ['review', 0]);
+});
+
+test('Automatic pauses itself after a revoked sign-in, a changed resume, a security warning and unusually many sends', async () => {
+  const revoked = agent(); await revoked.engine.scan('p');
+  revoked.box.fail.draft = Object.assign(new AppError('AUTH_REVOKED', 'Reconnect.'), { httpStatus: 401 }); revoked.pass(10); await revoked.engine.outbox.deliver();
+  assert.equal(revoked.store.read().sending.auto?.code, 'AUTH_REVOKED'); assert.equal(revoked.box.sent.length, 0);
+
+  const changed = agent(); await changed.engine.scan('p');
+  await changed.store.update(state => { state.attachments[0].data = Buffer.from('another file').toString('base64'); });
+  changed.pass(10); await changed.engine.outbox.deliver();
+  assert.equal(changed.box.sent.length, 0); assert.equal(changed.store.read().sending.auto?.code, 'CHECK');
+
+  const warned = agent(); await warned.engine.scan('p'); warned.warnings.push({ code: 'site:1', reason: 'InboxPilot stopped a connection.' });
+  warned.pass(10); await warned.engine.outbox.deliver();
+  assert.equal(warned.box.sent.length, 0); assert.deepEqual([warned.store.read().sending.auto.code, warned.store.read().sending.auto.reason], ['site:1', 'InboxPilot stopped a connection.']);
+  await warned.api('/api/sending/resume'); warned.pass(10); await warned.engine.outbox.deliver();
+  assert.equal(warned.box.sent.length, 1, 'resuming accepts that warning, and only that one');
+
+  const busy = agent(); await busy.engine.scan('p');
+  await busy.store.update(state => { for (let index = 0; index < 10; index++) state.drafts.push({ id: `s${index}`, status: 'sent', company: `Firm ${index}`, role: 'Analyst', accountId: 'p', to: `hr@firm${index}.example`, attachmentIds: [], sentAt: new Date(START).toISOString(), approval: { mode: 'rule', at: new Date(START).toISOString() } }); });
+  busy.pass(10); await busy.engine.outbox.deliver();
+  assert.equal(busy.box.sent.length, 0); assert.equal(busy.store.read().sending.auto.code, 'UNUSUAL');
+});
+
+test('Emergency stop: nothing goes out, every account is signed out at Google, and applications are Manual again', async () => {
+  const run = agent({ settings: { sources: { recruiter: 'automatic', placement: 'same' } } }); await run.engine.scan('p');
+  const result = await run.api('/api/sending/stop'), state = run.store.read();
+  assert.deepEqual(run.revoked.sort(), ['personal', 'university']); assert.deepEqual(result.signedOut.sort(), ['alex.23bcs10042@uni.ac.in', 'alex@gmail.com']);
+  assert.deepEqual([state.sending.paused, state.settings.applications, state.settings.sources.recruiter], [true, 'manual', 'same']);
+  assert.ok(state.accounts.every(account => !account.enabled && !account.tokens.refresh_token));
+  assert.equal(state.drafts[0].status, 'review'); assert.equal(state.alerts.length, 1, 'what was read stays');
+  run.pass(60); await run.engine.outbox.deliver(); assert.equal(run.box.sent.length, 0);
+});
+
+test('switching to Manual brings back what waits; Automatic needs a confirmed profile, a resume and a personal Gmail', async () => {
+  const run = agent(); await run.engine.scan('p');
+  await run.api('/api/settings', { applications: 'manual' });
+  assert.equal(run.draft().status, 'review'); run.pass(20); await run.engine.outbox.deliver(); assert.equal(run.box.sent.length, 0);
+  const refuse = async (change, expected) => { const other = agent({ mode: 'manual' }); await other.store.update(change); await assert.rejects(other.api('/api/settings', { applications: 'automatic' }), error => expected.test(error.message)); assert.equal(other.store.read().settings.applications, 'manual'); };
+  await refuse(state => { state.profile.confirmed = false; }, /Confirm your profile/);
+  await refuse(state => { state.attachments[0].approved = false; state.settings.resumeId = ''; }, /Approve a resume/);
+  await refuse(state => { state.accounts = state.accounts.filter(account => account.id === 'u'); }, /Connect your personal Gmail/);
+  await refuse(state => { state.accounts[0].scopes = [SCOPES.read, SCOPES.send]; }, /allow drafts and sending/);
+  await refuse(state => { state.settings.model = 'cloud:groq/llama-3.3-70b-versatile'; }, /online model/);
+});
+
+// ---------- The eleven checks ----------
+test('the source decides Manual or Automatic when it has a choice of its own', () => {
+  const accounts = [{ id: 'u', email: 'alex.23bcs10042@uni.ac.in' }], settings = { applications: 'manual', sources: { recruiter: 'automatic', placement: 'same' } };
+  assert.equal(sourceOf('placementoffice@uni.ac.in', accounts), 'placement'); assert.equal(sourceOf('hr@contoso.example', accounts), 'recruiter');
+  assert.deepEqual([modeFor(settings, 'recruiter'), modeFor(settings, 'placement')], ['automatic', 'manual']);
+  assert.equal(modeFor({ ...settings, applications: 'automatic', sources: { placement: 'manual' } }, 'placement'), 'manual');
+});
+
+test('checks 1 to 5: what an email may not say before an application goes out by itself', () => {
+  const profile = agent().store.read().profile, accounts = agent().store.read().accounts;
+  const judge = (over = {}) => { const text = over.text ?? POST, from = over.from ?? 'hr@contoso.example'; return emailChecks({ job: markLinks(text), around: markLinks(over.around || ''), message: { from }, recipient: 'hr@contoso.example', company: 'Contoso', role: 'Backend Intern', kind: 'internship', fit: { score: 80 }, profile, accounts, ...over }); };
+  const failing = over => judge(over).filter(check => !check.ok).map(check => check.id);
+  assert.deepEqual(failing(), []);
+  assert.deepEqual(failing({ text: `${POST} Our website is https://contoso.example/about.` }), [], 'an ordinary link is fine');
+  const cases = {
+    'a form': [{ text: `${POST} Fill this form: https://forms.gle/abc123` }, 'asks'],
+    'a portal': [{ text: 'Contoso is hiring a Backend Intern. Apply on our careers portal. Resume queries: hr@contoso.example.' }, 'asks'],
+    'a campus drive': [{ text: `Campus drive of Contoso on 12 December. ${POST}` }, 'asks'],
+    'no contact': [{ text: `${POST} Students must not contact the company directly.` }, 'asks'],
+    'no contact, said around a list': [{ around: 'Do not write to the recruiters directly.' }, 'asks'],
+    'only a question address': [{ text: 'Contoso is hiring a Backend Intern. For queries write to hr@contoso.example.' }, 'asks'],
+    'an address that is not in the email': [{ text: POST.replace('hr@contoso.example', 'our team') }, 'recipient'],
+    'an address nobody reads': [{ recipient: 'no-reply@contoso.example', text: POST.replace('hr@', 'no-reply@') }, 'recipient'],
+    'the placement office': [{ recipient: 'placementoffice@uni.ac.in', text: POST.replace('hr@contoso.example', 'placementoffice@uni.ac.in') }, 'recipient'],
+    'a fee': [{ text: `${POST} A refundable registration fee of Rs 500 applies.` }, 'scam'],
+    'a shortened link': [{ text: `${POST} Details: https://bit.ly/3abc` }, 'scam'],
+    'free mail': [{ recipient: 'contoso.hr@gmail.com', text: POST.replace('hr@contoso.example', 'contoso.hr@gmail.com') }, 'scam'],
+    'another company’s address': [{ recipient: 'hr@fastjobs.example', text: POST.replace('hr@contoso.example', 'hr@fastjobs.example') }, 'scam'],
+    'a sender who is someone else': [{ from: 'agent@fastjobs.example' }, 'scam'],
+    'no company named': [{ company: '' }, 'scam'],
+    'text written to an assistant': [{ removed: 1 }, 'scam'],
+    'criteria that cannot be checked': [{ eligibility: { status: 'unknown', summary: 'Your class 10 marks are not in your profile.' } }, 'eligible'],
+    'a fit below your minimum': [{ fit: { score: 49 } }, 'fit'],
+    'no fit score': [{ fit: null }, 'fit'],
+    'a company you skip': [{ profile: { ...profile, hub: { ...profile.hub, preferences: { minFit: 50, skipCompanies: ['Contoso Ltd'] } } } }, 'fit'],
+    'a kind of job you do not look for': [{ kind: 'full-time job', profile: { ...profile, hub: { ...profile.hub, preferences: { minFit: 50, jobTypes: ['Internship'] } } } }, 'fit'],
+  };
+  for (const [name, [over, id]] of Object.entries(cases)) assert.ok(failing(over).includes(id), `${name}: ${JSON.stringify(judge(over).filter(check => !check.ok))}`);
+  const drive = { id: 'd1', subject: 'Contoso campus drive: registration open', summary: '', company: 'Contoso', role: 'Backend Intern', from: 'placementoffice@uni.ac.in' };
+  assert.ok(failing({ alerts: [drive] }).includes('asks'), 'a company with a campus drive is never contacted directly');
+  for (const check of judge({ text: '', recipient: '', fit: null, company: '' })) if (!check.ok) assert.ok(check.why.length > 10 && !/undefined|null|NaN/.test(check.why), check.why);
+});
+
+test('checks 6 to 11: what may not have changed by the time it goes out', () => {
+  const state = agent().store.read(), at = START;
+  const base = { id: 'd1', accountId: 'p', alertId: 'a1', to: 'hr@contoso.example', checkedTo: 'hr@contoso.example', company: 'Contoso', role: 'Backend Intern', status: 'outbox', sendAt: new Date(at).toISOString(), attachmentIds: ['r1'], tailored: true, letterNotes: [], writer: 'local', fit: { score: 80 }, checks: ['asks', 'recipient', 'scam', 'eligible', 'fit'].map(id => ({ id, ok: true, why: '' })), ruleHash: ruleHash(state.settings, state.profile), createdAt: new Date(at).toISOString() };
+  const judge = (draft = {}, change = () => {}, extra = {}) => { const copy = structuredClone(state), item = { ...base, ...draft }; copy.drafts = [item]; change(copy); return decide(item, copy, { now: at, ...extra }); };
+  const failing = (...args) => judge(...args).gates.filter(gate => !gate.ok).map(gate => gate.id);
+  assert.deepEqual(failing(), []); assert.equal(judge().until, 0);
+  const sent = (fields = {}) => ({ id: 's1', status: 'sent', accountId: 'p', company: 'Contoso Pvt Ltd', role: 'Backend Development Intern', to: 'x@contoso.example', attachmentIds: [], sentAt: new Date(at - 5 * 86400000).toISOString(), ...fields });
+  assert.deepEqual(failing({}, copy => { copy.drafts.push(sent({ role: 'Backend Intern' })); }), ['duplicate'], 'the same company and role, from any account');
+  assert.deepEqual(failing({}, copy => { copy.drafts.push(sent({ role: 'Sales Executive' })); }), []);
+  assert.deepEqual(failing({}, copy => { copy.drafts.push(sent({ role: 'Backend Intern', sentAt: new Date(at - 91 * 86400000).toISOString() })); }), []);
+  assert.deepEqual(failing({}, () => {}, { written: 1 }), ['duplicate'], 'a message you wrote yourself counts');
+  assert.deepEqual(failing({ role: '' }), ['duplicate']);
+  assert.deepEqual(failing({ letterNotes: ['Check the number 40.'] }), ['letter']); assert.deepEqual(failing({ tailored: false }), ['letter']);
+  assert.deepEqual(failing({}, copy => { copy.attachments[0].approved = false; }), ['letter']);
+  assert.deepEqual(failing({ to: 'x@contoso.example' }), ['recipient']);
+  assert.deepEqual(failing({ accountId: 'u' }), ['account'], 'never from the university account');
+  assert.deepEqual(failing({}, copy => { copy.accounts[0].scopes = [SCOPES.read, SCOPES.send]; }), ['account']);
+  assert.deepEqual(failing({}, copy => { copy.profile.skills += ', Rust'; }), ['rules']); assert.deepEqual(failing({}, copy => { copy.profile.confirmed = false; }), ['rules']);
+  assert.deepEqual(failing({}, copy => { copy.settings.blocked = ['contoso.example']; }), ['recipient', 'rules']);
+  assert.deepEqual(failing({ ruleHash: ruleHash({ ...state.settings, onlyTo: ['fabrikam.example'] }, state.profile) }, copy => { copy.settings.onlyTo = ['fabrikam.example']; }), ['recipient']);
+  assert.deepEqual(failing({ writer: 'cloud:groq/llama-3.3-70b-versatile' }), ['rules']);
+  const today = Array.from({ length: 15 }, (_, index) => sent({ id: `s${index}`, company: `Firm ${index}`, sentAt: new Date(at - 3600000).toISOString() }));
+  assert.deepEqual(failing({}, copy => { copy.drafts.push(...today); }), ['limits']); assert.deepEqual(failing({}, copy => { copy.drafts.push(...today.slice(1)); }), []);
+  // Two minutes after another one: it waits one more minute, it is not held.
+  const soon = judge({}, copy => { copy.drafts.push(sent({ company: 'Fabrikam', sentAt: new Date(at - 2 * MINUTE).toISOString() })); }); assert.deepEqual([soon.passed, soon.until], [true, at + MINUTE]);
+});
+
+test('whose address is it: company names against recruiter addresses', () => {
+  for (const [company, email, expected] of [['Contoso Technologies Pvt Ltd', 'hr@contoso.example', true], ['Cobalt Ridge Systems', 'talent@careers.cobaltridge.co.in', true], ['Tata Consultancy Services', 'jobs@tcs.example', true], ['Contoso', 'hr@fabrikam.example', false], ['Smart Data Labs', 'hr@smarthire.example', false], ['', 'hr@contoso.example', false]]) assert.equal(companyOwns(company, email), expected, `${company} ${email}`);
+});
+
+// ---------- Routing ----------
+test('an email in the university inbox is applied to from the personal account, in the recruiter’s conversation', async () => {
+  const run = agent({ account: 'u' });
+  await run.engine.scan('u'); run.pass(10); await run.engine.outbox.deliver();
+  assert.equal(run.box.sent.length, 1, why(run.draft()));
+  const [sent] = run.box.sent;
+  assert.deepEqual([sent.accountId, sent.replyTo, sent.subject], ['p', '<m1@mail.example>', 'Re: Backend Intern at Contoso']);
+  assert.notEqual(sent.threadId, 't-m1', 'a conversation of the other mailbox is not named');
+});
+
+test('routing: accounts, conversations and the subject a post asks for', () => {
+  const personal = { id: 'p', email: 'alex@gmail.com', scopes: [SCOPES.compose] }, university = { id: 'u', email: 'alex@uni.ac.in', scopes: [SCOPES.compose, SCOPES.send] };
+  assert.equal(sendingAccount([university, personal], 'u').id, 'p'); assert.equal(sendingAccount([university], 'u'), null);
+  assert.deepEqual([canDraft(university), canSend(university)], [false, false], 'not even with the permission');
+  const message = { id: 'm', threadId: 't', messageId: '<x@y.example>', from: 'office@uni.ac.in', replyTo: 'office@uni.ac.in', subject: 'Openings' };
+  assert.deepEqual(conversation({ message, recipient: 'hr@contoso.example', account: personal, accountId: 'p', subject: 'S' }), { threadId: '', messageId: '', subject: 'S' }, 'an address found in a list starts a new message');
+  assert.equal(askedSubject('Mail your resume with the subject “Backend Intern - 2027”.'), 'Backend Intern - 2027'); assert.equal(askedSubject('Use the subject line "<Role> - <Your name>".'), '');
+});
+
+test('what only you can answer becomes a to-do: InboxPilot never sends from the college address', async () => {
+  const accounts = [{ id: 'u', email: 'alex.23bcs10042@uni.ac.in' }];
+  assert.match(yoursToAnswer({ from: 'hr@contoso.example', text: 'Apply from your college email ID only. Send your resume to hr@contoso.example.' }, accounts, ['hr@contoso.example']), /college address/);
+  assert.match(yoursToAnswer({ from: 'placementoffice@uni.ac.in', text: 'Interested students, reply to this email with your resume.' }, accounts, []), /placement office asks for a reply/);
+  assert.equal(yoursToAnswer({ from: 'hr@contoso.example', text: POST }, accounts, ['hr@contoso.example']), '');
+  const run = agent({ text: `${POST} Apply from your college email ID only.` }); await run.engine.scan('p');
+  assert.equal(run.store.read().drafts.length, 0); assert.match(run.store.read().alerts[0].toDo, /college address/);
+});
+
+test('an account with only the older permission still sends what you approve, but keeps no draft and never sends by itself', async () => {
+  const run = agent({ scopes: [SCOPES.read, SCOPES.send] }); await run.engine.scan('p');
+  assert.equal(run.box.drafts.size, 0); assert.equal(run.draft().status, 'review'); assert.match(why(run.draft()), /allow drafts and sending/);
+  await run.api('/api/drafts/send', { id: run.draft().id, hash: approvalHash(run.draft(), run.store.read().attachments) });
+  assert.deepEqual([run.box.sent.length, run.box.calls.send], [1, 1]);
+});
+
+// ---------- Upgrading and names ----------
+test('settings of 0.6 become Manual, with the approved addresses kept as "only these"', () => {
+  const state = initialState(); state.settings = { ...state.settings, autoSend: true, autoSendTailored: true, allowedRecruiters: ['hr@contoso.example'] };
+  upgradeSettings(state);
+  assert.deepEqual([state.settings.applications, state.settings.onlyTo, state.settings.undoMinutes, state.settings.dailyCap], ['manual', ['hr@contoso.example'], 10, 15]);
+  assert.ok(!('autoSend' in state.settings) && !('allowedRecruiters' in state.settings));
+  const before = structuredClone(state); upgradeSettings(state); assert.deepEqual(state, before, 'once is enough');
+  assert.deepEqual(validateSettings({ onlyTo: ['@Contoso.example', 'HR@fabrikam.example', 'contoso.example'] }, state.settings).onlyTo, ['contoso.example', 'hr@fabrikam.example']);
+});
+
+test('a slogan is not a company and praise is not a role', () => {
+  for (const slogan of ['🚀 We\'re Hiring', 'We are hiring', 'Join Our Team', 'Urgent Requirement', 'Hiring Alert', 'Exciting Opportunity', 'talented']) assert.equal(companyName(slogan), '', slogan);
+  for (const name of ['Great Learning', 'The Souled Store', 'WeWork', 'Contoso Labs']) assert.equal(companyName(name), name);
+  assert.equal(companyName('✨ Contoso Labs ✨'), 'Contoso Labs');
+  assert.deepEqual(['talented', 'passionate individuals', 'talented Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee'].map(roleName), ['', '', 'Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee']);
+  assert.equal(companyFromAddress('🚀 We\'re Hiring\nNorthWind builds tools. Mail asha@northwind.example', 'asha@northwind.example'), 'NorthWind'); assert.equal(companyFromAddress('Mail asha@northwind.example', 'asha@northwind.example'), '');
+  assert.equal(roleFromText('Contoso is looking for talented\nFull Stack Developer Intern'), 'Full Stack Developer Intern');
+  const state = { alerts: [{ company: '', role: '', summary: 'This email lists 2 openings with an address to apply to: x.', openings: [{ company: '🚀 We\'re Hiring', role: 'Developer Intern', fit: 'strong' }, { company: 'Contoso', role: 'talented', fit: 'some' }] }] };
+  upgradeNames(state);
+  assert.equal(state.alerts[0].summary, 'This email lists 2 openings with an address to apply to: Developer Intern and Contoso. One fits your profile, and 1 partly.');
+});
