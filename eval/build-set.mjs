@@ -311,7 +311,8 @@ const resumes = [
   { id: 'vision', name: 'asha-verma-vision.txt', text: resumeText('Computer vision engineer. Projects: TrafficCount, a co-authored YOLO and OpenCV toolkit that counts vehicles in traffic camera video with PyTorch; object detection, tracking and image processing.') },
   { id: 'data', name: 'asha-verma-data.txt', text: resumeText('Data analyst and data scientist. Projects: Retail Insights, analysis of 2 million retail transactions with Pandas and SQL to find seasonal buying patterns; statistics, dashboards and reporting. Experience: Data Science Intern at Tailspin Analytics.') },
 ];
-const masterProfile = readFileSync(new URL('../test/fixtures/master-profile.md', import.meta.url), 'utf8');
+// Line endings depend on how Git checked the file out; the set always uses \n.
+const masterProfile = readFileSync(new URL('../test/fixtures/master-profile.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const v2 = { ...set, version: 2, profile: { ...profile }, masterProfile, resumes, defaultResume: 'ml', emails: v2emails };
 
 // node eval/build-set.mjs [v1 file] [v2 file]: the defaults are eval/sets/v1.json and v2.json; a test writes elsewhere to
