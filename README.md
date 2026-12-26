@@ -207,7 +207,7 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
 
 - **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
-- Automatic sending pauses itself when Google ends the access, a send is not confirmed, a check fails right before sending, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
+- Automatic sending pauses itself when Google ends the access, a send is not confirmed, the resume or draft no longer matches what was approved, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
 
 ## Resumes and Overleaf
 

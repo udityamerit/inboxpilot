@@ -15,7 +15,7 @@ Applications that can go out by themselves, a page for all of them, and a cleare
 - **Draft requests join a queue.** **Draft application** works during a scan, and your request goes ahead of the next email.
 - **Limits you set:** applications a day, quiet hours, only these companies, never these.
 - **Pause all sending** is always in view. **Emergency stop** ends all sending and signs InboxPilot out of every account.
-- **Sending pauses itself** when something is wrong: Google ends the access, a send is not confirmed, a check fails at the last moment, unusually many go out within an hour, or two automatic applications come back.
+- **Sending pauses itself** when something is wrong: Google ends the access, a send is not confirmed, the resume or draft no longer matches what was approved, unusually many go out within an hour, or two automatic applications come back.
 - **"Undeliverable" emails say what happened.** You see which address failed, why, and what to do. The application is marked as not delivered, and that address is never written to automatically again.
 
 ### Changed
