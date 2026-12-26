@@ -20,7 +20,8 @@ Understanding, Phase 1 of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): I
 
 - **Dates are read by code**, in words ("9th December 2026 by 10.00 am"), numbers and ISO times, with your time zone and the email's sent date. Deadlines are kept apart from events, a postponement keeps the old time, and two days for one round are offered as a choice.
 - **The company and role come from the email's own words** first: labelled lines, table rows and the subject shapes placement offices use. Your own university is never taken as the company.
-- Placement-office mail is recognised from batch lists and PAT addresses too, and its round notices are always read.
+- Placement-office mail is recognised from batch lists and PAT addresses too, and its round notices are always read. So is a new drive whose subject does not say which batch or programme it is for.
+- **Lists of openings are about four times faster.** Code reads each post's company, role, skills, eligibility and deadline and writes the summary; the model only labels each post's fit in one short call. With qwen3:8b, a 3-company digest takes about 5 seconds instead of about 20.
 - A notice that lists other students by ID and not you is marked so and kept off your calendar. Notices sent to the whole batch go on your calendar only if they name you, or you registered for that drive or applied to the company.
 - Text written to an AI assistant inside an email is removed before any model reads it.
 - An email that reached both inboxes, or was forwarded unchanged, is read once and shown once. A job that reached both is drafted once.
