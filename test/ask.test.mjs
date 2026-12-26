@@ -141,9 +141,14 @@ test('questions the way people say them reach the right lookup', () => {
     replies: ['Did anyone write back to me?', 'Has Contoso got back to me?', 'Did any recruiter reply to my applications in the last 7 days?'],
     drives: ['Which companies came for placement this month?', 'Which drives am I eligible for?'],
     placement: ['What did my college send yesterday?', 'Any mail from the placement cell?'],
-    latest: ['What is new today?', 'Summarise my important emails'],
+    latest: ['What is new today?', 'Summarise my important emails', 'okay so let\u2019s check my recent activity', 'check my mail', 'any updates?', 'what happened in my inbox today'],
     search: ['Find the email about the hostel fee'],
   })) for (const question of questions) assert.equal(readQuestion(question, context, alerts).topic, topic, question);
+});
+
+test('without a connected Gmail the answer says what to do', () => {
+  const state = stateWith([]); state.accounts = [];
+  for (const question of ['tests this week', 'hostel fee', 'any updates']) assert.match(answerQuestion(state, question, context).text, /^InboxPilot has no email to answer from yet\. Open Accounts & schedules, connect your Gmail/);
 });
 
 test('a short question goes on from the one before it', () => {

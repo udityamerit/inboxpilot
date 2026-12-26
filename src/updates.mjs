@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { downloadFile } from './download.mjs';
 import { AppError } from './errors.mjs';
 import { RELEASE_PUBLIC_KEY, verifyRelease } from './security/release-key.mjs';
 
@@ -41,9 +41,9 @@ export class UpdateChecker {
   constructor({
     fetchImpl = globalThis.fetch, repo = RELEASE_REPO, current = VERSION, arch = process.arch, notify = async () => {}, now = () => Date.now(),
     folder = join(HOME, 'updates'), settingsFile = join(HOME, 'update-settings.json'), canInstall = packagedCopy(APP_FOLDER),
-    spawnImpl = spawn, isBusy = () => false, installDelay = 120_000, retryDelay = 60_000, publicKey = RELEASE_PUBLIC_KEY,
+    spawnImpl = spawn, isBusy = () => false, installDelay = 120_000, retryDelay = 60_000, publicKey = RELEASE_PUBLIC_KEY, downloadWait = 1000,
   } = {}) {
-    Object.assign(this, { fetchImpl, repo, arch, notify, now, folder, settingsFile, spawnImpl, isBusy, installDelay, retryDelay, publicKey });
+    Object.assign(this, { fetchImpl, repo, arch, notify, now, folder, settingsFile, spawnImpl, isBusy, installDelay, retryDelay, publicKey, downloadWait });
     this.pendingFile = join(folder, 'pending.json');
     this.state = {
       current, latest: '', available: false, downloadUrl: '', pageUrl: `https://github.com/${repo}/releases/latest`, fileName: '', kind: '', size: 0, notes: '', publishedAt: '', checkedAt: '', error: '',
@@ -166,18 +166,10 @@ export class UpdateChecker {
         const target = join(this.folder, fileName), partial = `${target}.partial`;
         // A file kept from an earlier download is used again when it still matches.
         if (!existsSync(target) || await sha256(target) !== expected) {
-          const response = await this.fetchImpl(downloadUrl, { headers: this.headers(), signal: AbortSignal.timeout(30 * 60_000) });
-          if (!response.ok || !response.body) throw new AppError('UPDATE_DOWNLOAD', 'The update could not be downloaded right now. Try again later.', 502);
-          const hash = createHash('sha256'), state = this.state;
-          let received = 0;
-          const counter = new Transform({ transform(chunk, _encoding, done) {
-            received += chunk.length;
-            if (received > MAX_INSTALLER) return done(new AppError('UPDATE_DOWNLOAD', 'The download did not look like an InboxPilot update, so it was stopped.', 502));
-            hash.update(chunk); state.received = received; done(null, chunk);
-          } });
-          try { await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(partial)); }
-          catch (error) { await rm(partial, { force: true }); throw error; }
-          if (hash.digest('hex') !== expected) {
+          // A dropped connection carries on where it stopped, now or the next time you choose Update now.
+          const state = this.state;
+          await downloadFile({ fetchImpl: this.fetchImpl, url: downloadUrl, headers: this.headers(), file: partial, size: state.size || 0, max: MAX_INSTALLER, signal: AbortSignal.timeout(60 * 60_000), waitMs: this.downloadWait, onProgress: bytes => { state.received = bytes; } });
+          if (await sha256(partial) !== expected) {
             await rm(partial, { force: true });
             throw new AppError('UPDATE_CHECKSUM', 'The update did not arrive complete, so InboxPilot deleted it. Try again later.', 502);
           }

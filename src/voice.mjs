@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { downloadFile } from './download.mjs';
 import { AppError } from './errors.mjs';
 import { endProcessTree } from './ollama.mjs';
 import { allowVoiceEngine, closeVoiceEngine } from './security/egress.mjs';
@@ -71,8 +72,8 @@ const freePort = () => new Promise((resolve, reject) => { const probe = createSe
 const answers = port => new Promise(resolve => { const socket = connect({ port, host: '127.0.0.1' }); const done = value => { socket.destroy(); resolve(value); }; socket.setTimeout(1000, () => done(false)); socket.once('connect', () => done(true)); socket.once('error', () => done(false)); });
 
 export class VoiceService {
-  constructor({ store, cloud = null, engineFolder = defaultEngineFolder(), modelFolder = defaultModelFolder(), model = VOICE_MODEL, fetchImpl = (...args) => globalThis.fetch(...args), spawnImpl = spawn, endTree = endProcessTree, answersAt = answers, idleMs = IDLE_MS }) {
-    Object.assign(this, { store, cloud, engineFolder, modelFolder, model, fetch: fetchImpl, spawn: spawnImpl, endTree, answersAt, idleMs });
+  constructor({ store, cloud = null, engineFolder = defaultEngineFolder(), modelFolder = defaultModelFolder(), model = VOICE_MODEL, fetchImpl = (...args) => globalThis.fetch(...args), spawnImpl = spawn, endTree = endProcessTree, answersAt = answers, idleMs = IDLE_MS, downloadWait = 1000 }) {
+    Object.assign(this, { store, cloud, engineFolder, modelFolder, model, fetch: fetchImpl, spawn: spawnImpl, endTree, answersAt, idleMs, downloadWait });
     this.modelPath = join(modelFolder, model.file);
     this.engine = null; this.starting = null; this.idle = null; this.download = null; this.line = Promise.resolve();
   }
@@ -119,19 +120,8 @@ export class VoiceService {
   async fetchModel(job) {
     await mkdir(this.modelFolder, { recursive: true });
     const part = this.modelPath + '.part';
-    let have = (await stat(part).catch(() => null))?.size || 0;
-    if (have > this.model.bytes) { await rm(part, { force: true }); have = 0; }
-    if (have < this.model.bytes) {
-      const response = await this.fetch(this.model.url, { headers: have ? { Range: `bytes=${have}-` } : {}, signal: job.controller.signal });
-      if (have && response.status === 200) have = 0;
-      if (!response.ok || !response.body) throw new Error('download');
-      const file = await open(part, have ? 'a' : 'w');
-      job.completed = have;
-      try { for await (const chunk of response.body) { await file.write(chunk); job.completed += chunk.length; if (job.completed > this.model.bytes) break; } }
-      catch (error) { if (error?.code === 'ENOSPC') throw new AppError('VOICE_DISK', 'There is not enough free space on this PC for the voice model. Free about 1 GB, then try again.'); throw error; }
-      finally { await file.close(); }
-      if (job.completed < this.model.bytes) throw new Error('download');
-    }
+    try { await downloadFile({ fetchImpl: this.fetch, url: this.model.url, file: part, size: this.model.bytes, max: this.model.bytes, signal: job.controller.signal, waitMs: this.downloadWait, onProgress: bytes => { job.completed = bytes; } }); }
+    catch (error) { if (error?.code === 'ENOSPC') throw new AppError('VOICE_DISK', 'There is not enough free space on this PC for the voice model. Free about 1 GB, then try again.'); throw error; }
     // Only the exact file that was tested is ever used.
     job.checking = true; job.completed = this.model.bytes;
     const hash = createHash('sha256');

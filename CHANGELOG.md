@@ -2,6 +2,16 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-27
+
+### Changed
+
+- **Ask knows more everyday questions**, such as "check my recent activity", "check my mail" and "any updates?". Before you connect Gmail, it says what to do first instead of "nothing found".
+
+### Fixed
+
+- **Updates and the voice model carry on after a dropped connection.** A break in your internet used to stop an update midway, and choosing **Update now** again started it from the beginning. InboxPilot now continues from where it stopped, tries again by itself several times, and notices when a download has gone quiet.
+
 ## [0.6.1] - 2026-12-27
 
 Speak to Ask, a profile that fills itself from your resume, and messages in plain words.

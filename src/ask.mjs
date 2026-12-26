@@ -57,7 +57,7 @@ const TOPICS = [
   ['placement', /\b(?:placement (?:office|cell|team)|cdc|from (?:the )?placement|(?:university|college|campus) (?:e?mails?|send|sent|office)|(?:from|by) (?:my |the )?(?:university|college|campus))\b/],
   ['events', /\b(?:tests?|assessments?|exams?|interviews?|ppts?|pre-?placement talks?|talks?|rounds?|events?|schedule[ds]?|calendar|agenda|meetings?|what(?:'s| is) on)\b/],
   ['drives', /\b(?:drives?|openings?|jobs?|opportunit(?:y|ies)|hiring|recruiting|internships?|roles?|positions?|vacanc\w*|apply|eligible|compan(?:y|ies) (?:are |is |that |which )?(?:com(?:e|ing)|came|visit\w*))\b/],
-  ['latest', /\b(?:what(?:'s| is|s) new|anything new|new (?:e?mails?|messages?)|latest|summar(?:y|i[sz]e)|catch me up|important (?:e?mails?|messages?)|(?:did|have) i miss(?:ed)?)\b/],
+  ['latest', /\b(?:what(?:'s| is|s) new|anything new|new (?:e?mails?|messages?)|latest|summar(?:y|i[sz]e)|catch me up|important (?:e?mails?|messages?)|(?:did|have) i miss(?:ed)?|recent(?:ly)?|(?:any|my) (?:updates?|activity)|(?:check|open|read|show)(?: me)? (?:my |the )?(?:inbox|e?mails?|messages?)$|(?:happened|happening|going on) (?:in|with) my (?:inbox|e?mails?|mailbox))\b/],
   ['agenda', /\b(?:what (?:do|have) i (?:have|got)|(?:do i have|is there|have i got) (?:any ?thing|something)|any ?thing (?:on|for|planned|i (?:have|need) to)|what(?:'s| is|s) (?:happening|coming up|next|planned|there)|coming up|my (?:day|week|plans?)|am i (?:free|busy)|(?:free|busy) (?:on|today|tomorrow|this|next)|what (?:should|must|do) i (?:need to )?do|to ?do)\b/],
 ];
 // The lookups a question can use. They only read what InboxPilot has already stored; none sends or changes anything.
@@ -267,6 +267,8 @@ function search(state, ask, question, { timeZone }) {
 // of their source email.
 export function answerQuestion(state, question, context) {
   const ask = readQuestion(question, context, state.alerts);
+  // Nothing to answer from: say what to do instead of "nothing found".
+  if (!state.accounts.length && !state.alerts.length) return { topic: ask.topic, text: 'InboxPilot has no email to answer from yet. Open Accounts & schedules, connect your Gmail and run a scan. Then ask again.' };
   const build = { events, deadlines, agenda, shortlists, drives, placement, replies, latest }[ask.topic];
   const answer = build ? build(state, ask, context) : search(state, ask, question, context);
   return { topic: ask.topic, ...answer, ...(ask.company ? { company: ask.company } : {}) };
