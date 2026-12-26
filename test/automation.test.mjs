@@ -588,7 +588,7 @@ test('job portals you add are filtered like the built-in ones, and personal mail
   setJobPortals([]);
 });
 import { listAnalysis } from '../src/automation.mjs';
-import { postSkills } from '../src/pipeline/structure.mjs';
+import { postSkills, asksByEmail } from '../src/pipeline/structure.mjs';
 test('a list of openings is understood in one short model call: code writes the summary, the model labels each post',async()=>{
   const f=placementFixture(),asked=[];const reply=f.provider.generate;
   f.provider.generate=async request=>{asked.push(request);return reply(request);};
@@ -604,14 +604,14 @@ test('a list of openings is understood in one short model call: code writes the 
   assert.equal(list.company,'','a list is not one company');
   assert.deepEqual(list.openings.find(item=>item.recruiterEmail==='talent@nimbus.example').skills,['Python','SQL','pandas'],'skills from the post\'s own line');
 });
-test('when code reads every post, the model is asked only whether to apply by email and the fit',async()=>{
+test('when code reads every post, the model names each role and gives its fit, and code decides apply by email',async()=>{
   const text=['Opening 1','Contoso Robotics is hiring a Backend Developer Intern.','What they look for: Go, PostgreSQL.','How to apply: email your CV to hr@contoso.example.','',
     'Opening 2','Fabrikam is hiring a Data Analyst Intern.','What they look for: SQL, Power BI.','How to apply: email your CV to jobs@fabrikam.example.'].join('\n');
   const parts=splitOpenings(text,['hr@contoso.example','jobs@fabrikam.example']);let request;
-  const openings=await labelOpenings({generate:async r=>{request=r;return {text:'{"openings":[{"number":1,"applyByEmail":true,"fit":"strong"},{"number":2,"applyByEmail":true,"fit":"some"}]}'};}},'m',parts,{persona:'student',skills:'Go',interests:'backend'});
-  assert.deepEqual(Object.keys(request.schema.properties.openings.items.properties),['number','applyByEmail','fit']);
-  assert.doesNotMatch(request.messages[0].content,/hiring company|technical skills/);
-  assert.deepEqual(openings.map(item=>[item.company,item.role,item.skills.join('/'),item.fit]),[['Contoso Robotics','Backend Developer Intern','Go/PostgreSQL','strong'],['Fabrikam','Data Analyst Intern','SQL/Power BI','some']]);
+  const openings=await labelOpenings({generate:async r=>{request=r;return {text:'{"openings":[{"number":1,"role":"Backend Developer Intern","fit":"strong"},{"number":2,"role":"Data Analyst Intern","fit":"some"}]}'};}},'m',parts,{persona:'student',skills:'Go',interests:'backend'});
+  assert.deepEqual(Object.keys(request.schema.properties.openings.items.properties),['number','role','fit']);
+  assert.doesNotMatch(request.messages[0].content,/hiring company|technical skills|applyByEmail/);
+  assert.deepEqual(openings.map(item=>[item.company,item.role,item.skills.join('/'),item.applyByEmail,item.fit]),[['Contoso Robotics','Backend Developer Intern','Go/PostgreSQL',true,'strong'],['Fabrikam','Data Analyst Intern','SQL/Power BI',true,'some']]);
 });
 test('a list with a time in it, or one that names you, is still read in full by the model',async()=>{
   for(const extra of ['The online test for all three is on 9 December 2026 at 10:00 AM.','Selected: 23BCS10042 Alex.']){
@@ -632,4 +632,8 @@ test('the summary of a list says what it offers and how many posts fit',()=>{
   assert.deepEqual(postSkills('Requirements: process coordination, MS Office'),['process coordination','MS Office']);
   assert.deepEqual(postSkills('Tech stack: React; Node.js and MongoDB.'),['React','Node.js','MongoDB']);
   assert.deepEqual(postSkills('Send your CV to hr@co.example'),[]);
+  assert.equal(asksByEmail('Machine Learning Intern at Contoso.\nSend applications to talent@contoso.example','talent@contoso.example'),true);
+  assert.equal(asksByEmail('Apply: share your updated resume at hr@fabrikam.example (mention your ID).','hr@fabrikam.example'),true);
+  assert.equal(asksByEmail('For any queries, write to help@litware.example.','help@litware.example'),false);
+  assert.equal(asksByEmail('Our office is at Main Road. Contact: info@adatum.example','info@adatum.example'),false);
 });

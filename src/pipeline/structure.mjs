@@ -63,6 +63,18 @@ export function postSkills(text) {
   const line = String(text || '').match(SKILL_LINE)?.[1] || '';
   return [...new Set(line.split(/,|;|\band\b/i).map(item => clean(item)).filter(item => item.length >= 1 && item.length <= 40))].slice(0, 15);
 }
+// Does the post ask for an application at this address? Code reads the sentence around the address: "Send your resume
+// to …", "Apply: share your CV at …". A sentence about queries or help is not an application.
+const APPLY_WORDS = /\b(?:send|share|mail|e-?mail|submit|forward|drop|apply|applications?|resumes?|cvs?|profiles?)\b/i;
+const QUERY_WORDS = /\b(?:quer(?:y|ies)|questions?|doubts?|clarifications?|help ?desk|support|grievances?|unsubscribe)\b/i;
+export function asksByEmail(text, email) {
+  const source = String(text || ''), at = source.toLowerCase().lastIndexOf(String(email || '').toLowerCase());
+  if (!email || at < 0) return false;
+  const before = source.slice(0, at), after = source.slice(at + email.length);
+  const start = Math.max(before.lastIndexOf('\n'), before.search(/[.!?]\s[^.!?\n]*$/));
+  const sentence = before.slice(start + 1) + email + after.split(/\n|[.!?](?:\s|$)/)[0];
+  return APPLY_WORDS.test(sentence) && !QUERY_WORDS.test(sentence);
+}
 export function postFields(text) {
   const source = String(text || '').replace(/\r/g, '');
   let company = clean(labelled(source, 'company')), role = clean(labelled(source, 'role'));
