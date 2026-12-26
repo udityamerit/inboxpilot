@@ -2,6 +2,34 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-26
+
+Understanding, Phase 1 of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): InboxPilot follows your mail live, reads dates, companies and changes with code, holds back likely scams, and answers questions in a new **Ask** screen.
+
+### Added
+
+- **Live sync** (the new default under **Accounts & schedules → When scans run**). Every 90 seconds InboxPilot asks Gmail what reached your inbox since the last check and reads only that; with nothing new, no model starts. **Every few minutes** and **At fixed times** remain.
+- **Ask.** A chat screen for your tests, deadlines, shortlists, drives, placement-office mail and replies. Answers are tables or cards built from what InboxPilot has read, each row linked to its email; nothing is invented. Conversations stay encrypted on this PC for 30 days and can be deleted.
+- **Scan all accounts at once.** **Scan now** offers **All accounts**. Every account's new mail shares one queue, read in order: replies to your applications, interview and test calls, placement-office rounds, then the rest.
+- **Changes and cancellations.** An email that moves or cancels a test or interview updates the earlier one, and its calendar entry, instead of adding a second. If it could mean several events, InboxPilot asks which.
+- **Filtered.** What a scan leaves out (job portals, promotions, lists that do not name you, likely scams) is listed with its reason, and **Read it anyway** has the next scan read it in full.
+- **Genuineness check.** Calls in personal mail that ask for a fee, card details or a chat-app interview are held back as likely scams; doubtful ones are shown with their warning signs and never go on your calendar.
+- **Job portals of your own** under **Scan schedule → Other job portals**.
+
+### Changed
+
+- **Dates are read by code**, in words ("9th December 2026 by 10.00 am"), numbers and ISO times, with your time zone and the email's sent date. Deadlines are kept apart from events, a postponement keeps the old time, and two days for one round are offered as a choice.
+- **The company and role come from the email's own words** first: labelled lines, table rows and the subject shapes placement offices use. Your own university is never taken as the company.
+- Placement-office mail is recognised from batch lists and PAT addresses too, and its round notices are always read.
+- A notice that lists other students by ID and not you is marked so and kept off your calendar. Notices sent to the whole batch go on your calendar only if they name you, or you registered for that drive or applied to the company.
+- Text written to an AI assistant inside an email is removed before any model reads it.
+- An email that reached both inboxes, or was forwarded unchanged, is read once and shown once. A job that reached both is drafted once.
+- An account that cannot be reached no longer stops the others from being scanned.
+
+### Fixed
+
+- **Read it anyway** in Filtered now reaches InboxPilot's service.
+
 ## [0.4.0] - 2026-12-08
 
 New foundations for the agent features of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): safer storage, an optional passphrase lock, a sandboxed attachment reader, Google's Personal mode and builds made in the open. The [Phase 0 report](docs/reports/inboxpilot-0.4-phase0-report.md) explains how each part works.

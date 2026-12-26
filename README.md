@@ -45,13 +45,17 @@ Nothing consequential happens on its own: calendar events and emails need permis
 
 | Feature | What it does |
 | --- | --- |
-| **Smart triage** | Classifies jobs, interviews, tests, shortlists, webinars and general mail against your confirmed profile, and ranks importance. |
+| **Smart triage** | Rules read the sender first: replies to your applications, interview and test calls, and placement-office rounds are always read; job portals and promotions are filtered. The model sorts the rest against your confirmed profile. |
+| **Live sync** | Follows new mail in every connected account within about two minutes, through Gmail's history, and reads each email once even when it reaches two inboxes. |
+| **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Answers are tables built from what InboxPilot has read, each row linked to its email. |
+| **Dates and changes** | Code reads dates and times in the email's own words, keeps deadlines apart from events, and links a postponement or cancellation to the earlier event instead of adding another. |
+| **Filtered, with reasons** | What a scan leaves out is listed with its reason. Likely scams (a fee, card details, a chat-app interview) are held back there until you choose **Read it anyway**. |
 | **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
-| **Reminders and Calendar** | Windows notifications for important mail and reminders before explicit events. Adds Google Calendar events once you grant permission. |
+| **Reminders and Calendar** | Windows notifications for important mail and reminders before events. Once you grant permission, adds Google Calendar events for what is yours: calls to you, rounds that name you, and drives you registered for; moves or marks them cancelled when plans change. |
 | **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
 | **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, extracts your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
-| **Scheduled scans** | Scans at the times you choose, catches up on missed slots after sleep and keeps separate progress for each Gmail account. |
+| **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
 | **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
 
 ## How it works
@@ -69,9 +73,9 @@ flowchart LR
     Act --> Store[("Encrypted<br/>local state")]
 ```
 
-1. **Fetch.** New and recently changed mail is fetched with overlap and deduplicated. Each scan handles up to 50 messages; remaining pages continue on the next tick.
+1. **Fetch.** In Live mode InboxPilot asks Gmail's history every 90 seconds what reached the inbox since the last check; otherwise a search covers the time since the last scan, 50 messages a page. Every account's new mail shares one queue, read in order: replies to your applications, interview and test calls, placement-office rounds, then the rest. An email that reached two inboxes is read once.
 2. **Sort.** With **Fetch: Important only** (the default), new mail is sorted first by sender, subject and Gmail's preview: rules leave out job-board alerts and promotions, and one model call sorts up to 25 emails. In a university or work inbox, code also looks inside the emails the model left out: a list of openings with recruiters' addresses, or your name, email or ID, means the email is read. A selection list that does not name you is not. Only the emails picked are read in full. **Fetch: All emails** reads every new email.
-3. **Analyze.** The message, its attachments and your confirmed profile go to the selected model with a strict JSON schema. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
+3. **Analyze.** Code reads what has a fixed shape first: dates and times, the company and role, eligibility, and whether the email moves or cancels an earlier event. Text addressed to an AI assistant is removed. The message, its attachments and your confirmed profile then go to the selected model with a strict JSON schema, and code fills what the model left blank from the email's own words. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
 4. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event or prepare a draft. Models never receive shell, filesystem or sending tools.
 
 ## Quick start
@@ -211,11 +215,11 @@ These controls do not protect against malware running as your Windows user. Dele
 <summary><b>What InboxPilot does not do yet</b></summary>
 <br>
 
-- Scans run only while Windows is awake and the local service is running. Missed same-day slots are combined into one catch-up scan on resume.
-- Unlimited historical import and chat services are not supported.
+- Scans run only while Windows is awake and the local service is running (the window or the tray). Missed same-day slots are combined into one catch-up scan on resume.
+- **Ask** answers from what InboxPilot has read; it does not search the rest of your mailbox. Unlimited historical import is not supported.
 - Importance and OCR matches are estimates. Open the source email before acting on anything consequential. Name-only and OCR matches are marked as possible, not verified.
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
-- Automatic calendar dates require a UTC calendar invitation or explicit ISO timestamps with offsets. Ambiguous dates, recurring invitations and cancellations need review.
+- Dates are read from the email's own words and its sent date. Several possible times, recurring invitations and changes that could mean more than one event are shown for you to choose.
 - Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
 - The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
 - Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
