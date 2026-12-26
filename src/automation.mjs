@@ -8,6 +8,7 @@ import { postFields, subjectFields } from './pipeline/structure.mjs';
 import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { ModelQueue, PRIORITY, queuedProvider } from './pipeline/model-queue.mjs';
 import { contentKey } from './pipeline/copies.mjs';
+import { answerQuestion, modelSentence } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -307,6 +308,8 @@ function registeredFor(state, company) {
   return state.alerts.some(alert => REGISTERED.test(`${alert.subject} ${alert.summary || ''}`) && sameCompany(alert.company || subjectFields(alert.subject).company, company))
     || state.drafts.some(draft => draft.status === 'sent' && sameCompany(state.alerts.find(alert => alert.id === draft.alertId)?.company, company));
 }
+// Conversations follow the 30-day rule for mail-derived data.
+const pruneConversations = (list, now) => list.filter(item => +new Date(item.updatedAt) > now - 30 * 86400000);
 // The description of a calendar entry: where it came from, the words it was read from, and the email's links.
 const calendarText = (alert, lead = 'Created by InboxPilot from') => [`${lead} ${alert.subject}. Verify against the original email.`, alert.event.quote ? `The email says: ${alert.event.quote}` : '', alert.event.endAssumed ? 'The email gives no end time, so one hour is shown.' : '', ...(alert.links || [])].filter(Boolean).join('\n');
 
@@ -804,6 +807,34 @@ export class Automation {
     const current=this.store.read().alerts.find(item=>item.id===alertId);
     if(result!=='calendar-moved'&&state.settings.calendar&&active(current)&&!current.genuine&&+new Date(current.event.start)>this.now())await this.addCalendar(alertId);
     return this.store.read().alerts.find(item=>item.id===alertId);
+  }
+  // Ask: answers a question from what InboxPilot has read, in a conversation kept encrypted on this PC for 30 days.
+  async ask(conversationId,question) {
+    if(typeof question!=='string'||!question.trim()||question.length>500)throw new AppError('ASK_QUESTION','Type a question of up to 500 characters.');
+    if(conversationId&&(typeof conversationId!=='string'||!/^[\w-]{1,64}$/.test(conversationId)))throw new AppError('ASK_CONVERSATION','That conversation is no longer here.');
+    const state=this.store.read(),context={now:this.now(),timeZone:state.settings.timezone};
+    const answer=answerQuestion(state,question.trim(),context);
+    // Only a search reaches the model, and only to write a sentence about the emails code found.
+    if(answer.found?.length&&state.settings.model) {
+      try{const sentence=await modelSentence(this.modelFor(PRIORITY.ask),state.settings.model,question,answer.found,context.timeZone);if(sentence)answer.text=sentence;}
+      catch{/* The code-written sentence stands. */}
+    }
+    delete answer.found;
+    const at=new Date(this.now()).toISOString();let id=conversationId;
+    await this.store.update(data=>{
+      data.conversations=pruneConversations(data.conversations||[],this.now());
+      let conversation=data.conversations.find(item=>item.id===id);
+      if(!conversation){conversation={id:id=randomUUID(),title:question.trim().slice(0,80),createdAt:at,updatedAt:at,messages:[]};data.conversations.push(conversation);}
+      conversation.messages.push({role:'user',text:question.trim(),at},{role:'assistant',at,...answer});
+      conversation.messages=conversation.messages.slice(-100);conversation.updatedAt=at;
+      data.conversations=data.conversations.slice(-50);
+    });
+    return {conversationId:id,answer,conversations:this.conversations()};
+  }
+  conversations() { return pruneConversations(this.store.read().conversations||[],this.now()).slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)); }
+  async deleteConversation(id) {
+    await this.store.update(data=>{data.conversations=(data.conversations||[]).filter(item=>item.id!==id);});
+    return {conversations:this.conversations()};
   }
   async remind() {
     const state=this.store.read();if(!state.settings.notifications)return;

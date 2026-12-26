@@ -31,6 +31,7 @@ const staticFiles = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/automation-ui.js', ['automation-ui.js', 'text/javascript; charset=utf-8']],
   ['/automation.css', ['automation.css', 'text/css; charset=utf-8']],
+  ['/ask-ui.js', ['ask-ui.js', 'text/javascript; charset=utf-8']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
   ['/logo.svg', ['logo.svg', 'image/svg+xml']],
   ['/logo-dark.svg', ['logo-dark.svg', 'image/svg+xml']],
@@ -125,7 +126,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         return json(200, await updates.requestInstall());
       }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,automation.publicState());
-      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|cloud|style)(?:\/|$)/.test(url.pathname)) {
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,url.pathname==='/api/resumes/upload'?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
         const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}

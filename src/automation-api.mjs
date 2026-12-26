@@ -147,6 +147,9 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/drafts/discard'){await store.update(state=>{const draft=state.drafts.find(item=>item.id===input.id);if(!draft)throw new AppError('DRAFT_MISSING','Draft not found.');if(draft.status!=='review')throw new AppError('DRAFT_STATE','Only unsent drafts can be discarded.');state.drafts=state.drafts.filter(item=>item.id!==input.id);});return {discarded:true};}
   if(path==='/api/drafts/reconcile')return engine.reconcile(input.id);
   if(path==='/api/calendar/add')return engine.addCalendar(input.id);
+  if(path==='/api/ask')return engine.ask(input.conversationId||'',input.question);
+  if(path==='/api/ask/list')return {conversations:engine.conversations()};
+  if(path==='/api/ask/delete')return engine.deleteConversation(String(input.id||''));
   // Which earlier event a change email moves or cancels, when several could match: an event's id, or '' for none of them.
   if(path==='/api/alerts/link'){if(typeof input.target!=='string')throw new AppError('LINK_TARGET','Choose one of the listed events, or none.');return engine.chooseLink(input.id,input.target);}
   if(path==='/api/alerts/read'){await store.update(state=>{const alert=state.alerts.find(item=>item.id===input.id);if(alert)alert.read=true;});return {saved:true};}

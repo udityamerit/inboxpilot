@@ -246,7 +246,7 @@ function renderSuggestions() {
   }
 }
 async function perform(button,fn,refresh=true) {button.disabled=true;try{await fn();if(refresh)await loadAutomation(false);}catch(error){notify(friendlyError(error),true);}finally{button.disabled=false;}}
-for(const view of ['automation','profile','accounts'])$(view+'-tab').onclick=()=>showView(view);
+for(const view of ['automation','ask','profile','accounts'])$(view+'-tab').addEventListener('click',()=>showView(view));
 $('begin-profile').onclick=()=>showView('profile');
 $('automation-refresh').onclick=()=>loadAutomation(false);$('refresh-accounts').onclick=()=>loadAutomation(true);$('alert-filter').onchange=renderAlerts;
 async function runScan(accountId) {
