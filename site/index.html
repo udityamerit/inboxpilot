@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
   <title>InboxPilot: your inbox, a clear next step</title>
-  <meta name="description" content="InboxPilot is a free Windows app that reads your Gmail on your own computer, brings the important messages forward and prepares the next step.">
+  <meta name="description" content="InboxPilot is a free Windows app for students, job seekers and professionals. It reads your Gmail on your own computer, finds the interviews, tests, shortlists and deadlines that matter, and prepares your next step.">
   <meta name="author" content="Uditya Narayan Tiwari">
   <meta name="theme-color" content="#173F50">
   <meta property="og:title" content="InboxPilot">
-  <meta property="og:description" content="Your inbox. A clear next step. A local-first Gmail assistant for Windows.">
+  <meta property="og:description" content="Never miss an interview, a test or a deadline in your email. A free Gmail assistant that runs on your own Windows PC.">
   <meta property="og:type" content="website">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -21,6 +21,7 @@
     <div class="wrap header-row">
       <a class="brand" href="./" aria-label="InboxPilot home"><img src="logo.svg" alt="InboxPilot" width="282" height="64"></a>
       <nav aria-label="Site">
+        <a href="#why">Why InboxPilot</a>
         <a href="#features">Features</a>
         <a href="#start">Get started</a>
         <a href="#connect">Connect Gmail</a>
@@ -37,7 +38,7 @@
         <div class="hero-copy">
           <p class="eyebrow">Free Windows app · Open source</p>
           <h1>Your inbox. A clear next step.</h1>
-          <p class="lead">InboxPilot reads your Gmail on your own computer, brings the important messages forward and prepares the next step: a reminder, a calendar event or an application ready for your review.</p>
+          <p class="lead">InboxPilot reads your Gmail on your own computer, finds the interviews, tests, shortlists and deadlines that matter to you, and prepares the next step: a reminder, a calendar event or an application ready for your review.</p>
           <div class="actions">
             <a class="button" id="download" href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">
               <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -45,97 +46,227 @@
             </a>
             <a class="button secondary" id="open-app" href="inboxpilot://open">Open InboxPilot</a>
           </div>
-          <p class="download-meta" id="download-meta">Windows 10 and 11, 64-bit</p>
+          <p class="download-meta"><span id="download-meta">Windows 10 and 11, 64-bit</span> · <a href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">What's new</a></p>
           <p class="hint" id="open-hint" role="status" hidden>Nothing opened? Install InboxPilot first, then try again. Your browser may ask before it opens the app.</p>
           <p class="hint" id="platform-note" hidden>InboxPilot is a Windows app. Open this page on your Windows PC to install it.</p>
         </div>
 
-        <div class="preview" aria-hidden="true">
-          <div class="window">
+        <div class="intro" id="intro" data-scene="0">
+          <div class="window" aria-hidden="true">
             <div class="window-bar"><img src="icon.svg" alt="" width="16" height="16"><span>InboxPilot</span><i></i><i></i><i></i></div>
             <div class="window-body">
               <div class="mock-rail">
                 <img src="logo.svg" alt="" width="120" height="27">
-                <span class="active">Daily assistant</span><span>Profile &amp; resumes</span><span>Accounts &amp; schedules</span><span>Email workspace</span>
+                <span class="rail-daily">Daily assistant</span><span class="rail-ask">Ask</span><span>Profile &amp; resumes</span><span>Accounts &amp; schedules</span><span>Email workspace</span><span>Model &amp; setup</span>
               </div>
-              <div class="mock-main">
-                <p class="mock-title">The important things, brought forward.</p>
-                <div class="mock-card"><b class="tag tag-warm">Interview</b><strong>Technical interview, Thursday 10:00</strong><small>Reminder set · Add to Calendar</small></div>
-                <div class="mock-card"><b class="tag tag-teal">Application</b><strong>Letter drafted for a data analyst internship</strong><small>Waiting for your review · Resume attached</small></div>
-                <div class="mock-card quiet"><b class="tag">Job alerts</b><strong>Six digests kept out of your way</strong></div>
+              <div class="scenes">
+                <div class="scene scene-sort">
+                  <p class="mock-title">New mail arrives</p>
+                  <ul class="mail">
+                    <li class="noise"><b>Job portal</b><span>42 new jobs for you</span><em class="tag">Job alert</em></li>
+                    <li><b>Contoso</b><span>Technical interview, Thursday</span><em class="tag tag-warm">Interview</em></li>
+                    <li class="noise"><b>Online shop</b><span>Weekend sale ends tonight</span><em class="tag">Promotion</em></li>
+                    <li><b>Placement office</b><span>Fabrikam: selected students</span><em class="tag tag-teal">Shortlist</em></li>
+                    <li class="noise"><b>“HR desk”</b><span>Pay a fee to confirm your offer</span><em class="tag tag-red">Likely scam</em></li>
+                    <li><b>Northwind</b><span>Hiring: data analyst intern</span><em class="tag tag-teal">Opening</em></li>
+                  </ul>
+                </div>
+                <div class="scene scene-brief">
+                  <p class="mock-title">The important things, brought forward.</p>
+                  <div class="mock-card"><b class="tag tag-warm">Interview</b><strong>Technical interview, Contoso</strong><small>Thursday 10:00 · On your calendar · Reminder set</small></div>
+                  <div class="mock-card"><b class="tag tag-teal">Shortlist</b><strong>Fabrikam selected you for the next round</strong><small>Found: your ID in the attached list</small></div>
+                  <div class="mock-card"><b class="tag tag-teal">Opening</b><strong>Data analyst intern, Northwind</strong><small class="good">Eligible · Strong fit (88): Python and SQL match</small></div>
+                  <div class="mock-card quiet"><strong>Filtered: 3 emails, each with its reason</strong></div>
+                </div>
+                <div class="scene scene-ask">
+                  <p class="mock-title">Ask about your mail.</p>
+                  <p class="ask-question"><span>Tests this week</span></p>
+                  <div class="ask-answer">
+                    <p>2 tests this week. The next is Online test on Tuesday, 14:00.</p>
+                    <table>
+                      <tr><th>When</th><th>What</th><th>Company</th></tr>
+                      <tr><td>Tue 14:00</td><td>Online test</td><td>Fabrikam</td></tr>
+                      <tr><td>Fri 09:30</td><td>Coding round</td><td>Adatum</td></tr>
+                    </table>
+                    <small>On your calendar · each row opens its email</small>
+                  </div>
+                </div>
+                <div class="scene scene-letter">
+                  <p class="mock-title">Applications to review</p>
+                  <div class="mock-card letter">
+                    <b class="tag tag-warm">Waiting for your review</b>
+                    <strong>Application for Data Analyst Intern</strong>
+                    <small class="good">Strong fit (88): closest to your project Sales Dashboard</small>
+                    <div class="lines"><i></i><i></i><i></i><i></i><i></i></div>
+                    <small>Your approved resume is attached</small>
+                    <div class="mock-buttons"><span>Approve &amp; send now</span><span>Save draft</span></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
+          <div class="captions">
+            <p>Important mail gets buried. InboxPilot goes through what arrives and tells you why it left something out.</p>
+            <p>What matters comes forward, with its date, a reminder and whether you are eligible.</p>
+            <p>Ask about your tests and deadlines. Answers come only from your own mail.</p>
+            <p>An application is written from your own work and waits for your approval.</p>
+          </div>
+          <div class="intro-controls" id="intro-controls" hidden>
+            <div class="intro-steps" role="group" aria-label="Parts of the introduction">
+              <button type="button" data-go="0">Sort<i></i></button>
+              <button type="button" data-go="1">Highlight<i></i></button>
+              <button type="button" data-go="2">Ask<i></i></button>
+              <button type="button" data-go="3">Apply<i></i></button>
+            </div>
+            <button type="button" class="intro-toggle" id="intro-toggle">Pause</button>
+          </div>
+          <p class="intro-note">Illustration with made-up emails.</p>
         </div>
       </div>
     </section>
 
-    <section id="features" class="section">
+    <section id="why" class="section">
+      <div class="wrap">
+        <h2>Why use InboxPilot</h2>
+        <p class="section-lead">Interview calls, test links, shortlists and deadlines arrive between newsletters, job alerts and mass mail. Miss one, and the chance can be gone. InboxPilot goes through every new email for you, so you see what needs you and what to do next.</p>
+        <dl class="compare">
+          <div><dt>A shortlist is a spreadsheet with hundreds of IDs.</dt><dd>InboxPilot looks for your ID and tells you whether you are on it.</dd></div>
+          <div><dt>A test is moved in a second email you never opened.</dt><dd>The new time replaces the old one, in the app and on your calendar.</dd></div>
+          <div><dt>A company's criteria are hidden in a long paragraph.</dt><dd>You see whether you are eligible, and the reason if you are not.</dd></div>
+          <div><dt>A fake offer asks you to pay a fee.</dt><dd>It is held back, with the warning signs shown to you.</dd></div>
+          <div><dt>Every opening needs its own letter.</dt><dd>A letter based on your own projects is ready to check, with your resume attached.</dd></div>
+        </dl>
+
+        <h3 class="group-title" id="who">Who it helps</h3>
+        <div class="cards three">
+          <article class="card">
+            <h4>Students</h4>
+            <p>Placement season, followed for you.</p>
+            <ul class="checklist">
+              <li>Follows your university and personal Gmail together.</li>
+              <li>Reads drives, rounds and shortlists from your placement office.</li>
+              <li>Checks each drive against your CGPA, marks, batch, branch and backlogs.</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h4>Job seekers</h4>
+            <p>Less searching, better applications.</p>
+            <ul class="checklist">
+              <li>Always reads replies to applications you sent.</li>
+              <li>Shows how well each job fits you, and what is missing.</li>
+              <li>Writes a letter for each suitable opening that gives a recruiter's address.</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h4>Working professionals</h4>
+            <p>A busy inbox, cut down to what counts.</p>
+            <ul class="checklist">
+              <li>Picks the high-priority mail out of a work inbox.</li>
+              <li>Puts dated events on your calendar and reminds you before they start.</li>
+              <li>Finds your employee ID in lists and spreadsheets.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section band">
       <div class="wrap">
         <h2>What InboxPilot does</h2>
-        <p class="section-lead">Interview invitations, test links, shortlists and openings get lost among newsletters and job-board alerts. InboxPilot follows your Gmail as mail arrives and surfaces only what needs you.</p>
+        <p class="section-lead">From the moment an email arrives to the moment you reply.</p>
+
+        <h3 class="group-title">Finds what matters</h3>
         <div class="cards">
           <article class="card">
-            <h3>Smart triage</h3>
-            <p>Replies to your applications, interview and test calls and placement rounds are always read. Job portals and promotions are filtered, each with its reason.</p>
+            <h4>Smart sorting</h4>
+            <p>Interview and test calls, placement rounds and replies to your applications are always read. Job alerts and promotions are left out, each with its reason.</p>
           </article>
           <article class="card">
-            <h3>Live, in both inboxes</h3>
-            <p>New mail in your university and personal Gmail is read within about two minutes, and an email that reaches both is read once.</p>
+            <h4>Live, in every account</h4>
+            <p>New mail in all your connected Gmail accounts is read within about two minutes. An email that reaches two of them is read once.</p>
           </article>
           <article class="card">
-            <h3>Ask about your mail</h3>
-            <p>“Tests this week”, “deadlines in the next two days”, “which lists name me”: answers come as tables, each row linked to its email.</p>
+            <h4>Reads attachments</h4>
+            <p>Finds your student or employee ID in shortlists and result sheets: PDF, Word, Excel and CSV, and scanned files with a model that can read images.</p>
           </article>
           <article class="card">
-            <h3>Scams held back</h3>
-            <p>A call that asks for a fee, card details or a chat-app interview is held back with its warning signs, never put on your calendar.</p>
+            <h4>Scams held back</h4>
+            <p>A call that asks for a fee, card details or an interview in a chat app is held back with its warning signs, and never goes on your calendar.</p>
+          </article>
+        </div>
+
+        <h3 class="group-title">Keeps you on time</h3>
+        <div class="cards">
+          <article class="card">
+            <h4>Ask about your mail</h4>
+            <p>“Tests this week”, “deadlines in the next 2 days”, “which lists name me?” Answers come as clear tables, each row linked to its email.</p>
           </article>
           <article class="card">
-            <h3>Reminders and Calendar</h3>
-            <p>Dates are read from the email's own words. A postponed or cancelled test updates its calendar entry instead of adding another.</p>
+            <h4>Reminders and calendar</h4>
+            <p>Dates are taken from the email's own words. Windows reminds you before an event, and with your permission it goes on your Google Calendar.</p>
           </article>
           <article class="card">
-            <h3>Applications that fit</h3>
-            <p>Learns your profile from your resumes, LinkedIn PDF or GitHub. Scores each job with the project of yours closest to it, and drafts letters in your voice with the right resume attached.</p>
+            <h4>Changes and cancellations</h4>
+            <p>When a test or interview is postponed or cancelled, the earlier entry is updated instead of a second one being added.</p>
           </article>
           <article class="card">
-            <h3>Knows your placement office</h3>
-            <p>Rounds, shortlists and drives are read for you, and each drive is checked against your CGPA, marks, batch and branch. A list that does not name you is kept off your calendar.</p>
+            <h4>Knows your placement office</h4>
+            <p>Rounds, shortlists and drives are read for you. A list that does not name you is marked so and kept off your calendar.</p>
+          </article>
+        </div>
+
+        <h3 class="group-title">Helps you apply</h3>
+        <div class="cards">
+          <article class="card">
+            <h4>Learns from your resume</h4>
+            <p>Import your resume, your LinkedIn PDF or your public GitHub projects. You check every fact it finds before it is used.</p>
           </article>
           <article class="card">
-            <h3>Reads attachments</h3>
-            <p>Finds your student or employee ID in shortlists and result sheets, in PDF, Word, Excel, CSV and scanned files.</p>
+            <h4>Checks if you are eligible</h4>
+            <p>Each drive is compared with your CGPA, marks, batch, branch and backlogs: Eligible, Not eligible with the reason, or what to add to your profile.</p>
+          </article>
+          <article class="card">
+            <h4>Scores how well a job fits</h4>
+            <p>Every job gets a score out of 100, with the skills that match, the skills that are missing and your project closest to it.</p>
+          </article>
+          <article class="card">
+            <h4>Writes in your own voice</h4>
+            <p>Learns your style from applications you sent, writes each letter from your own projects and attaches the resume closest to the job.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="start" class="section band">
+    <section id="start" class="section">
       <div class="wrap">
-        <h2>Get started in a few minutes</h2>
+        <h2>Get started</h2>
+        <p class="section-lead">Five steps, once. Connecting Gmail takes the longest, about 10 minutes.</p>
         <ol class="steps">
           <li>
             <h3>Install</h3>
-            <p>Download the installer and open it. It installs for your Windows account only, without administrator rights, and adds InboxPilot to the Start menu.</p>
+            <p>Download the installer and open it. It installs for your Windows account only, without administrator rights.</p>
           </li>
           <li>
             <h3>Choose a model</h3>
-            <p>Use a model on your computer through <a href="https://ollama.com/download">Ollama</a>, or a free cloud model from OpenRouter, Groq or Google Gemini.</p>
+            <p>This is the AI that reads your mail. Use one on your computer through <a href="https://ollama.com/download">Ollama</a>, or a free cloud model from OpenRouter, Groq or Google Gemini. Select it for scanning under <strong>Accounts &amp; schedules</strong>.</p>
+          </li>
+          <li>
+            <h3>Add your resume</h3>
+            <p>Under <strong>Profile &amp; resumes</strong>, import your resume, keep the facts that are right and add your marks. Approve the resume you want to attach.</p>
           </li>
           <li>
             <h3>Connect Gmail</h3>
-            <p>Set up your own Google app once, as <a href="#connect">shown below</a>. Google's sign-in then opens in your browser and sends you back to InboxPilot.</p>
+            <p>Set up your own Google app once, as <a href="#connect">shown below</a>. Google's sign-in opens in your browser and sends you back to InboxPilot.</p>
           </li>
           <li>
-            <h3>Leave it running</h3>
-            <p>Live mode reads new mail as it arrives while InboxPilot is open or in the tray, and brings each important message forward with its next step.</p>
+            <h3>Turn on scanning</h3>
+            <p>Under <strong>Accounts &amp; schedules</strong>, tick <strong>Enable automatic scanning</strong> and save. Choose <strong>Start with Windows</strong> to keep it running in the background.</p>
           </li>
         </ol>
       </div>
     </section>
 
-    <section id="connect" class="section">
+    <section id="connect" class="section band">
       <div class="wrap">
         <h2>Connect your Gmail</h2>
         <p class="section-lead">InboxPilot signs in to Gmail through a Google app of your own, so your mail travels only between Google and your computer. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
@@ -180,7 +311,7 @@
       </div>
     </section>
 
-    <section id="privacy" class="section band">
+    <section id="privacy" class="section">
       <div class="wrap">
         <h2>Private by default</h2>
         <div class="cards two">
@@ -190,11 +321,19 @@
           </article>
           <article class="card">
             <h3>Encrypted for your Windows account</h3>
-            <p>Settings, Google tokens, your profile, resumes and drafts are stored encrypted on your computer. Add a passphrase in the app and InboxPilot locks itself after the time you choose.</p>
+            <p>Settings, Google tokens, your profile, resumes, drafts and Ask conversations are stored encrypted on your computer. Add a passphrase in the app and InboxPilot locks itself after the time you choose.</p>
           </article>
           <article class="card">
             <h3>Nothing is sent without you</h3>
             <p>Calendar events and emails need permissions you grant. Application drafts wait for your review, unless you set up automatic sending to recruiter addresses you approved.</p>
+          </article>
+          <article class="card">
+            <h3>Personal details left out</h3>
+            <p>When you import a document, sections with your date of birth, address or salary are never stored or used.</p>
+          </article>
+          <article class="card">
+            <h3>Attachments opened safely</h3>
+            <p>Attachments are read in a closed-off part of the app that cannot reach the internet, open your other files or start programs.</p>
           </article>
           <article class="card">
             <h3>Only the services you use</h3>
@@ -212,7 +351,7 @@
       </div>
     </section>
 
-    <section id="install" class="section">
+    <section id="install" class="section band">
       <div class="wrap install-grid">
         <div>
           <h2>Before you install</h2>
@@ -223,23 +362,27 @@
           </ul>
         </div>
         <div>
-          <h2>Check your download</h2>
+          <h2>If Windows shows a warning</h2>
           <p>The installer is not code-signed yet, so Windows SmartScreen may stop it. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
-          <p>To make sure the file is genuine, compare its SHA-256 hash with the <a id="checksum" href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">published checksum</a>. In PowerShell:</p>
-          <pre><code id="hash-command">Get-FileHash .\InboxPilot-&lt;version&gt;-windows-x64-setup.exe</code></pre>
-          <p class="other-downloads"><a id="portable" href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">Portable ZIP</a> · <a href="https://github.com/udityamerit/inboxpilot-releases/releases">All releases</a> · <a href="https://github.com/udityamerit/inboxpilot/blob/main/CHANGELOG.md">What's new</a></p>
+          <details class="verify">
+            <summary>Check that the file is genuine (optional)</summary>
+            <p>Compare its SHA-256 hash with the <a id="checksum" href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">published checksum</a>. In PowerShell:</p>
+            <pre><code id="hash-command">Get-FileHash .\InboxPilot-&lt;version&gt;-windows-x64-setup.exe</code></pre>
+          </details>
+          <p class="other-downloads">Already have InboxPilot? It tells you when an update is ready: choose <strong>Update now</strong>.</p>
+          <p class="other-downloads"><a id="portable" href="https://github.com/udityamerit/inboxpilot-releases/releases/latest">Portable ZIP</a> · <a href="https://github.com/udityamerit/inboxpilot-releases/releases">All releases</a></p>
         </div>
       </div>
     </section>
 
-    <section id="author" class="section band">
+    <section id="author" class="section">
       <div class="wrap">
         <h2>About the author</h2>
         <div class="author">
           <span class="author-mark" aria-hidden="true">UT</span>
           <div class="author-body">
             <h3>Uditya Narayan Tiwari</h3>
-            <p class="author-role">AI/ML engineer · B.Tech CSE (AI &amp; ML), VIT Bhopal</p>
+            <p class="author-role">AI/ML engineer · B.Tech CSE (AI &amp; ML)</p>
             <p>Uditya builds applications with generative AI and retrieval-augmented generation (RAG), and is a co-author of <a href="https://github.com/laxmimerit/RAGWire">RAGWire</a> and <a href="https://github.com/laxmimerit/sql-notebook-studio">SQL Notebook Studio</a>. InboxPilot brings that work to everyday mail: a model that keeps interview invitations, tests and shortlists from getting lost, while your mail stays on your own computer.</p>
             <p>Questions, ideas and bug reports are welcome on <a href="https://github.com/udityamerit/inboxpilot/issues">GitHub Issues</a>.</p>
             <ul class="author-links" aria-label="Uditya Narayan Tiwari elsewhere">

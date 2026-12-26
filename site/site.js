@@ -61,6 +61,45 @@ function watchOpenButton() {
   });
 }
 
+// The introduction at the top plays its scenes in turn. data-scene picks the scene and starts its animations in
+// style.css; the bar under the current button tells when it is over. With reduced motion nothing moves by itself, and
+// the buttons still show each scene.
+function playIntro() {
+  const intro = $('intro'), controls = $('intro-controls'), toggle = $('intro-toggle');
+  const steps = [...controls.querySelectorAll('[data-go]')];
+  let paused = false, onScreen = true;
+  const update = () => intro.classList.toggle('is-paused', paused || !onScreen);
+  const show = scene => {
+    // Taking the scene away for a moment restarts its animations, also when it was already the one shown.
+    delete intro.dataset.scene;
+    for (const step of steps) step.removeAttribute('aria-current');
+    void intro.offsetWidth;
+    intro.dataset.scene = scene;
+    steps[scene].setAttribute('aria-current', 'step');
+  };
+  controls.addEventListener('animationend', event => {
+    if (event.animationName === 'intro-progress') show((Number(intro.dataset.scene) + 1) % steps.length);
+  });
+  for (const step of steps) step.addEventListener('click', () => {
+    // While paused, a chosen scene is shown complete instead of waiting at its first frame.
+    intro.classList.toggle('is-still', paused);
+    show(Number(step.dataset.go));
+  });
+  toggle.addEventListener('click', () => {
+    paused = !paused;
+    toggle.textContent = paused ? 'Play' : 'Pause';
+    if (!paused && intro.classList.contains('is-still')) {
+      intro.classList.remove('is-still');
+      show(Number(intro.dataset.scene));
+    }
+    update();
+  });
+  new IntersectionObserver(entries => { onScreen = entries.at(-1).isIntersecting; update(); }).observe(intro);
+  controls.hidden = false;
+  show(0);
+}
+
 if (!/Windows/i.test(navigator.userAgent)) $('platform-note').hidden = false;
 watchOpenButton();
+playIntro();
 showLatestRelease();
