@@ -39,7 +39,7 @@ Read what InboxPilot does and how it keeps your mail private, then download it f
 
 Important messages such as interview invitations, test links, shortlists and job openings get lost among newsletters and job-board alerts. InboxPilot follows your Gmail as mail arrives, matches every message against a profile you confirmed and surfaces only what needs you. Analysis runs on a local model through [Ollama](https://ollama.com/) by default, so your mail does not leave your computer unless you choose a cloud model.
 
-Nothing consequential happens on its own: calendar events and emails need permissions you grant, and every application draft waits for your approval.
+You decide how much happens on its own: calendar events and emails need permissions you grant, and every application waits for your approval unless you switch to **Automatic**, which sends only what passes eleven checks.
 
 ## Features
 
@@ -55,6 +55,8 @@ Nothing consequential happens on its own: calendar events and emails need permis
 | **Profile hub** | Upload your resume as a PDF and InboxPilot fills in your details, education, links, skills, projects and experience, and suggests target roles with the reasons for each. You check it once before it is used in applications. You can add your LinkedIn PDF, public GitHub projects or a portfolio page. |
 | **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. |
 | **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
+| **Manual or Automatic** | Each application is a real draft in your personal Gmail. Approve it yourself, or let InboxPilot send the ones that pass eleven checks, with time to cancel, a daily limit, quiet hours, a pause button and an emergency stop. |
+| **A clear brief** | Four groups (High, Medium, Low, General), newest first, each email with the reason it is there. Shows one account or all of them, as you choose. |
 | **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, attaches the one closest to each job, imports your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
 | **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
@@ -68,8 +70,8 @@ flowchart LR
     Fetch --> Sort["Sort<br/>important only"]
     Sort --> Analyze["Analyze<br/>against your profile"]
     Analyze --> Act["Act<br/>alerts, reminders, drafts"]
-    Act --> Approve{"Your<br/>approval"}
-    Approve --> Out["Gmail send<br/>Calendar event"]
+    Act --> Checks{"Your approval, or<br/>eleven checks"}
+    Checks --> Out["Personal Gmail<br/>Calendar event"]
     Analyze <--> Local["Ollama<br/>on this computer"]
     Analyze <-. "optional" .-> Cloud["Free cloud models<br/>OpenRouter · Groq · Gemini"]
     Act --> Store[("Encrypted<br/>local state")]
@@ -78,7 +80,7 @@ flowchart LR
 1. **Fetch.** In Live mode InboxPilot asks Gmail's history every 90 seconds what reached the inbox since the last check; otherwise a search covers the time since the last scan, 50 messages a page. Every account's new mail shares one queue, read in order: replies to your applications, interview and test calls, placement-office rounds, then the rest. An email that reached two inboxes is read once.
 2. **Sort.** With **Fetch: Important only** (the default), new mail is sorted first by sender, subject and Gmail's preview: rules leave out job-board alerts and promotions, and one model call sorts up to 25 emails. In a university or work inbox, code also looks inside the emails the model left out: a list of openings with recruiters' addresses, or your name, email or ID, means the email is read. A selection list that does not name you is not. Only the emails picked are read in full. **Fetch: All emails** reads every new email.
 3. **Analyze.** Code reads what has a fixed shape first: dates and times, the company and role, eligibility, and whether the email moves or cancels an earlier event. Text addressed to an AI assistant is removed. The message, its attachments and your confirmed profile then go to the selected model with a strict JSON schema, and code fills what the model left blank from the email's own words. A list of openings is read by code, post by post, and the model only labels each post's fit in one short call. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
-4. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event or prepare a draft. Models never receive shell, filesystem or sending tools.
+4. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event, prepare a draft or, in Automatic, send one that passed every check. Models never receive shell, filesystem or sending tools.
 
 ## Quick start
 
@@ -143,7 +145,7 @@ InboxPilot signs in to Gmail through a Google app of your own, so your mail trav
 **In InboxPilot: connect an account**
 
 1. Open **Accounts & schedules**, then **Google app setup**. Paste the client ID and secret and choose **Save Google app settings**.
-2. Tick **Allow creating Calendar events** or **Allow sending approved applications** if you want them. Without them, InboxPilot only reads your mail.
+2. Tick **Allow creating Calendar events** or **Keep application drafts in this Gmail and send them** (personal Gmail only) if you want them. Without them, InboxPilot only reads your mail.
 3. Choose **Connect a Gmail account**. Google's sign-in opens in your default browser.
 4. Google says it **hasn't verified this app**. Choose **Advanced**, then **Go to InboxPilot (unsafe)** (Google shows the name you gave your app): it is your own Google app. Tick every permission Google lists and choose **Continue**.
 5. Choose **Open InboxPilot** when the browser offers it. The new account appears in the app by itself.
@@ -161,7 +163,7 @@ Google's Personal mode makes a Google app that only the account that created it 
 1. Sign in to the Google Cloud console with the account you want to connect and open [Personal mode](https://console.cloud.google.com/auth/overview/personal).
 2. Choose **Desktop app**, leave **Use this client for an AI-powered agent** ticked, tick the Terms of Service box and choose **Continue**. Copy the client ID and secret straight away: Google shows the secret only now.
 3. With the project Google created selected (`personal-mode-app` unless you chose another), enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
-4. In InboxPilot, open **Accounts & schedules** and, under **Connect Gmail**, open **Or connect one account with its own Personal-mode app**. Paste both, choose **Connect with this app** and sign in with the same account. The **Allow creating Calendar events** and **Allow sending approved applications** ticks apply.
+4. In InboxPilot, open **Accounts & schedules** and, under **Connect Gmail**, open **Or connect one account with its own Personal-mode app**. Paste both, choose **Connect with this app** and sign in with the same account. The **Allow creating Calendar events** and **Keep application drafts in this Gmail and send them** ticks apply.
 
 The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
 
@@ -183,12 +185,29 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 
 - Drafts are prepared only when an email gives a recruiter's address to apply to, the job fits your profile and nothing shows you are not eligible. A list of openings, such as a placement office's, is split into one opening per recruiter address. Each opening shows its fit score and your eligibility. Openings that fit at least partly are drafted, and any other can be drafted with **Draft application**.
 - Letters use the passages of your projects and experience closest to the job from your knowledge base, and never name a skill you marked **Never claim**.
-- Applications are sent from your personal Gmail, never from a university or work account.
+- Every application is a draft in your personal Gmail, and only your personal Gmail sends. A university or work account is only read. An email that wants an answer from your university address becomes something for you to do.
+- Edit a draft in Gmail or in InboxPilot. The version in Gmail is checked again and is the one that is sent.
 - Job boards, alert services and no-reply addresses are never used as recipients.
 - Letters exclude pay, duration, location and availability, and pass tone and link checks before sending.
-- **Approve & send now** shows the account, recipient, message and attachment for review first.
-- Optional automatic sending requires exact recruiter addresses, an approved resume, a confirmed profile and your approved template. It also needs the job's fit to reach your minimum (75 unless you change it) and nothing showing you are not eligible; otherwise the draft waits for your review. Changing the rules or files invalidates earlier approval.
+- The **Applications** page lists what is being written, what waits for you, what is about to go out and what was sent.
+- **Manual** (the default): nothing goes out until you approve it. InboxPilot shows the recipient, message and attachment first.
+- **Automatic**: an application goes out by itself only when it passes all eleven checks. Otherwise it waits for you with the reason.
+  1. The email asks for applications by email, not through a website, a form or a campus drive.
+  2. The address is written in the email and belongs to a recruiter.
+  3. Nothing looks like a scam, and the address fits the company.
+  4. You meet the stated criteria.
+  5. The job's fit reaches your minimum (75 unless you change it).
+  6. The letter passed every check, and the attached resume is approved.
+  7. You have not applied to the same company and role in the last 90 days.
+  8. You are within your daily limit (15 unless you change it), at least 3 minutes after the last one.
+  9. It goes out from your personal Gmail.
+  10. Your profile is confirmed, and your profile and rules have not changed since the letter was written.
+  11. It is outside your quiet hours (23:00 to 07:00 unless you change them).
+- An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app and in a Windows notification.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
+
+- **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
+- Automatic sending pauses itself when Google ends the access, a send is not confirmed, a check fails right before sending, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
 
 ## Resumes and Overleaf
 
@@ -201,7 +220,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Local by default.** The desktop window talks to a local service that binds only to `127.0.0.1`, with Host and origin checks, `no-store` responses and a content security policy. The window opens only InboxPilot's own pages; every other address goes to your default browser.
 - **A private session.** The local service accepts requests only with a secret made fresh at each start. It is never served over the network: the desktop app receives it on a private pipe, and a browser tab gets it once through a one-time link. Other programs and other Windows users on the computer cannot use the service.
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are kept in a database in `%LOCALAPPDATA%\InboxPilot Data`, each record encrypted with AES-256-GCM. Windows DPAPI protects the key, and **Model & setup → Data protection** can add a passphrase and lock InboxPilot after a set time. The folder is tied to your Windows account and is not a portable backup.
-- **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
+- **Least privilege.** Gmail access is read-only (`gmail.readonly`). Keeping drafts in your personal Gmail and sending them (`gmail.compose`), and Calendar events (`calendar.events`), are requested only if you choose them. A university or work account is never asked for more than reading.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
 - **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), Hugging Face for the voice model you choose to download, and Ollama and the voice engine on this computer. Recordings are never saved, and never leave your PC unless you choose Groq for voice. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
 - **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
@@ -263,6 +282,8 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/server.mjs` | Entry point. Loopback HTTP server, API routes, security headers and static UI. |
 | `src/automation-api.mjs` | API routes for accounts, schedules, drafts, rules and cloud API keys. |
 | `src/automation.mjs` | Scheduled Gmail scans, classification, reminders, drafts and sending rules. |
+| `src/agent/` | Applications: which account sends, the eleven checks, the outbox and its drafts in Gmail, the queue, quiet hours, and the chosen account. |
+| `src/pipeline/` | Reading emails in code: sender rules, dates, scams, copies, changes, delivery notices, priority groups and the lines a card shows. |
 | `src/workflows.mjs` | Workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
 | `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
 | `src/cloud.mjs` | Free cloud providers and fallback. `ModelRouter` sends `cloud:` models here and all others to Ollama. |

@@ -2,6 +2,35 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-27
+
+Applications that can go out by themselves, a page for all of them, and a clearer brief.
+
+### Added
+
+- **Manual or Automatic.** With **Manual**, every application waits for you, as before. With **Automatic**, an application goes out by itself when it passes **eleven checks**: the email asks for applications by email, the address belongs to the company, nothing looks like a scam, you meet the criteria, the job fits you, the letter is clean and your resume approved, you have not applied before, you are within your daily limit, it leaves from your personal Gmail, your profile and rules have not changed, and it is outside your quiet hours. Anything else waits, with the reason. Everyone starts with Manual.
+- **Time to cancel.** An automatic application waits 10 minutes (you can choose 0 to 60) with **Cancel** and **Review first**, in the app and in a Windows notification.
+- **Your drafts are in Gmail.** Each application is a real draft in your personal Gmail. Edit it in Gmail or in InboxPilot: the version in Gmail is the one that is checked and sent. This needs one new permission, so connect your personal Gmail again once.
+- **Applications page.** Everything being written, waiting for you, about to go out and sent, in one place. Read a letter, change it and send it there.
+- **Draft requests join a queue.** **Draft application** works during a scan, and your request goes ahead of the next email.
+- **Limits you set:** applications a day, quiet hours, only these companies, never these.
+- **Pause all sending** is always in view. **Emergency stop** ends all sending and signs InboxPilot out of every account.
+- **Sending pauses itself** when something is wrong: Google ends the access, a send is not confirmed, a check fails at the last moment, unusually many go out within an hour, or two automatic applications come back.
+- **"Undeliverable" emails say what happened.** You see which address failed, why, and what to do. The application is marked as not delivered, and that address is never written to automatically again.
+
+### Changed
+
+- **The brief has four groups:** High, Medium and Low priority, and General. Each email says why it is there, and the newest comes first. Show one group with the list at the top.
+- **The account you choose decides everything.** With one account chosen, only its mail is fetched and only what came from it is shown, on every page and in Ask. Choose **All accounts** for both.
+- **Cleaner cards.** Mail headers, quoted messages and repeated lines with your name are gone. A list shows the line that names you, once. Notes about how an email was read are under **More**.
+- **Applications go out only from your personal Gmail.** An email that wants an answer from your university address becomes something for you to do.
+- Automatic sending from earlier versions is set to Manual. Your approved recruiters become the list of addresses that may be written to automatically.
+
+### Fixed
+
+- **Draft application** no longer answers "InboxPilot is scanning your mail right now".
+- A slogan or a sentence is no longer taken for a company or a role.
+
 ## [0.6.2] - 2026-12-27
 
 ### Changed

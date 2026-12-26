@@ -1,6 +1,6 @@
 # InboxPilot 1.0: plan for a placement and job-mail agent
 
-**Status:** approved plan, revision 4 (adds measured speed, Gmail drafts, the chat, the production standard and how each phase is delivered) · **Date:** 8 December 2026 · **From:** InboxPilot 0.3.2 · **To:** InboxPilot 1.0
+**Status:** approved plan, revision 5 (27 December 2026: adds commands by chat and voice as Phase 4, see [the plan](command-mode-plan.md), and moves tracking after Google's rules) · **Date:** 8 December 2026 · **From:** InboxPilot 0.3.2 · **To:** InboxPilot 1.0
 
 This plan turns InboxPilot from a mail scanner into an agent. It watches every mailbox you connect, understands placement and recruiting mail, keeps one up-to-date picture of your opportunities, tests and interviews, and acts for you. When it is sure, it sends a tailored application from the right account. When it is not, it asks you.
 
@@ -44,7 +44,9 @@ These rules come from you. Where anything else in this plan differs, these rules
 8. **Drafts live in Gmail.** Every draft InboxPilot writes is created in your personal account's Gmail Drafts and shown in the app as well. Sending sends that Gmail draft. There are no drafts that exist only inside the app.
 9. **Never sit idle.** While the model reads one email, everything else keeps moving: other emails are synced, filtered, checked and linked, and each result appears as soon as it is ready.
 10. **Ask anything.** A chat screen answers questions about your tests, shortlists, deadlines and replies in proper tables, from what InboxPilot has already read.
+    Decided 27 December 2026: the chat and your voice will also **do** things, step by step, from one instruction ([Commands](command-mode-plan.md)).
 11. **Production grade.** What users install is the finished product: no testing mode, no demo or sample data, no "preview" labels and nothing that can show false information. Testing happens only on development copies before a release.
+12. **The account you choose is a strict limit** (27 December 2026). With one account chosen, only its mail is fetched and only what came from it is shown, everywhere in the app.
 
 ---
 
@@ -488,7 +490,7 @@ stateDiagram-v2
 | "Any deadlines in the next 2 days?" | A list sorted by time left, each with its **Register** link |
 | "Am I eligible for the Company C drive?" | Each criterion marked met, not met, or unknown ("add your CGPA") |
 | "What did the placement office send today?" | A short summary of each email, with links |
-| "Draft a follow-up to Company B" | A draft in your personal Gmail, shown in the chat and in the Review queue. The chat never sends. |
+| "Draft a follow-up to Company B" | A draft in your personal Gmail, shown in the chat and in the Review queue. Until Phase 4 the chat never sends. From then on it sends only as [Commands](command-mode-plan.md) describes: one list you confirm, and the eleven checks. |
 
 **How an answer is built:**
 1. Code reads the question first. Time words ("this week", "tomorrow", "next 2 days") become exact dates in your time zone, and company names are matched to your tracker. Common questions like those above are answered by code straight from the local database, so the table appears in under a second.
@@ -759,11 +761,12 @@ Sizes are relative (S, M, L).
 | **1. Understanding** | 0.5 | Live sync with history and the scan modes. **Choose account** and **Fetch** (Important or All). Both accounts scanned at once. Personal-mail filter with the genuineness check and the job-portal list. Tiered triage. Code-first extraction with model labels (4.6), one model queue with code workers that never wait, results as they come, and the content-hash cache. **Ask, first version:** the chat screen for tests, deadlines, shortlists and drives. Multi-opportunity and event extraction with grounding. Date parser. Sender roles (placement office). Linking, changes and calendar updates. | Evaluation targets for recall, opportunity count, fields and dates are met. A 3-company digest is understood in 8 s or less with the model loaded. | L |
 | **2. Profile hub and RAG** | 0.6 | Structured profile. Importers for MD, PDF, DOCX, TXT, LaTeX, portfolio, GitHub and LinkedIn PDF. Merge review. Completeness meter. Knowledge base with embeddings. Eligibility and fit scores. Resume choice by similarity. | Your `master_profile.md` imports cleanly, and fit reasons cite your own projects | M |
 | **3. Autonomy** | 0.7 | Identity routing. Manual/Automatic switch. Eleven gates. Outbox with an undo window. Review queue with reasons. Caps and quiet hours. Every draft created in your personal Gmail Drafts and kept in step with the app (`gmail.compose`). Sending guardrails, self-pause and **Emergency stop** (7.3). | Zero wrong automatic sends on the evaluation set. A live test sends from your personal account for an email received in your university account. A draft edited in Gmail is the version that gets sent. | M |
-| **4. Tracking and Ask** | 0.8 | Application tracker and board. Reply linking across accounts. Follow-up suggestions. **Ask, full version:** applications and replies, follow-up drafts from the chat, and a source link on every row. Daily brief. | Replies in either account are linked correctly in the evaluation set and in a live test | M |
+| **4. Commands** | 0.8 | One instruction by chat or voice becomes a visible list of steps that InboxPilot runs: find, compare, write, check, send, report. A fixed list of actions, one confirmation before sending, routines, spoken read-back. See [the plan](command-mode-plan.md). | The example command runs from start to finish on the synthetic mail. No send without a clear yes, and none caused by the text of an email, on 200 test commands. | L |
 | **5. Compliance switch** | 0.9, **before 1 Feb 2027** | MCP gateway as the default (if the spike succeeds). Retention jobs. Delete my data with key destruction and token revocation. Security page. Updated privacy section. | Running with REST disabled works end to end | M |
-| **6. Product polish** | 1.0 | Responsive interface redesign. "Why?" panels. README with evaluation results. Architecture document. A 3-minute demo video. Website update. | A first-time user goes from install to first brief in under 15 minutes. Evaluation results are published. | M |
+| **6. Tracking and Ask** | 0.10 | Application tracker and board. Reply linking across accounts. Follow-up suggestions. **Ask, full version:** applications and replies, follow-up drafts from the chat, and a source link on every row. Daily brief. | Replies in either account are linked correctly in the evaluation set and in a live test | M |
+| **7. Product polish** | 1.0 | Responsive interface redesign. "Why?" panels. README with evaluation results. Architecture document. A 3-minute demo video. Website update. | A first-time user goes from install to first brief in under 15 minutes. Evaluation results are published. | M |
 
-Phase 5 has a fixed date. If the Phase 0 spike shows that MCP needs large changes, MCP work moves forward ahead of Phase 3 or 4.
+Phase 5 has a fixed date. If Phase 4 is not finished by 15 January 2027, Phase 5 goes first.
 
 ---
 
