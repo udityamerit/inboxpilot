@@ -23,6 +23,12 @@ test('university mail: placement rounds and changes, and notices that ask you to
   assert.equal(read('coe@uni.example.ac.in', 'End-semester examination timetable'), 'notice');
   assert.equal(read('academics@uni.example.ac.in', 'Course registration closes on 5 December'), 'notice');
   assert.equal(read('placement@uni.example.ac.in', 'Placement policy acknowledgement due'), 'notice');
+  // A drive whose subject does not say who it is for is read, so its eligibility is seen.
+  assert.equal(read('placement@uni.example.ac.in', 'Placement drive: Contoso Robotics'), 'notice');
+  assert.equal(read('placement@uni.example.ac.in', 'Registration open: Fabrikam (Data Intern)'), 'notice');
+  assert.equal(read('placement@uni.example.ac.in', 'Northwind campus drive - 2027 batch'), '');
+  assert.equal(read('placement@uni.example.ac.in', 'Registration: Litware for B.Tech Mechanical and Civil'), '');
+  assert.equal(read('news@uni.example.ac.in', 'Blood donation drive on Friday'), '');
   // Campus life, new drives and outside senders are left to the model.
   assert.equal(read('sports@uni.example.ac.in', 'Inter-hostel cricket tournament results'), '');
   assert.equal(read('hostel@uni.example.ac.in', 'Due to rain, sports day is moved'), '');

@@ -42,6 +42,10 @@ export function isInstitution(name, accounts = []) {
 const ROUND = /\b(?:online test|test|assessment|interview|round|schedule[ds]?|slot|venue|timings?|reporting time|postponed|rescheduled|preponed|cancel(?:l?ed)?|withdrawn|called off|change in|revised)\b/i;
 // University notices that ask the person to act: exams, fees, registrations, deadlines, mandatory reviews.
 const ACTION = /\b(?:exam(?:ination)?s?|time ?tables?|hall tickets?|admit cards?|(?:exam|examination|semester|course|tuition|hostel) fees?|fee (?:payment|due)|course registration|re-?registration|deadline|last date|due(?! to)|mandatory|compulsory|closes? (?:on|at|by)|project review|submission|attendance (?:shortage|requirement)|acknowledg(?:e|ement))\b/i;
+// A new drive or registration from the placement office. When its subject says who it is for (a batch, degree or
+// branch), the model can judge it from the subject; when it does not, it is read in full so its eligibility is seen.
+const DRIVE = /\b(?:drive|registrations?(?: (?:open|link|form))?|campus (?:visit|recruitment|hiring)|hiring)\b/i;
+const FOR_WHOM = /\b(?:(?:19|20)\d\d|batch|passing out|graduat\w*|freshers?|b\.?\s?tech|m\.?\s?tech|b\.?\s?e|m\.?\s?e|mba|mca|bba|bca|b\.?\s?sc|m\.?\s?sc|b\.?\s?com|m\.?\s?com|b\.?\s?des|m\.?\s?des|b\.?\s?arch|ph\.?\s?d|diploma|ug|pg|cse|ece|eee|it|mechanical|civil|chemical|electrical|electronics|biotech\w*|pharm\w*|law|llb)\b/i;
 // Replies to an application, by their usual words.
 const REPLY = /\b(?:your application|application (?:received|status|update|for)|re: ?application|thank(?:s| you) for (?:applying|your (?:application|interest))|we (?:have )?received your (?:application|resume|cv)|next steps?|take-?home|offer letter|job offer|offer (?:of|for) (?:the |an? )?(?:employment|internship|position|role)|you(?:'re| are) shortlisted|moving forward|regret to inform)\b|^offer\s*[:-]/i;
 const AUTOMATED = /^[^@]*(?:no-?reply|do-?not-?reply|notification|alert|newsletter|digest|mailer-daemon|bounce)[^@]*@/i;
@@ -61,6 +65,7 @@ export function mustRead(summary, { kind, accounts = [], applied = new Set() } =
   const role = senderRole(summary.from, accounts);
   if ((role === 'placement' || role === 'institution' && PLACEMENT_TOPIC.test(subject)) && ROUND.test(subject)) return 'placement-round';
   if ((role === 'placement' || role === 'institution') && ACTION.test(subject)) return 'notice';
+  if (role === 'placement' && DRIVE.test(subject) && !FOR_WHOM.test(subject)) return 'notice';
   return '';
 }
 
