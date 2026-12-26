@@ -93,7 +93,7 @@ test('an expired access token is renewed once; Google\'s refusals say what to do
   const disabled = 'Gmail MCP API has not been used in project 123 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/gmailmcp.googleapis.com/overview?project=123 then retry.';
   const refuse = response => new McpClient({ token: async () => 'access-1', fetchImpl: async () => response });
   await assert.rejects(refuse(json({ jsonrpc: '2.0', id: 1, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: disabled }] } }, 403)).callTool('search_threads', {}),
-    { code: 'MCP_API_DISABLED', message: /overview\?project=123\), wait a few minutes/ });
+    { code: 'MCP_API_DISABLED', message: /not turned on for your Google app yet/ });
   await assert.rejects(refuse(json({ jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'The caller does not have permission' }] } }, 403)).callTool('search_threads', {}),
     { code: 'MCP_FORBIDDEN', message: /AI-powered agent/ });
   await assert.rejects(refuse(json({ jsonrpc: '2.0', id: 1, result: { resultType: 'input_required', inputRequests: { approval_choice: {} }, requestState: 's' } })).callTool('send_message', {}), { code: 'MAIL_CONFIRMATION' });
@@ -112,6 +112,6 @@ test('Gmail MCP says plainly that it cannot download attachments or send without
   const mail = new GmailMcp(fakeGoogle(), { fetchImpl: async () => assert.fail('no request expected') });
   for (const method of MAIL_METHODS) assert.equal(typeof mail[method], 'function', method);
   assert.ok(mail instanceof MailGateway);
-  await assert.rejects(mail.attachment('a1', 'm1', 'att-1'), { code: 'MAIL_UNSUPPORTED', message: 'Gmail MCP has no tool that downloads attachments.' });
-  await assert.rejects(mail.send('a1', 'cmF3'), { code: 'MAIL_UNSUPPORTED', message: /confirmation in Google's own form/ });
+  await assert.rejects(mail.attachment('a1', 'm1', 'att-1'), { code: 'MAIL_UNSUPPORTED', message: 'Attachments cannot be read this way yet.' });
+  await assert.rejects(mail.send('a1', 'cmF3'), { code: 'MAIL_UNSUPPORTED', message: 'Applications cannot be sent this way yet.' });
 });

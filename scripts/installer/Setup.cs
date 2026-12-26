@@ -35,6 +35,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+using InboxPilotShared;
+
 namespace InboxPilotSetup
 {
     sealed class UserError : Exception
@@ -586,7 +588,7 @@ namespace InboxPilotSetup
                 }
             }
             if (!App.IsPackageFolder(staging) || !File.Exists(Path.Combine(staging, "runtime", "node.exe")) || !File.Exists(Path.Combine(staging, App.DesktopName)))
-                throw new InvalidDataException("The setup package is incomplete. Download it again.");
+                throw new UserError("This setup file is incomplete. Download InboxPilot again.");
         }
 
         static void Swap(string staging, string folder, string suffix)
@@ -893,15 +895,15 @@ namespace InboxPilotSetup
                 if (!uninstall && launchBox.Checked)
                 {
                     try { App.Launch(folder); }
-                    catch (Exception error) { MessageBox.Show(this, "InboxPilot is installed but could not be opened: " + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    catch (Exception error) { Log.Write("Could not open InboxPilot: " + error); MessageWindow.Tell(this, "InboxPilot is installed", "It could not be opened just now. Open InboxPilot from the Start menu."); }
                 }
                 Close();
                 return;
             }
             var deleteData = dataBox != null && dataBox.Checked;
-            if (deleteData && MessageBox.Show(this,
-                    "Your InboxPilot profile, resumes, drafts, settings and saved Gmail sign-in will be deleted from this computer. This cannot be undone.\n\nDelete them?",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (deleteData && !MessageWindow.Ask(this, "Delete your InboxPilot data?",
+                    "Your profile, resumes, drafts, settings and saved Gmail sign-in will be deleted from this PC. This cannot be undone.",
+                    "Delete my data", "Keep it", true)) return;
 
             var target = folder;
             var desktop = desktopBox != null && desktopBox.Checked;
@@ -954,12 +956,12 @@ namespace InboxPilotSetup
                 return;
             }
             ExitCode = 1;
-            var message = error is UserError ? error.Message : (uninstall ? "Uninstall" : "Setup") + " could not finish: " + error.Message;
+            var message = error is UserError ? error.Message : uninstall ? "InboxPilot could not be removed. Close InboxPilot, then try again." : "InboxPilot could not be installed. Close InboxPilot if it is open, check that your PC has at least 1 GB of free space, then try again.";
             status.ForeColor = Color.Firebrick;
             status.Text = message;
             SetInputs(true);
             primary.Text = "Try again";
-            MessageBox.Show(this, message + "\n\nDetails were saved to " + Log.FilePath + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageWindow.Tell(this, uninstall ? "InboxPilot was not removed" : "InboxPilot was not installed", message);
         }
     }
 
@@ -979,7 +981,7 @@ namespace InboxPilotSetup
             {
                 if (!created)
                 {
-                    if (!options.Silent) MessageBox.Show("InboxPilot setup is already running.", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (!options.Silent) MessageWindow.Tell(null, "Setup is already open", "InboxPilot setup is already running in another window.");
                     return 3;
                 }
                 var isSetup = Assembly.GetExecutingAssembly().GetManifestResourceInfo("payload.zip") != null;
@@ -1036,8 +1038,8 @@ namespace InboxPilotSetup
                     Log.Write("Failed: " + error);
                     if (!options.Silent)
                     {
-                        var message = error is UserError ? error.Message : "InboxPilot setup could not finish: " + error.Message;
-                        MessageBox.Show(message + "\n\nDetails were saved to " + Log.FilePath + ".", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        var message = error is UserError ? error.Message : "Restart your PC, then run the InboxPilot setup again. Your data is kept.";
+                        MessageWindow.Tell(null, "InboxPilot setup could not finish", message);
                     }
                     return 1;
                 }

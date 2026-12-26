@@ -9,6 +9,11 @@ const pages = new Map();
 const siteOf = url => url.hostname.replace(/^www\./, '') + (url.port ? `:${url.port}` : '');
 export function allowPage(url, ms = 60_000, now = Date.now()) { pages.set(siteOf(new URL(url)), now + ms); }
 const pageAllowed = url => { const site = siteOf(url), until = pages.get(site); if (until && until < Date.now()) pages.delete(site); return !!until && until >= Date.now(); };
+// The voice engine runs on this computer, on a port chosen when it starts.
+let voicePort = 0;
+export function allowVoiceEngine(port) { voicePort = Number(port) || 0; }
+// An engine that ends closes only its own address, never that of one started after it.
+export function closeVoiceEngine(port) { if (voicePort === port) voicePort = 0; }
 export const DESTINATIONS = [
   { service: 'Google sign-in', purpose: 'Connects your Gmail accounts and keeps them signed in.', match: url => url.protocol === 'https:' && url.hostname === 'oauth2.googleapis.com' },
   { service: 'Gmail', purpose: 'Reads your mail, and sends only what you approve.', match: url => url.protocol === 'https:' && url.hostname === 'gmail.googleapis.com' },
@@ -20,8 +25,10 @@ export const DESTINATIONS = [
   { service: 'GitHub profile', purpose: 'Reads your public repositories, only when you import them in Profile.', match: url => url.protocol === 'https:' && url.hostname === 'api.github.com' && (/^\/users\/[A-Za-z0-9-]{1,39}(?:\/repos)?$/.test(url.pathname) || /^\/repos\/[A-Za-z0-9-]{1,39}\/[\w.%-]{1,100}\/readme$/.test(url.pathname)) },
   { service: 'Your portfolio page', purpose: 'Reads the one page you enter in Profile, once, when you import it.', match: url => url.protocol === 'https:' && pageAllowed(url) },
   { service: 'OpenRouter', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'openrouter.ai' },
-  { service: 'Groq', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'api.groq.com' },
+  { service: 'Groq', purpose: 'Free cloud models, and speech to text if you choose it, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'api.groq.com' },
   { service: 'Google Gemini', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'generativelanguage.googleapis.com' },
+  { service: 'Voice model', purpose: 'Downloads the voice model once from Hugging Face, when you set up voice.', match: url => url.protocol === 'https:' && ((url.hostname === 'huggingface.co' && url.pathname.startsWith('/ggerganov/whisper.cpp/resolve/')) || /^(?:[a-z0-9-]+\.)+hf\.co$/.test(url.hostname)) },
+  { service: 'Voice', purpose: 'Turns your speech into text, on this computer.', local: true, hidePath: true, match: url => url.protocol === 'http:' && url.hostname === '127.0.0.1' && voicePort > 0 && url.port === String(voicePort) },
   { service: 'Ollama', purpose: 'Your local model, on this computer.', local: true, match: url => url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port === '11434' },
 ];
 export const destinationFor = url => DESTINATIONS.find(rule => rule.match(url)) || null;
@@ -45,7 +52,7 @@ export class EgressGate {
   // Only the address is recorded, without its query, so searches, tokens and mail text never appear in the list.
   describe(url, method) {
     const rule = destinationFor(url);
-    return { service: rule?.service || 'Blocked', local: !!rule?.local, method, host: url.host, path: url.pathname.length > 90 ? url.pathname.slice(0, 89) + '…' : url.pathname };
+    return { service: rule?.service || 'Blocked', local: !!rule?.local, method, host: url.host, path: rule?.hidePath ? '' : url.pathname.length > 90 ? url.pathname.slice(0, 89) + '…' : url.pathname };
   }
 
   async fetch(input, init = {}) {
@@ -57,7 +64,7 @@ export class EgressGate {
       const entry = this.describe(url, method), started = this.now();
       if (!destinationFor(url)) {
         this.record({ ...entry, blocked: true, status: 0, ms: 0 });
-        throw new AppError('EGRESS_BLOCKED', `InboxPilot blocked a connection to ${url.host}, which is not on its list of allowed services.`, 502);
+        throw new AppError('EGRESS_BLOCKED', `InboxPilot did not connect to ${url.host}, because it is not one of the services it is allowed to use.`, 502);
       }
       let response;
       try { response = await this.fetchImpl(url.href, options); }
@@ -65,7 +72,7 @@ export class EgressGate {
       this.record({ ...entry, status: response.status, ms: this.now() - started });
       const location = response.headers?.get?.('location');
       if (!follow || response.status < 300 || response.status >= 400 || !location || !['GET', 'HEAD'].includes(method)) return response;
-      if (hop >= MAX_REDIRECTS) throw new AppError('EGRESS_REDIRECTS', `${url.host} redirected too many times.`, 502);
+      if (hop >= MAX_REDIRECTS) throw new AppError('EGRESS_REDIRECTS', `${url.host} could not be opened. Try again later.`, 502);
       const next = new URL(location, url);
       // Like a browser, credentials are not carried to another site.
       if (next.origin !== url.origin && options.headers) {

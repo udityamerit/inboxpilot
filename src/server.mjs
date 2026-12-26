@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { OllamaProvider } from './ollama.mjs';
 import { runWorkflow } from './workflows.mjs';
-import { AppError } from './errors.mjs';
+import { AppError, plainMessage } from './errors.mjs';
 import { protectText } from './store.mjs';
 import { dataFolders, openStore, openVault } from './db/open.mjs';
 import { DB_FILE } from './db/database.mjs';
@@ -17,6 +17,7 @@ import { automationApi } from './automation-api.mjs';
 import { notifyWindows } from './windows.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
+import { MAX_SECONDS, SAMPLE_RATE, VoiceService } from './voice.mjs';
 import { UpdateChecker, VERSION } from './updates.mjs';
 import { dataIdFor, findRunning, runningSession, requestLink, writeServiceFile, removeServiceFile } from './instance.mjs';
 import { Session } from './security/session.mjs';
@@ -33,14 +34,47 @@ const staticFiles = new Map([
   ['/automation.css', ['automation.css', 'text/css; charset=utf-8']],
   ['/ask-ui.js', ['ask-ui.js', 'text/javascript; charset=utf-8']],
   ['/profile-ui.js', ['profile-ui.js', 'text/javascript; charset=utf-8']],
-  ['/master_profile_template.md', ['master_profile_template.md', 'text/markdown; charset=utf-8']],
+  ['/voice-ui.js', ['voice-ui.js', 'text/javascript; charset=utf-8']],
+  ['/voice-capture.js', ['voice-capture.js', 'text/javascript; charset=utf-8']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
   ['/logo.svg', ['logo.svg', 'image/svg+xml']],
   ['/logo-dark.svg', ['logo-dark.svg', 'image/svg+xml']],
 ]);
 
+// A recording, as raw 16-bit sound. It stays in memory.
+async function readSound(req) {
+  if (req.headers['content-type'] !== 'application/octet-stream') throw new AppError('CONTENT_TYPE', 'InboxPilot could not read this recording. Try again, or type your question.', 415);
+  const chunks = [], limit = (MAX_SECONDS + 2) * SAMPLE_RATE * 2;
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AppError('VOICE_LENGTH', `Speak for up to ${MAX_SECONDS} seconds at a time.`, 413);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+// Voice for Ask (voice.mjs): its settings, the one-time model download, and turning a recording into text.
+async function voiceApi(path, req, res, voice, url) {
+  if (path === '/api/voice' && req.method === 'GET') return voice.publicState();
+  if (req.method !== 'POST') return null;
+  if (path === '/api/voice/transcribe') {
+    const sound = await readSound(req), controller = new AbortController(), onClose = () => controller.abort();
+    res.on('close', onClose);
+    try { return await voice.transcribe(sound, { final: url.searchParams.get('final') !== '0', signal: controller.signal }); }
+    finally { res.off('close', onClose); }
+  }
+  const input = await readJson(req, 2000);
+  if (path === '/api/voice/prepare') return voice.prepare();
+  if (path === '/api/voice/settings') return voice.saveSettings(input);
+  if (path === '/api/voice/download') return voice.startDownload();
+  if (path === '/api/voice/download/cancel') return voice.cancelDownload();
+  if (path === '/api/voice/remove') return voice.removeModel();
+  return null;
+}
+
 async function readJson(req,limit=40000) {
-  if (!req.headers['content-type']?.startsWith('application/json')) throw new AppError('CONTENT_TYPE', 'Expected JSON.', 415);
+  if (!req.headers['content-type']?.startsWith('application/json')) throw new AppError('CONTENT_TYPE', 'InboxPilot did not understand that. Refresh the page and try again.', 415);
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -49,7 +83,7 @@ async function readJson(req,limit=40000) {
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { throw new AppError('INVALID_JSON', 'The request is not valid JSON.'); }
+  catch { throw new AppError('INVALID_JSON', 'InboxPilot did not understand that. Refresh the page and try again.'); }
 }
 
 // The passphrase lock's requests (security/lock.mjs). They work while InboxPilot is locked; Unlock is the only one that
@@ -67,7 +101,7 @@ async function lockApi(path, req, lock, url) {
   return null;
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null } = {}) {
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, voice = null } = {}) {
   let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
@@ -85,12 +119,12 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       res.end(JSON.stringify(value));
     };
     try {
-      if (![new URL(origin).host, new URL(localhostOrigin).host].includes(req.headers.host)) throw new AppError('FORBIDDEN', 'Invalid local host.', 403);
-      if (req.headers.origin && !allowedOrigins.includes(req.headers.origin)) throw new AppError('FORBIDDEN', 'Only this local app can access the service.', 403);
+      if (![new URL(origin).host, new URL(localhostOrigin).host].includes(req.headers.host)) throw new AppError('FORBIDDEN', 'Open InboxPilot from the Start menu.', 403);
+      if (req.headers.origin && !allowedOrigins.includes(req.headers.origin)) throw new AppError('FORBIDDEN', 'Open InboxPilot from the Start menu.', 403);
       const url = new URL(req.url, origin);
       // A top-level visit to the app page from a link elsewhere is harmless; the API stays same-site only and token-protected.
       const pageVisit = req.method === 'GET' && url.pathname === '/' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
-      if (req.headers['sec-fetch-site'] === 'cross-site' && !pageVisit) throw new AppError('FORBIDDEN', 'Cross-site access is blocked.', 403);
+      if (req.headers['sec-fetch-site'] === 'cross-site' && !pageVisit) throw new AppError('FORBIDDEN', 'Open InboxPilot from the Start menu.', 403);
       if (req.method === 'GET' && staticFiles.has(url.pathname)) {
         const [filename, contentType] = staticFiles.get(url.pathname);
         const body = await readFile(new URL(filename, publicDir));
@@ -117,6 +151,14 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (lock?.locked && !url.pathname.startsWith('/api/update')) throw new AppError('LOCKED', 'InboxPilot is locked. Enter your passphrase to open it.', 423);
       // Something you did in the window counts as use, for locking after minutes without use.
       if (req.method === 'POST') lock?.touch();
+      if (url.pathname === '/api/voice' || url.pathname.startsWith('/api/voice/')) {
+        active++;
+        try {
+          const result = voice ? await voiceApi(url.pathname, req, res, voice, url) : null;
+          if (result) return json(200, result);
+        } finally { active--; }
+        throw new AppError('NOT_FOUND', 'Voice is not available right now.', 404);
+      }
       if (req.method === 'GET' && url.pathname === '/api/status') return json(200, { ...await provider.inspect(), busy });
       if (url.pathname === '/api/update' && req.method === 'GET') { updates?.seen(url.searchParams.get('visible') === '1'); return json(200, updates ? updates.publicState() : { current: VERSION, available: false }); }
       if (url.pathname === '/api/update/check' && req.method === 'POST') return json(200, updates ? await updates.check() : { current: VERSION, available: false });
@@ -129,7 +171,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
       if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style)(?:\/|$)/.test(url.pathname)) {
-        const input=await readJson(req,['/api/resumes/upload','/api/profile/import'].includes(url.pathname)?12*1024**2:40000);
+        const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume'].includes(url.pathname)?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
         const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
         active++;
@@ -164,7 +206,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
             await provider.download(input.model, progress => event({ type: 'progress', ...progress }), controller.signal);
             event({ type: 'complete', model: input.model });
           } catch (error) {
-            event({ type: 'error', code: error.code || 'DOWNLOAD_FAILED', message: error instanceof AppError ? error.message : 'Download interrupted. Check your connection and disk space, then retry.' });
+            event({ type: 'error', code: error.code || 'DOWNLOAD_FAILED', message: plainMessage(error instanceof AppError ? error.message : '', 'The download stopped. Check your internet connection and free disk space, then try again.') });
           }
           res.end();
         } finally {
@@ -178,7 +220,9 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
     } catch (error) {
       // Unexpected failures go to the service log (the launcher window, or the desktop app's service.log) so they can be reported; the page gets a plain message.
       if (!(error instanceof AppError)) console.error(`Unexpected error on ${String(req.url || '').split('?')[0]}:`, error);
-      json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message: error instanceof AppError ? error.message : 'The local service encountered a problem. Try again.' } });
+      const message = plainMessage(error instanceof AppError ? error.message : '');
+      if (error instanceof AppError && message !== error.message) console.error(`Not shown to you as written: ${error.message}`);
+      json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message } });
     }
   });
   server.session = session;
@@ -187,8 +231,8 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   // A scan, a model task or a request that changes data is under way: locking waits for it.
   server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy;
   // Unlocking attaches the scanner and the model router that use the data; locking takes them away again.
-  server.attach = services => { ({ automation = null } = services); if (services.provider) provider = services.provider; };
-  server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();}provider.stopOwnedRuntime?.();});
+  server.attach = services => { ({ automation = null, voice = null } = services); if (services.provider) provider = services.provider; };
+  server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();voice?.stop();}provider.stopOwnedRuntime?.();});
   return server;
 }
 
@@ -215,12 +259,18 @@ function listen(server, port) {
 // written straight to the pipe, so it never passes the log redaction or reaches service.log.
 const sendSessionToDesktop = secret => process.stdout.write(`session:${secret}\n`);
 // Started from a terminal without --open: the one-time link is shown there (redaction would hide it, so it is written directly).
+// Words for the person, handed to the desktop app: a notice it shows as a Windows notification with InboxPilot's own name
+// and icon, and the reason InboxPilot could not start.
+const words = value => Buffer.from(String(value), 'utf8').toString('base64');
+const notifyDesktop = async (title, body) => { process.stdout.write(`notice:${words(title)}:${words(body)}\n`); };
+const problemToDesktop = message => process.stdout.write(`problem:${words(message)}\n`);
 const showLink = link => process.stdout.write(`Open InboxPilot: ${link}\n(The link works once, within 2 minutes. Run the same command again for a new one.)\n`);
 
 async function main() {
   installLogRedaction();
   const egress = installEgressGate();
   const desktop = process.argv.includes('--desktop'), open = !desktop && process.argv.includes('--open');
+  const notifyPerson = desktop ? notifyDesktop : notifyWindows;
   // %LOCALAPPDATA%\InboxPilot Data, or the folder set in INBOXPILOT_DATA_DIR. Data from before 0.4 moves there (db/open.mjs).
   const folders = dataFolders(), customData = folders.custom, dataDirectory = folders.directory;
   const fixedPort = !!process.env.PORT, port = Number(process.env.PORT || 3210);
@@ -243,7 +293,8 @@ async function main() {
   }
   // InboxPilot 0.3 kept its data elsewhere. While an older version still runs on it, the data cannot move.
   if (!customData && !(await exists(join(dataDirectory, DB_FILE))) && await findRunning(folders.legacy, { port, acceptLegacy: true })) {
-    console.error('An older version of InboxPilot is still running. Quit it from its icon in the notification area, then open InboxPilot again.');
+    const older = 'An older version of InboxPilot is still open. Quit it from its icon near the clock, then open InboxPilot again.';
+    if (desktop) problemToDesktop(older); else console.error(older);
     process.exitCode = 1;
     return;
   }
@@ -258,16 +309,17 @@ async function main() {
       const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
       try {
         const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud }), google = new GoogleClient(store);
-        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyWindows });
+        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyPerson });
         await automation.initialize();
         automation.start();
         const jobs = backgroundJobs({ store, google });
         jobs.start();
-        server?.attach({ automation, provider });
+        const voice = new VoiceService({ store, cloud });
+        server?.attach({ automation, provider, voice });
         if (store.migrated) console.log(`Your data moved to ${dataDirectory}. The old files are kept in ${store.migrated.backup}.`);
-        return { store, automation, provider, close: async () => {
+        return { store, automation, provider, voice, close: async () => {
           server?.attach({ automation: null });
-          await Promise.all([automation.stop(), jobs.stop()]);
+          await Promise.all([automation.stop(), jobs.stop(), voice.stop()]);
           google.close();
           await store.queue;
           store.close();
@@ -276,9 +328,9 @@ async function main() {
     },
   });
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
-  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyWindows(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
+  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
   await lock.start();
-  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock });
+  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock });
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
@@ -328,6 +380,7 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv
 if (isMain) {
   main().catch(error => {
     console.error(error instanceof AppError ? error.message : error);
+    if (error instanceof AppError && process.argv.includes('--desktop')) problemToDesktop(plainMessage(error.message));
     process.exitCode = 1;
   });
 }

@@ -25,7 +25,7 @@ function renderAutomation() {
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
   renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
-  $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used · encrypted local storage · 8 MB per file`;
+  $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used. Kept only on this PC. Up to 8 MB per file.`;
 }
 function renderScanStatus() {
   const s=automationState;
@@ -159,7 +159,7 @@ function renderDrafts() {
     for(const note of draft.reviewNotes||[])card.append(make('p',note,'review-warning'));
     if(draft.error)card.append(make('p',draft.error,'review-warning'));
     const actions=make('div',undefined,'actions');
-    if(draft.status==='review'){const review=make('button','Review application','secondary');review.onclick=()=>renderDraftEditor(card,draft);actions.append(review,action('Discard draft',async()=>{if(!confirm('Discard this unsent application? You can draft it again from the email later.'))return;await api('/api/drafts/discard',{id:draft.id});notify('Draft discarded.');}));}
+    if(draft.status==='review'){const review=make('button','Review application','secondary');review.onclick=()=>renderDraftEditor(card,draft);actions.append(review,action('Discard draft',async()=>{if(!await askUser({title:'Discard this application?',text:'It has not been sent. You can write it again from the email later.',yes:'Discard',danger:true}))return;await api('/api/drafts/discard',{id:draft.id});notify('Draft discarded.');}));}
     if(draft.status==='uncertain')actions.append(action('Check Sent mail',async()=>{const result=await api('/api/drafts/reconcile',{id:draft.id});notify(result.message);}));
     card.append(actions);root.append(card);
   }
@@ -172,7 +172,7 @@ function renderDraftEditor(card,draft) {
   const resume=make('select');resume.setAttribute('aria-label','Resume to attach');populateResumes(resume,draft.attachmentIds[0]);editor.append(make('p','Approved resume to attach'),resume);
   const payload=()=>({id:draft.id,to:to.value,subject:subject.value,body:body.value,attachmentIds:resume.value?[resume.value]:[]});
   editor.append(make('p','Sending uploads this message and selected resume to the recipient through the account shown above.','review-warning'));
-  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{await api('/api/drafts/update',payload());notify('Draft saved.');}),action('Approve & send now',async()=>{if(!confirm(`Send this application to ${to.value} now? Gmail sends it immediately.`))return;const saved=await api('/api/drafts/update',payload());await api('/api/drafts/send',{id:draft.id,hash:saved.hash});editor.remove();notify('Gmail accepted the approved application.');},''));
+  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{await api('/api/drafts/update',payload());notify('Draft saved.');}),action('Approve & send now',async()=>{if(!await askUser({title:'Send this application?',text:`It goes to ${to.value} straight away and cannot be taken back.`,yes:'Send now',no:'Not yet'}))return;const saved=await api('/api/drafts/update',payload());await api('/api/drafts/send',{id:draft.id,hash:saved.hash});editor.remove();notify('Gmail accepted the approved application.');},''));
   const close=make('button','Close','secondary');close.type='button';close.onclick=()=>{editor.remove();renderDrafts();};actions.append(close);
   editor.append(actions);card.append(editor);
 }
@@ -183,12 +183,12 @@ function renderResumes() {
   const root=$('resumes-list');root.replaceChildren();
   for(const file of automationState.attachments) {
     const card=make('article',undefined,'record');card.append(make('h3',file.name),make('p',`${file.approved?'Approved for use':'Needs review'} · ${sizeText(file.size)}`,'meta'));
-    const preview=make('details');preview.append(make('summary','Read extracted text'),make('p',file.textPreview,'resume-preview'));card.append(preview);
+    const preview=make('details');preview.append(make('summary','See the text InboxPilot read'),make('p',file.textPreview,'resume-preview'));card.append(preview);
     const actions=make('div',undefined,'actions');
     actions.append(action('Download / review',async()=>{const result=await api('/api/resumes/file',{id:file.id});const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));downloadData(result.name,bytes,result.mimeType);}));
     if(!file.approved)actions.append(action('Approve this resume',async()=>{await api('/api/resumes/approve',{id:file.id,sha256:file.sha256,makeDefault:!automationState.settings.resumeId&&!automationState.attachments.some(item=>item.approved&&item.mimeType!=='application/x-tex')});notify('Resume approved. It can now be attached to applications.');}));
-    actions.append(action('Import into profile',async()=>{notify('Reading the resume. With your scanning model this can take a minute or two.');window.reviewImport(await api('/api/profile/import/resume',{id:file.id}));}));
-    actions.append(action('Remove',async()=>{if(!confirm(`Remove ${file.name} from this computer? This cannot be undone.`))return;await api('/api/resumes/remove',{id:file.id});notify('Resume removed from the local library.');}));card.append(actions);root.append(card);
+    actions.append(action('Fill my profile from this',()=>window.fillFromLibrary(file.id,file.name)));
+    actions.append(action('Remove',async()=>{if(!await askUser({title:'Remove this resume?',text:`${file.name} will be removed from InboxPilot. This cannot be undone.`,yes:'Remove',danger:true}))return;await api('/api/resumes/remove',{id:file.id});notify('Resume removed.');}));card.append(actions);root.append(card);
   }
 }
 // Local models plus the top free models of every cloud provider the person has connected and allowed.
@@ -223,7 +223,7 @@ function renderCloud() {
     if(provider.configured)actions.append(
       action('Use for scanning',async()=>{await api('/api/settings',{model:provider.model});await loadAutomation(false);$('schedule-model').value=provider.model;notify(`${provider.label} will be used for scanning, drafts and resume reading, starting with its strongest free model. To pick one model, use the list under Scan schedule.`);}),
       action('Refresh models',async()=>{const result=await api('/api/cloud/refresh',{provider:provider.id});document.dispatchEvent(new Event('cloud-changed'));notify(`${result.freeModels} free models; strongest: ${result.best.slice(0,5).join(', ')||'none'}.`);}),
-      action('Remove key',async()=>{if(!confirm(`Remove your ${provider.label} key from this computer?`))return;await api('/api/cloud/remove',{provider:provider.id});document.dispatchEvent(new Event('cloud-changed'));notify(`${provider.label} key removed from this computer.`);}));
+      action('Remove key',async()=>{if(!await askUser({title:`Remove your ${provider.label} key?`,text:'InboxPilot will stop using this service. You can add the key again at any time.',yes:'Remove key',danger:true}))return;await api('/api/cloud/remove',{provider:provider.id});document.dispatchEvent(new Event('cloud-changed'));notify(`${provider.label} key removed from this computer.`);}));
     card.append(key,consent,actions);root.append(card);
   }
 }
@@ -237,7 +237,7 @@ function renderAccounts() {
     if(account.lastError)card.append(make('p',account.lastError,'review-warning'));
     // Signing in again keeps the account's Google app and permissions, and adds any permission ticked above.
     const scopes=account.scopes||[];
-    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Connect again',()=>startGoogleSignIn({accountId:account.id,calendar:$('grant-calendar').checked||scopes.includes(SCOPE.calendar),send:$('grant-send').checked||scopes.includes(SCOPE.send)})),action('Disconnect account',async()=>{if(!confirm(`Disconnect ${account.email}? InboxPilot cancels its access to this account at Google and removes its summaries and drafts here. Nothing in Gmail changes.`))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
+    const actions=make('div',undefined,'actions');actions.append(action('Scan account',()=>runScan(account.id)),action('Connect again',()=>startGoogleSignIn({accountId:account.id,calendar:$('grant-calendar').checked||scopes.includes(SCOPE.calendar),send:$('grant-send').checked||scopes.includes(SCOPE.send)})),action('Disconnect account',async()=>{if(!await askUser({title:`Disconnect ${account.email}?`,text:'InboxPilot will stop reading this account and remove its summaries and drafts from this PC. Nothing in your Gmail changes.',yes:'Disconnect',danger:true}))return;const result=await api('/api/accounts/remove',{id:account.id});notify(result.revoked?'Account disconnected. Google has cancelled InboxPilot’s access, and its summaries and drafts were removed here.':result.queued?'Account disconnected, and its summaries and drafts were removed here. Google could not be reached, so InboxPilot keeps trying to cancel its access and notes the result in Activity.':'Account disconnected here, but InboxPilot could not reach Google to cancel its access. Remove InboxPilot at myaccount.google.com/permissions.',!result.revoked&&!result.queued);}));card.append(actions);root.append(card);
   }
 }
 function renderSuggestions() {
@@ -272,9 +272,9 @@ async function runScan(accountId) {
 }
 $('scan-now').onclick=function(){perform(this,()=>runScan($('scan-account').value));};
 $('scan-mode').onchange=function(){const mode=this.value;perform(this,async()=>{try{await api('/api/settings',{scanMode:mode});}catch(error){this.value=mode==='all'?'important':'all';throw error;}automationState.settings.scanMode=mode;notify(mode==='all'?'Scans now read every email in full.':'Scans now show only important emails.');});};
-$('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resume-upload').files[0];if(!file)throw new Error('Choose a resume file first.');if(file.size>8*1024**2)throw new Error('Choose a file smaller than 8 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=65536)binary+=String.fromCharCode(...bytes.subarray(i,i+65536));await api('/api/resumes/upload',{name:file.name,data:btoa(binary),tags:$('resume-tags').value});$('resume-upload').value='';notify('Resume saved locally. Review and approve it before use.');});};
-$('save-profile').onclick=function(){perform(this,async()=>{const profile=Object.fromEntries(['name','email','identity','skills','projects','interests','persona'].map(key=>[key,$('profile-'+key).value]));await api('/api/profile',{...profile,confirmed:$('profile-confirmed').checked});notify('Confirmed profile saved.');});};
-$('save-oauth').onclick=function(){perform(this,async()=>{await api('/api/oauth/config',{clientId:$('oauth-client').value.trim(),clientSecret:$('oauth-secret').value.trim()});$('oauth-secret').value='';notify('Google app settings saved securely. Connect an account next.');});};
+$('upload-resume').onclick=function(){perform(this,async()=>{const file=$('resume-upload').files[0];if(!file)throw new Error('Choose a resume file first.');if(file.size>8*1024**2)throw new Error('Choose a file smaller than 8 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=65536)binary+=String.fromCharCode(...bytes.subarray(i,i+65536));await api('/api/resumes/upload',{name:file.name,data:btoa(binary),tags:$('resume-tags').value});$('resume-upload').value='';notify('Resume added. Approve it before it is attached to applications.');});};
+$('save-profile').onclick=function(){perform(this,async()=>{const profile=Object.fromEntries(['name','email','identity','skills','projects','interests','persona'].map(key=>[key,$('profile-'+key).value]));await api('/api/profile',{...profile,confirmed:$('profile-confirmed').checked});notify('Your details are saved.');});};
+$('save-oauth').onclick=function(){perform(this,async()=>{await api('/api/oauth/config',{clientId:$('oauth-client').value.trim(),clientSecret:$('oauth-secret').value.trim()});$('oauth-secret').value='';notify('Google app details saved. Connect an account next.');});};
 // Google sign-in happens in the browser (Google does not allow it inside apps). Until it finishes, check for the new
 // account every few seconds, then show it here and, in the desktop app, bring the InboxPilot window back to the front.
 let googleWatch=null,googleCheck=null;
@@ -310,8 +310,8 @@ $('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/set
 $('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
 $('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};
 $('enable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:true});notify('InboxPilot will start after you sign in to Windows.');});};
-$('disable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:false});notify('Windows startup disabled.');});};
-$('open-overleaf').onclick=function(){perform(this,async()=>{const result=await api('/api/overleaf/project',{url:$('overleaf-url').value.trim(),authorized:$('overleaf-authorized').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Open the authorized project and import your approved LaTeX changes.');});};
+$('disable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:false});notify('InboxPilot no longer starts with Windows.');});};
+$('open-overleaf').onclick=function(){perform(this,async()=>{const result=await api('/api/overleaf/project',{url:$('overleaf-url').value.trim(),authorized:$('overleaf-authorized').checked});window.open(result.url,'_blank','noopener,noreferrer');notify('Your Overleaf project is open. Add your approved changes there.');});};
 document.addEventListener('session-ready',()=>loadAutomation(true));
 document.addEventListener('models-ready',()=>{
   const select=$('schedule-model');fillModelSelect(select,select.value||automationState?.settings.model||selected);

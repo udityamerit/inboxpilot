@@ -27,10 +27,10 @@ async function readBody(response) {
 // Google's own wording, made into something a person can act on.
 function refusal(text, status) {
   const enable = String(text).match(/https:\/\/console\.developers\.google\.com\/apis\/api\/gmailmcp\.googleapis\.com\/overview\?project=\d+/);
-  if (enable) return new AppError('MCP_API_DISABLED', `Turn on the Gmail MCP API in the Google Cloud project of this account's Google app (${enable[0]}), wait a few minutes and try again.`, 502);
-  if (status === 401 || status === 403) return new AppError('MCP_FORBIDDEN', 'Google refused the Gmail MCP request. The Google app must have "Use this client for an AI-powered agent" ticked and the Gmail MCP API turned on.', 502);
-  if (status === 429) return new AppError('RATE_LIMIT', 'Gmail MCP asked InboxPilot to slow down. It will try again later.', 502);
-  return new AppError('GOOGLE_API', `Gmail MCP could not do this${status ? ` (HTTP ${status})` : ''}.`, 502);
+  if (enable) return new AppError('MCP_API_DISABLED', 'Google’s mail tools are not turned on for your Google app yet. Turn them on in Google Cloud, wait a few minutes and try again.', 502);
+  if (status === 401 || status === 403) return new AppError('MCP_FORBIDDEN', 'Google did not allow this. In your Google app, tick “Use this client for an AI-powered agent”, then connect again.', 502);
+  if (status === 429) return new AppError('RATE_LIMIT', 'Google asked InboxPilot to slow down. It tries again by itself later.', 502);
+  return new AppError('GOOGLE_API', 'Google could not do this right now. Try again in a few minutes.', 502);
 }
 const confirmationNeeded = () => new AppError('MAIL_CONFIRMATION', 'Google asks for a confirmation in its own form before this action, which InboxPilot cannot show yet.', 409);
 
@@ -56,7 +56,7 @@ export class McpClient {
     };
     let response;
     try { response = await this.fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params: { ...params, _meta: this.meta() } }), signal: AbortSignal.timeout(TIMEOUT), redirect: 'error' }); }
-    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Gmail MCP did not return a response.', 503); }
+    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', 503); }
     if (response.status === 401 && retryAuth) { await response.body?.cancel?.(); this.expired(); return this.rpc(method, params, false); }
     const body = await readBody(response);
     if (body?.error) {
@@ -132,10 +132,10 @@ export class GmailMcp extends MailGateway {
     };
   }
 
-  async attachment() { throw new AppError('MAIL_UNSUPPORTED', 'Gmail MCP has no tool that downloads attachments.'); }
+  async attachment() { throw new AppError('MAIL_UNSUPPORTED', 'Attachments cannot be read this way yet.'); }
 
   // Google decides for each send whether you confirm it in its own form; InboxPilot cannot show that form yet.
-  async send() { throw new AppError('MAIL_UNSUPPORTED', 'Gmail MCP sends only after a confirmation in Google\'s own form, which InboxPilot cannot show yet.'); }
+  async send() { throw new AppError('MAIL_UNSUPPORTED', 'Applications cannot be sent this way yet.'); }
 
   // Gmail MCP shows no Message-ID, so the newest message of the matching thread stands for the sent one.
   async findSent(accountId, draftId) {

@@ -98,7 +98,7 @@ test('a refresh token issued to another client is never kept when Google sends n
   await store.update(state => { state.accounts[0].id = hash('sam@example.com').slice(0, 24); state.accounts[0].email = 'sam@example.com'; });
   const result = await signIn(google, { personal: PERSONAL });
   assert.equal(result.status, 400);
-  assert.match(google.lastAuthError, /did not grant offline access/);
+  assert.match(google.lastAuthError, /did not give InboxPilot lasting access/);
   assert.equal(store.read().accounts[0].tokens.refresh_token, '1//old-shared');
   assert.equal(store.read().accounts[0].oauth, undefined);
 });

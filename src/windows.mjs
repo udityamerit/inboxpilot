@@ -4,9 +4,11 @@ import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+const ROOT=dirname(dirname(fileURLToPath(import.meta.url)));
+// Used when InboxPilot runs without its desktop app; the desktop app shows notices itself.
 export async function notifyWindows(title,body) {
   if(process.platform!=='win32')return;
-  await powershell(`$ErrorActionPreference='Stop'; $p=[Console]::In.ReadToEnd()|ConvertFrom-Json; Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.Visible=$true; $n.BalloonTipTitle=$p.title; $n.BalloonTipText=$p.body; $n.ShowBalloonTip(5000); [System.Media.SystemSounds]::Asterisk.Play(); Start-Sleep -Seconds 6; $n.Dispose()`,JSON.stringify({title,body}));
+  await powershell(`$ErrorActionPreference='Stop'; $p=[Console]::In.ReadToEnd()|ConvertFrom-Json; Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=if($p.icon){New-Object System.Drawing.Icon $p.icon}else{[System.Drawing.SystemIcons]::Information}; $n.Text='InboxPilot'; $n.Visible=$true; $n.BalloonTipTitle=$p.title; $n.BalloonTipText=$p.body; $n.ShowBalloonTip(5000); [System.Media.SystemSounds]::Asterisk.Play(); Start-Sleep -Seconds 6; $n.Dispose()`,JSON.stringify({title,body,icon:[join(ROOT,'InboxPilot.ico'),join(ROOT,'scripts','installer','InboxPilot.ico')].find(existsSync)||''}));
 }
 // What Start with Windows runs: the desktop app in the background (a tray icon, no window) when this copy has one,
 // otherwise the service itself (a source checkout).

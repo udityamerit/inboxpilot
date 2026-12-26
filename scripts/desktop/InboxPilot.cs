@@ -36,6 +36,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using InboxPilotShared;
 
 namespace InboxPilotDesktop
 {
@@ -178,16 +179,6 @@ namespace InboxPilotDesktop
             catch { }
         }
 
-        public static string Tail(int lines)
-        {
-            try
-            {
-                string[] all;
-                lock (Gate) all = File.ReadAllLines(Paths.LogFile, Encoding.UTF8);
-                return string.Join(Environment.NewLine, all.Skip(Math.Max(0, all.Length - lines)));
-            }
-            catch { return ""; }
-        }
     }
 
     static class Resources
@@ -254,12 +245,15 @@ namespace InboxPilotDesktop
         readonly Control ui;
         Process process;
         bool ready, stopping;
+        string problem;
         public string Url { get; private set; }
         public string Token { get; private set; }
         public bool Owned { get; private set; }
         public event Action<string> Ready = delegate { };
         public event Action<string> Failed = delegate { };
         public event Action Stopped = delegate { };
+        // A notice for the person, such as an important email or a coming interview: title and text.
+        public event Action<string, string> Notice = delegate { };
 
         public Service(Control ui) { this.ui = ui; }
 
@@ -270,9 +264,11 @@ namespace InboxPilotDesktop
             Url = null;
             Token = null;
             Owned = false;
+            problem = null;
             if (!File.Exists(Paths.Server))
             {
-                Failed("The app files are incomplete: " + Paths.Server + " is missing. Reinstall InboxPilot.");
+                Log.Write("Missing: " + Paths.Server);
+                Failed("Some InboxPilot files are missing. Install InboxPilot again; your data is kept.");
                 return;
             }
             var start = new ProcessStartInfo(Paths.Node, "\"" + Paths.Server + "\" --desktop")
@@ -302,7 +298,7 @@ namespace InboxPilotDesktop
             catch (Exception error)
             {
                 Log.Write("Could not start the local service: " + error.Message);
-                Failed("InboxPilot could not start its local service: " + error.Message);
+                Failed(null);
                 return;
             }
             // The service reports its address once its encrypted data is open; that normally takes a few seconds.
@@ -314,7 +310,7 @@ namespace InboxPilotDesktop
                 if (ready || stopping || started != process) return;
                 Log.Write("The local service did not report its address in time");
                 Stop();
-                Failed("InboxPilot's local service did not start in time.");
+                Failed("InboxPilot took too long to start. Close other apps or restart your PC, then open InboxPilot again.");
             };
             timer.Start();
         }
@@ -327,6 +323,20 @@ namespace InboxPilotDesktop
             {
                 var secret = line.Substring(8).Trim();
                 if (Regex.IsMatch(secret, "^[a-f0-9]{64}$")) Post(() => { if (source == process) Token = secret; });
+                return;
+            }
+            // Why the service could not start, in words for the person who uses InboxPilot.
+            if (line.StartsWith("problem:", StringComparison.Ordinal))
+            {
+                var words = Decode(line.Substring(8));
+                if (words.Length > 0) { Log.Write(words); Post(() => { if (source == process) problem = words; }); }
+                return;
+            }
+            // Notices are shown, never logged.
+            if (line.StartsWith("notice:", StringComparison.Ordinal))
+            {
+                var parts = line.Substring(7).Split(new[] { ':' }, 2);
+                if (parts.Length == 2) { string title = Decode(parts[0]), text = Decode(parts[1]); if (title.Length > 0 && text.Length > 0) Post(() => Notice(title, text)); }
                 return;
             }
             Log.Write(line);
@@ -342,13 +352,20 @@ namespace InboxPilotDesktop
             });
         }
 
+        // The service sends words for people as base64, so any language and any line break arrives whole.
+        static string Decode(string value)
+        {
+            try { var words = Encoding.UTF8.GetString(Convert.FromBase64String(value.Trim())); return words.Length > 400 ? words.Substring(0, 400) : words; }
+            catch (FormatException) { return ""; }
+        }
+
         void OnExit(Process source)
         {
             int code = -1;
             try { code = source.ExitCode; } catch { }
             Log.Write("The local service exited with code " + code);
             if (stopping || source != process) return;
-            if (!ready) { Failed("InboxPilot's local service stopped while starting."); return; }
+            if (!ready) { Failed(problem); return; }
             if (Owned) Stopped();
         }
 
@@ -521,6 +538,8 @@ namespace InboxPilotDesktop
                 settings.AreDevToolsEnabled = devtools;
                 settings.AreBrowserAcceleratorKeysEnabled = devtools;
                 settings.IsStatusBarEnabled = false;
+                // The page has its own question windows; the browser's, which show its address, never open.
+                settings.AreDefaultScriptDialogsEnabled = false;
                 Try(() => settings.IsPasswordAutosaveEnabled = false);
                 Try(() => settings.IsGeneralAutofillEnabled = false);
                 Try(() => settings.IsSwipeNavigationEnabled = false);
@@ -529,6 +548,7 @@ namespace InboxPilotDesktop
                 core.NavigationCompleted += OnNavigationCompleted;
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.ProcessFailed += OnProcessFailed;
+                core.PermissionRequested += OnPermissionRequested;
                 Try(() => { core.ContextMenuRequested += OnContextMenuRequested; });
                 webReady = true;
                 if (appUrl != null) LoadApp();
@@ -536,17 +556,16 @@ namespace InboxPilotDesktop
             catch (WebView2RuntimeNotFoundException)
             {
                 Log.Write("The WebView2 Runtime is not installed");
-                var answer = MessageBox.Show(this,
-                    "InboxPilot needs the Microsoft Edge WebView2 Runtime to show its window. It is part of Windows 11 and most Windows 10 PCs.\n\n"
-                    + "Select Yes to download it from Microsoft, then open InboxPilot again.\nSelect No to use InboxPilot in your browser this time.",
-                    "InboxPilot", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                if (answer == DialogResult.Yes) { Browser.Open("https://go.microsoft.com/fwlink/p/?LinkId=2124703"); Quitting = true; Close(); }
+                var download = MessageWindow.Ask(this, "One Windows part is missing",
+                    "InboxPilot needs a free part from Microsoft to show its window. Download it, install it, then open InboxPilot again. Or use InboxPilot in your browser for now.",
+                    "Download", "Use my browser");
+                if (download) { Browser.Open("https://go.microsoft.com/fwlink/p/?LinkId=2124703"); Quitting = true; Close(); }
                 else OpenInBrowserInstead();
             }
             catch (Exception error)
             {
                 Log.Write("Could not create the window: " + error);
-                MessageBox.Show(this, "InboxPilot could not open its window: " + error.Message + "\n\nDetails are in " + Paths.LogFile + ".", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageWindow.Tell(this, "InboxPilot could not open its window", "Restart your PC, then open InboxPilot again. If this keeps happening, install the latest InboxPilot; your data is kept.");
                 Quitting = true;
                 Close();
             }
@@ -565,6 +584,16 @@ namespace InboxPilotDesktop
             // Files the app saves (exports, LaTeX) are blob: addresses of the app page itself.
             if (uri.Scheme == "blob") return address.Length > 5 && IsAppAddress(address.Substring(5));
             return uri.Scheme == Uri.UriSchemeHttp && (uri.Host == "127.0.0.1" || uri.Host == "localhost") && uri.Port == app.Port;
+        }
+
+        // The microphone is for InboxPilot's own page only, and only after its microphone button is chosen. Everything else
+        // a page can ask for (camera, location, notifications...) is refused, without a browser prompt.
+        void OnPermissionRequested(object sender, CoreWebView2PermissionRequestedEventArgs e)
+        {
+            var allowed = e.PermissionKind == CoreWebView2PermissionKind.Microphone && e.IsUserInitiated && IsAppAddress(e.Uri) && e.Uri.StartsWith("http", StringComparison.Ordinal);
+            // The page writes to the clipboard when Copy is chosen; reading it is not needed.
+            e.State = allowed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            Try(() => e.SavesInProfile = false);
         }
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
@@ -607,7 +636,7 @@ namespace InboxPilotDesktop
             Log.Write("The window's browser process failed: " + e.ProcessFailedKind);
             if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
             {
-                Status("InboxPilot's window stopped working. Close InboxPilot and open it again.");
+                Status("InboxPilot stopped working. Close it and open it again.");
                 return;
             }
             try { web.CoreWebView2.Reload(); } catch { }
@@ -721,7 +750,7 @@ namespace InboxPilotDesktop
         readonly MainWindow window;
         readonly Service service;
         readonly NotifyIcon tray;
-        bool quitting, trayTipShown, windowClosed;
+        bool quitting, trayTipShown, windowClosed, trayForNotice;
         int restarts;
         DateTime lastRestart = DateTime.MinValue;
 
@@ -746,8 +775,26 @@ namespace InboxPilotDesktop
             service.Ready += url => window.ShowApp(url, service.Token);
             service.Failed += OnServiceFailed;
             service.Stopped += OnServiceStopped;
+            service.Notice += OnNotice;
+            // Choosing a notice opens InboxPilot. Without a window open to the tray, the icon leaves again with the notice.
+            tray.BalloonTipClicked += delegate { Show(); HideTrayAfterNotice(); };
+            tray.BalloonTipClosed += delegate { HideTrayAfterNotice(); };
             service.Start();
             if (!background) window.Show();
+        }
+
+        // Important emails, reminders and updates: a Windows notification with InboxPilot's own name and icon.
+        void OnNotice(string title, string text)
+        {
+            if (quitting) return;
+            if (!tray.Visible) { trayForNotice = true; tray.Visible = true; }
+            tray.ShowBalloonTip(8000, title.Length > 60 ? title.Substring(0, 60) : title, text.Length > 250 ? text.Substring(0, 250) : text, ToolTipIcon.None);
+        }
+
+        void HideTrayAfterNotice()
+        {
+            if (trayForNotice && window.Visible && !quitting) tray.Visible = false;
+            trayForNotice = false;
         }
 
         public void Show()
@@ -820,11 +867,10 @@ namespace InboxPilotDesktop
         void OnServiceFailed(string message)
         {
             if (quitting) return;
-            var tail = Log.Tail(8);
-            var details = message + (tail.Length > 0 ? "\n\nLast messages:\n" + tail : "") + "\n\nThe full log is in " + Paths.LogFile + ".";
-            window.Status(message);
+            if (string.IsNullOrEmpty(message)) message = "Restart your PC, then open InboxPilot again. If this keeps happening, install the latest InboxPilot; your data is kept.";
+            window.Status("InboxPilot could not start.");
             if (!window.Visible) window.Show();
-            MessageBox.Show(window, details, "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageWindow.Tell(window, "InboxPilot could not start", message);
             Quit();
         }
 
@@ -833,9 +879,9 @@ namespace InboxPilotDesktop
         {
             if (quitting) return;
             if (DateTime.Now - lastRestart > TimeSpan.FromMinutes(10)) restarts = 0;
-            if (++restarts > 3) { OnServiceFailed("InboxPilot's local service keeps stopping."); return; }
+            if (++restarts > 3) { OnServiceFailed(null); return; }
             lastRestart = DateTime.Now;
-            window.Status("Reconnecting to InboxPilot's local service…");
+            window.Status("InboxPilot is starting again…");
             service.Start();
         }
 
@@ -887,7 +933,7 @@ namespace InboxPilotDesktop
                 catch (Exception error)
                 {
                     Log.Write("InboxPilot stopped: " + error);
-                    MessageBox.Show("InboxPilot could not start: " + error.Message + "\n\nDetails are in " + Paths.LogFile + ".", "InboxPilot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageWindow.Tell(null, "InboxPilot could not start", "Restart your PC, then open InboxPilot again. If this keeps happening, install the latest InboxPilot; your data is kept.");
                     return 1;
                 }
                 finally

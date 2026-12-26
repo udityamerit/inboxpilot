@@ -345,8 +345,20 @@ export function latexToMarkdown(tex) {
 
 const RESUME_HEADING = /^(?:professional |technical |work |key |core |relevant |academic )?(?:summary|objective|profile|about me|education|experience|employment|internships?|projects?|skills|technical skills|certifications?|achievements|awards|honou?rs|publications|leadership|activities|extracurricular(?: activities)?|training|courses|open[- ]source(?: libraries)?(?: and tools)?|languages|interests|positions of responsibility|coding profiles?)$/i;
 // A resume's text, with its section headings ("EXPERIENCE", "Projects") marked as Markdown headings.
-export function resumeToMarkdown(text) {
-  const out = String(text || '').replace(/\r/g, '').split('\n').map(line => { const trimmed = line.trim(); return RESUME_HEADING.test(trimmed.replace(/[:\s]+$/, '')) ? `## ${trimmed.replace(/[:\s]+$/, '')}` : line; });
+export function resumeToMarkdown(text, name = '') {
+  const out = [];
+  let list = false;
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    const trimmed = line.trim();
+    // In a resume with two columns, the text of the side column ends where your name begins.
+    if (name && trimmed.toLowerCase() === name.toLowerCase()) { list = false; out.push(`# ${trimmed}`); continue; }
+    if (/^-- \d+ of \d+ --$/.test(trimmed)) continue;
+    if (trimmed === 'Document links') { list = false; out.push('## Links'); continue; }
+    if (RESUME_HEADING.test(trimmed.replace(/[:\s]+$/, ''))) { const heading = trimmed.replace(/[:\s]+$/, ''); list = /certif|achievement|award|honou?r/i.test(heading); out.push(`## ${heading}`); continue; }
+    // PDF text often loses its bullets. Each line of a list of achievements is one, unless it carries on the line before.
+    if (list && trimmed && !isBullet(line)) { if (/^[a-z(]/.test(trimmed) && isBullet(out.at(-1) || '')) out.push(`${out.pop()} ${trimmed}`); else out.push(`- ${trimmed.replace(/^[•●▪◦–-]\s*/, '')}`); continue; }
+    out.push(line);
+  }
   return out.join('\n');
 }
 
@@ -432,7 +444,7 @@ async function githubJson(fetchImpl, path, raw = false) {
     const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
     throw new AppError('GITHUB_LIMIT', `GitHub allows 60 reads an hour without signing in, and they are used up.${reset ? ` Try again after ${new Date(reset).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ' Try again in an hour.'}`, 429);
   }
-  if (!response.ok) throw new AppError('GITHUB_ERROR', `GitHub answered with HTTP ${response.status}. Try again later.`, 502);
+  if (!response.ok) throw new AppError('GITHUB_ERROR', 'GitHub could not be read right now. Try again later.', 502);
   return raw ? (await response.text()).slice(0, 200_000) : response.json();
 }
 // Your public repositories, their descriptions, languages and topics, and the start of each README, as a profile in Markdown.
@@ -477,12 +489,12 @@ export function portfolioUrl(value) {
 // Reads one page, once: no links are followed beyond the redirects the site itself sends within the same site.
 export async function readPortfolio(url, { fetchImpl = globalThis.fetch } = {}) {
   const response = await fetchImpl(url.href, { headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': 'InboxPilot' }, signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new AppError('PORTFOLIO_ERROR', `${url.host} answered with HTTP ${response.status}.`, 502);
+  if (!response.ok) throw new AppError('PORTFOLIO_ERROR', `${url.host} could not be opened. Check the address, or try again later.`, 502);
   if (!/html/i.test(response.headers.get('content-type') || '')) throw new AppError('PORTFOLIO_ERROR', 'That address is not a web page.', 422);
   const reader = response.body.getReader(), chunks = []; let size = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > 3 * 1024 ** 2) { await reader.cancel(); break; } chunks.push(value); }
   const html = Buffer.concat(chunks).toString('utf8'), markdown = htmlToMarkdown(html);
-  if (plainText(markdown).replace(/\s+/g, ' ').length < 200) throw new AppError('PORTFOLIO_EMPTY', 'This page builds its content with JavaScript, so it has no text InboxPilot can read. Import your master profile or GitHub instead.', 422);
+  if (plainText(markdown).replace(/\s+/g, ' ').length < 200) throw new AppError('PORTFOLIO_EMPTY', 'InboxPilot could not find any text on this page. Your resume and GitHub can fill your profile instead.', 422);
   const title = html.match(/<title[^>]*>([^<]{1,120})<\/title>/i)?.[1]?.trim() || url.host;
   // Links to your other profiles, so the review can offer them.
   const found = [...html.matchAll(/href\s*=\s*["'](https:\/\/(?:www\.)?(?:github\.com\/[\w-]+|linkedin\.com\/in\/[\w-]+|leetcode\.com\/(?:u\/)?[\w-]+)\/?)["']/gi)].map(match => match[1]);
@@ -491,6 +503,25 @@ export async function readPortfolio(url, { fetchImpl = globalThis.fetch } = {}) 
 }
 
 // ---------- Facts from the model's reading of a resume ----------
+// Sites that hold profiles, code, certificates or files; none of them is a portfolio page of its own.
+const NOT_PORTFOLIO = /(?:^|\.)(?:github\.com|gitlab\.com|linkedin\.com|leetcode\.com|hackerrank\.com|codechef\.com|codeforces\.com|geeksforgeeks\.org|kaggle\.com|huggingface\.co|medium\.com|hashnode\.dev|dev\.to|twitter\.com|x\.com|instagram\.com|facebook\.com|youtube\.com|youtu\.be|google\.com|goo\.gl|bit\.ly|credly\.com|coursera\.org|udemy\.com|nptel\.ac\.in|pypi\.org|npmjs\.com|streamlit\.app|doi\.org|arxiv\.org|researchgate\.net|dropbox\.com|overleaf\.com|gmail\.com|outlook\.com|yahoo\.com|w3\.org)$/i;
+// Your portfolio page: a link labelled as one, or a site whose address carries your name. A project's demo is neither.
+export function portfolioFrom(text, name = '') {
+  const parts = String(name).toLowerCase().split(/[^a-z]+/).filter(part => part.length >= 3), own = host => parts.some(part => host.toLowerCase().replace(/[^a-z]/g, '').includes(part));
+  const read = value => { try { const url = new URL(/^https?:/i.test(value) ? value : `https://${value}`); return NOT_PORTFOLIO.test(url.hostname.replace(/^www\./, '')) || /\.(?:ac|edu)(?:\.[a-z]{2})?$/i.test(url.hostname) ? null : url; } catch { return null; } };
+  const [body, links = ''] = String(text).split(/\n+Document links\n/);
+  const secure = url => url.href.replace(/^http:/, 'https:');
+  for (const line of links.split('\n')) { const at = line.search(/https?:\/\//), url = at >= 0 ? read(line.slice(at).trim()) : null; if (url && /\b(?:portfolio|web ?site|personal site|home ?page)\b/i.test(line.slice(0, at))) return secure(url); }
+  for (const line of body.split('\n')) { const labelled = line.match(/\b(?:portfolio|web ?site|personal site|home ?page)\b\s*[:|–-]?\s*((?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:\/[^\s|,)]*)?)/i), url = labelled ? read(labelled[1]) : null; if (url) return secure(url); }
+  for (const candidate of [...urls(links), ...(body.split('\n').slice(0, 10).join(' ').match(/(?<![@\w.])(?:https?:\/\/)?(?:[\w-]+\.)+(?:com|dev|me|in|io|app|net|org|tech|site|xyz|co|ai)(?:\/[^\s|,)]*)?/gi) || [])]) { const url = read(candidate); if (url && url.pathname.length <= 1 && own(url.hostname)) return secure(url); }
+  return '';
+}
+// A phone number from the contact lines at the top; never a year range or an ID.
+export function phoneFrom(text) {
+  for (const line of String(text).split('\n').slice(0, 14)) for (const [value] of line.matchAll(/(?<![\w./-])\+?\(?\d[\d\s().-]{8,18}\d(?![\w/])/g)) { const digits = value.replace(/\D/g, ''); if (digits.length >= 10 && digits.length <= 13 && !/^(?:19|20)\d\d\s*[-–]/.test(value)) return value.replace(/[().]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  return '';
+}
+
 export function resumeFacts(extracted, text) {
   const facts = emptyFacts(), profile = extracted.profile || {};
   facts.name = profile.name || ''; facts.email = profile.email || ''; if (profile.persona) facts.persona = profile.persona;
@@ -500,10 +531,16 @@ export function resumeFacts(extracted, text) {
   for (const job of extracted.structured?.experience || []) facts.experience.push({ role: job.role, organization: job.organization, dates: job.dates, summary: job.summary, tools: [] });
   for (const project of extracted.structured?.projects || []) facts.projects.push({ name: project.name, aliases: [], role: project.role, summary: project.summary, link: '', stack: [] });
   // The education section and links are read by code from the resume's own lines.
-  const markdown = readMarkdownProfile(resumeToMarkdown(text));
+  const markdown = readMarkdownProfile(resumeToMarkdown(text, extracted.profile?.name));
   facts.academics = markdown.facts.academics;
   // A resume without an Education heading: its CGPA, marks and years are read from all of its lines.
   if (!facts.academics.cgpa && !facts.academics.degree) { const whole = emptyFacts(); academicFacts([{ heading: 'Education', path: ['Education'], text: String(text).split(/\n+Document links\n/)[0] }], whole); facts.academics = whole.academics; }
+  // What the model read of your education fills only what code could not read itself.
+  const education = extracted.structured?.education || {}, a = facts.academics;
+  for (const [key, from] of [['degree', 'degree'], ['branch', 'branch'], ['university', 'university'], ['startYear', 'startYear'], ['graduationYear', 'endYear'], ['cgpa', 'cgpa'], ['class10', 'class10'], ['class12', 'class12']]) if (!a[key] && education[from]) a[key] = education[from];
+  if (a.cgpa && !a.cgpaScale) a.cgpaScale = '10';
+  facts.phone = markdown.facts.phone || phoneFrom(text);
+  facts.achievements = markdown.facts.achievements;
   for (const key of ['github', 'linkedin', 'leetcode']) facts.links[key] = markdown.facts.links[key];
   const linkLines = String(text).split(/\n+Document links\n/)[1] || '';
   for (const url of urls(linkLines)) {
@@ -511,5 +548,13 @@ export function resumeFacts(extracted, text) {
     if (!facts.links.linkedin && /linkedin\.com\/in\//i.test(url)) facts.links.linkedin = url;
     if (!facts.links.leetcode && /leetcode\.com\//i.test(url)) facts.links.leetcode = url;
   }
+  // Written without https://, as resumes often do: "github.com/asha-verma".
+  const typed = (pattern, make) => { const match = String(text).match(pattern); return match ? make(match) : ''; };
+  facts.links.github ||= typed(/(?<![\w.])(?:www\.)?github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w/-])/i, match => `https://github.com/${match[1]}`) || typed(/\bgithub\s*[:|–-]\s*@?([A-Za-z0-9][A-Za-z0-9-]{1,38})(?=\s|$|[|,;])/i, match => `https://github.com/${match[1]}`);
+  // A resume that links only its repositories still names the account, when every one of them is yours.
+  if (!facts.links.github) { const owners = [...new Set([...String(text).matchAll(/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/[\w.-]+/gi)].map(match => match[1].toLowerCase()))]; if (owners.length === 1) facts.links.github = `https://github.com/${owners[0]}`; }
+  facts.links.linkedin ||= typed(/(?<![\w.])(?:www\.)?linkedin\.com\/in\/([\w%-]+)/i, match => `https://www.linkedin.com/in/${match[1]}`);
+  facts.links.leetcode ||= typed(/(?<![\w.])(?:www\.)?leetcode\.com\/((?:u\/)?[\w-]+)/i, match => `https://leetcode.com/${match[1]}`);
+  facts.links.portfolio = markdown.facts.links.portfolio || portfolioFrom(text, facts.name);
   return tidy(facts);
 }

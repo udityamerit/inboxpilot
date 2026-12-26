@@ -52,15 +52,15 @@ test('a moved event is changed in place, guests are never notified, and only a c
   assert.equal(calls[0].options.method,'PATCH');assert.match(calls[0].url,/\/events\/abc123\?sendUpdates=none$/);
   await assert.rejects(google.updateEvent('account','../calendarList',{}),{code:'CALENDAR_EVENT'});assert.equal(calls.length,1);
 });
-test('failed connection reports Google\'s reason instead of a generic failure',async t=>{
+test('a failed connection says what to do, and keeps Google\'s own words out of the page',async t=>{
   const store=new MemoryStore();await store.update(state=>{state.oauth={clientId:'sample.apps.googleusercontent.com',clientSecret:'secret'};});
   const google=new GoogleClient(store,{fetchImpl:async url=>url.includes('/token')?json({access_token:'access',refresh_token:'refresh',expires_in:3600,scope:SCOPES.read}):new Response(JSON.stringify({error:{code:403,message:'Gmail API has not been used in project 123 before or it is disabled.'}}),{status:403})});t.after(()=>google.close());
   const auth=new URL((await google.beginAuth()).url);const original=console.error;console.error=()=>{};t.after(()=>{console.error=original;});
   const result=await fetch(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:'code'}));
-  assert.equal(result.status,400);assert.match(await result.text(),/HTTP 403: Gmail API has not been used/);
-  assert.match(google.lastAuthError,/Gmail API is enabled/);assert.equal(store.read().accounts.length,0);
+  assert.equal(result.status,400);const page=await result.text();assert.match(page,/Gmail is not turned on for your Google app yet/);assert.doesNotMatch(page,/HTTP|403|project 123/);
+  assert.match(google.lastAuthError,/enable the Gmail API/);assert.equal(store.read().accounts.length,0);
   const failing=new GoogleClient(store,{fetchImpl:async()=>new Response(JSON.stringify({error:'invalid_client',error_description:'Unauthorized'}),{status:401})});
-  await assert.rejects(failing.tokenRequest({}),{code:'GOOGLE_AUTH',message:/invalid_client: Unauthorized/});
+  await assert.rejects(failing.tokenRequest({}),{code:'GOOGLE_AUTH',message:/did not accept your Google app details/,detail:'invalid_client: Unauthorized'});
 });
 test('a scan summary asks Gmail only for the sender, subject, labels and preview',async t=>{
   const store=new MemoryStore();await store.update(state=>{state.accounts=[{id:'a1',email:'alex@example.com',tokens:{refresh_token:'refresh'}}];});let requested;

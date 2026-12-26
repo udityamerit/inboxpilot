@@ -100,7 +100,7 @@ export function completeness(profile, { chunks = 0, approvedResumes = 0 } = {}) 
       ['marks', 'Class 10 and 12 marks', !!(a.class10 && a.class12), 'Many drives ask for a minimum percentage in Class 10 and 12.'],
       ['backlogs', 'Active backlogs', a.backlogs !== '', 'Many drives accept only students with no active backlogs. Enter 0 if you have none.'],
     ] : []),
-    ['knowledge', 'Knowledge base', chunks > 0, 'Import your master profile, a resume or GitHub, so matching and letters can draw on your own work.'],
+    ['knowledge', 'Your work', chunks > 0, 'Upload your resume so matching and letters can draw on your own work.'],
     ['resume', 'Approved resume', approvedResumes > 0, 'Applications need an approved resume to attach.'],
   ].map(([key, label, done, why]) => ({ key, label, done, why }));
   const done = items.filter(item => item.done).length;

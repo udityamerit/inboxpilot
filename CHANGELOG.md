@@ -2,6 +2,28 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-27
+
+Speak to Ask, a profile that fills itself from your resume, and messages in plain words.
+
+### Added
+
+- **Speak your question in Ask.** Select the microphone (or press Alt+V) and talk. Your words appear in the question box while you speak, so you can correct them, add to them by typing, or ask. InboxPilot stops listening after three seconds of quiet, when you choose **Done**, or when you leave Ask. **Cancel** takes the words back out.
+  - Your speech is turned into text **on your PC** by OpenAI's Whisper large-v3-turbo model, run by whisper.cpp, which now comes with InboxPilot. Recordings are held in memory only while they are read. They are never saved or sent anywhere.
+  - The first time, InboxPilot asks before it downloads the voice model (547 MB). After that, voice works without internet. Remove the model at any time under **Model & setup**.
+  - On a slow PC you can choose Groq's free Whisper service instead. It is off until you add your own Groq key and agree to send recordings there.
+- **Upload your resume and your profile fills itself.** Choose your resume as a PDF or Word file under **Profile & resumes**. InboxPilot fills in your contact details, education, GitHub, LinkedIn, portfolio and LeetCode links, skills, projects, experience and achievements in one go. Anything your resume does not say stays empty.
+- **Roles that suit you.** InboxPilot reasons over your resume to suggest target roles, and shows which of your skills and projects each one is based on. A role is kept only when at least two of its reasons are really in your resume.
+- **No setup before the first upload.** If you have not chosen a model, InboxPilot uses one that suits your PC and starts Ollama if needed. Without any model it still reads your contact details, links, education and skills.
+
+### Changed
+
+- **Messages in plain words.** Every notice, question and error is written for the person who uses InboxPilot, with no address, port, code or other technical detail. Questions such as "Delete this conversation?" open in InboxPilot's own window instead of the browser's pop-up. Windows notifications carry InboxPilot's name and icon.
+- One **Everything is correct** button confirms your filled-in profile and can approve the same resume for applications. Until you confirm, nothing is sent automatically.
+- A detail in your resume that differs from your profile never replaces it. InboxPilot shows both and lets you choose.
+- GitHub and portfolio import moved to **Add more from GitHub or your portfolio**, below your profile. The template for a hand-written profile file is gone; files you already made still work.
+- The desktop app lets only InboxPilot's own page use the microphone, and only after you select it.
+
 ## [0.6.0] - 2026-12-27
 
 Profile hub and knowledge base, Phase 2 of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): InboxPilot learns your education, projects and experience from your own documents. It checks your eligibility for each drive, scores how well each job fits and why, and gives letters the facts of your own work. The [Phase 2 report](docs/reports/inboxpilot-0.6-phase2-report.md) explains how each part works.

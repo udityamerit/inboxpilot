@@ -20,12 +20,16 @@ export function orderSkills(skills,jobSkills=[]) {
   return skills.map((skill,index)=>({skill,index,rank:score(skill)})).sort((a,b)=>b.rank-a.rank||a.index-b.index).map(item=>item.skill);
 }
 
+// A resume of your library, as a file to read.
+function resumeFile(store,id){const file=store.read().attachments.find(item=>item.id===id);if(!file)throw new AppError('FILE_MISSING','That resume is no longer in your library.');return {name:file.name,data:file.data};}
 export async function automationApi(path,input,engine) {
   const store=engine.store;
   if(path==='/api/automation/state')return {...engine.publicState(),profileHub:engine.profiles?await engine.profiles.publicState():null};
   // The profile hub: imports, the merge review, the knowledge base and the structured fields.
   if(path==='/api/profile/import')return engine.profiles.importFile(input);
-  if(path==='/api/profile/import/resume'){const file=store.read().attachments.find(item=>item.id===input.id);if(!file)throw new AppError('FILE_MISSING','That resume is no longer in your library.');return engine.profiles.importFile({name:file.name,data:file.data});}
+  if(path==='/api/profile/import/resume')return engine.profiles.importFile(resumeFile(store,input.id));
+  if(path==='/api/profile/resume')return engine.profiles.fillFromResume(input.id?resumeFile(store,input.id):input);
+  if(path==='/api/profile/resume/progress')return {step:engine.profiles.filling?.step||''};
   if(path==='/api/profile/import/github')return engine.profiles.importGitHub(input);
   if(path==='/api/profile/import/portfolio')return engine.profiles.importPortfolio(input);
   if(path==='/api/profile/merge')return engine.profiles.applyProposal(input);
@@ -37,7 +41,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/profile/hub/remove'){await store.update(state=>{state.profile=removeHubItem(state.profile,input.kind,String(input.id||''));});return {removed:true};}
   if(path==='/api/profile') {
     const profile={};
-    for(const [key,max] of [['name',150],['email',254],['identity',100],['skills',2500],['projects',6000],['interests',2000],['persona',20]]){if(typeof input[key]!=='string'||input[key].length>max)throw new AppError('PROFILE',`Invalid ${key}.`);profile[key]=input[key].trim();}
+    for(const [key,max] of [['name',150],['email',254],['identity',100],['skills',2500],['projects',6000],['interests',2000],['persona',20]]){if(typeof input[key]!=='string'||input[key].length>max)throw new AppError('PROFILE',`Your ${{name:'name',email:'email',identity:'student or employee IDs',skills:'skills',projects:'projects and experience',interests:'target roles',persona:'choice under “I am a”'}[key]} could not be saved because there is too much text. Shorten it and save again.`);profile[key]=input[key].trim();}
     if(!profile.name.trim())throw new AppError('PROFILE','Enter your full name.');
     if(!address(profile.email))throw new AppError('PROFILE','Enter a valid email address, such as name@example.com.');
     if(!['student','employee','job-seeker'].includes(profile.persona))throw new AppError('PROFILE','Choose whether you are a student, employee or job seeker.');
@@ -86,7 +90,7 @@ export async function automationApi(path,input,engine) {
     const models=await engine.cloud.models(id,{refresh:true});return {freeModels:models.length,best:models.slice(0,TOP_MODELS).map(model=>model.id)};
   }
   if(path==='/api/settings') {
-    if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Save and allow that cloud provider’s API key first.');}
+    if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
     const settings=validateSettings(input,store.read().settings);
     if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
     if(settings.autoSend&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','Approve the selected resume before enabling automatic sending.');

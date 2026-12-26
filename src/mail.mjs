@@ -91,7 +91,7 @@ export function approvalHash(draft, attachments) {
 }
 
 export function mimeMessage(draft, from, attachments) {
-  if (!address(from) || !address(draft.to) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'The sender, recipient or subject is invalid.');
+  if (!address(from) || !address(draft.to) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'Check the recipient’s email address and the subject, then try again.');
   const boundary = 'om_' + randomBytes(18).toString('hex');
   const encoded = value => `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`;
   const wrap = bytes => bytes.toString('base64').match(/.{1,76}/g)?.join('\r\n') || '';
@@ -100,7 +100,7 @@ export function mimeMessage(draft, from, attachments) {
   lines.push('', `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(draft.body)));
   for (const id of draft.attachmentIds) {
     const file = attachments.find(item => item.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'Selected resume is unavailable.');
-    const bytes = Buffer.from(file.data, 'base64'); if (hash(bytes) !== file.sha256) throw new AppError('ATTACHMENT_CHANGED', 'Attachment bytes failed integrity validation.');
+    const bytes = Buffer.from(file.data, 'base64'); if (hash(bytes) !== file.sha256) throw new AppError('ATTACHMENT_CHANGED', 'The attached resume changed since you approved it, so nothing was sent. Approve the resume again.');
     lines.push(`--${boundary}`, `Content-Type: ${file.mimeType}`, `Content-Disposition: attachment; filename="${file.name.replace(/[^a-zA-Z0-9._ -]/g,'_')}"`, 'Content-Transfer-Encoding: base64', '', wrap(bytes));
   }
   lines.push(`--${boundary}--`, ''); return Buffer.from(lines.join('\r\n')).toString('base64url');

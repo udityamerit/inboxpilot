@@ -16,12 +16,12 @@
   }
   function renderSources(hub) {
     const root = el('hub-sources'); root.replaceChildren();
-    if (!hub.sources.length) { root.append(make('p', 'Nothing imported yet. Matching uses the details below until you import a source.', 'empty-note')); return; }
+    if (!hub.sources.length) { root.append(make('p', 'Nothing yet. Upload your resume to start.', 'empty-note')); return; }
     for (const source of hub.sources) {
       const card = make('article', undefined, 'record');
-      card.append(make('h3', `${source.label}: ${source.name}`), make('p', `Imported ${dateText(source.importedAt)} · ${source.passages} ${source.passages === 1 ? 'passage' : 'passages'} · ${source.facts} ${source.facts === 1 ? 'fact' : 'facts'} accepted`, 'meta'));
+      card.append(make('h3', `${source.label}: ${source.name}`), make('p', `Read ${dateText(source.importedAt)} · ${source.facts} ${source.facts === 1 ? 'detail' : 'details'} used`, 'meta'));
       const actions = make('div', undefined, 'actions');
-      actions.append(action('Remove from knowledge base', async () => { if (!confirm(`Remove ${source.name} from the knowledge base? Facts you accepted from it stay in your profile.`)) return; await api('/api/profile/sources/remove', { id: source.id }); notify('Source removed from the knowledge base.'); }));
+      actions.append(action('Remove', async () => { if (!await askUser({ title: 'Remove this file?', text: `InboxPilot will stop using the text of ${source.name}. The details already in your profile stay.`, yes: 'Remove', danger: true })) return; await api('/api/profile/sources/remove', { id: source.id }); notify('File removed.'); }));
       card.append(actions); root.append(card);
     }
   }
@@ -43,21 +43,22 @@
       }
       root.append(box);
     }
-    if (!any) root.append(make('p', 'No projects, experience or achievements yet. Import your master profile, a resume or GitHub to add them.', 'empty-note'));
+    if (!any) root.append(make('p', 'No projects, experience or achievements yet. Upload your resume to add them.', 'empty-note'));
   }
   function renderKnowledge(hub) {
     const k = hub.knowledge, sources = hub.sources.length;
-    el('hub-knowledge-status').textContent = !k.passages ? 'Empty. Import a source to fill it.'
-      : k.mode === 'meaning' ? `${k.passages} passages from ${sources} ${sources === 1 ? 'source' : 'sources'}, searched by meaning with ${k.model.replace(/:latest$/, '')} on this computer (${k.embedded} of ${k.passages} indexed).`
-      : k.model ? `${k.passages} passages from ${sources} ${sources === 1 ? 'source' : 'sources'}. ${k.model} is installed; choose Rebuild search index to search them by meaning.`
-      : k.offline ? `${k.passages} passages from ${sources} ${sources === 1 ? 'source' : 'sources'}, searched by the words they share with a job while Ollama is not running. Searching by meaning resumes once it runs.`
-      : `${k.passages} passages from ${sources} ${sources === 1 ? 'source' : 'sources'}, searched by the words they share with a job. Install nomic-embed-text (about 270 MB) to search them by meaning.`;
+    el('hub-knowledge-status').textContent = !k.passages ? 'Nothing yet. Upload your resume to start.'
+      : k.mode === 'meaning' ? `InboxPilot compares each job with your own work from ${sources} ${sources === 1 ? 'file' : 'files'}, by what it means and not only by shared words.`
+      : k.model ? 'Choose Update matching to compare jobs with your work by meaning, not only by shared words.'
+      : k.offline ? 'Matching works by shared words while Ollama is not running. It improves by itself once Ollama runs.'
+      : 'Matching works by shared words. Get better matching downloads a small free model (about 270 MB), so jobs are compared with your work by meaning.';
     el('hub-embed-model').hidden = !!k.model || k.offline;
     el('hub-rebuild').hidden = !k.passages || !k.model || k.embedded === k.passages;
   }
   window.renderProfileHub = () => {
     const hub = hubState(); if (!hub) return;
     renderMeter(hub); renderSources(hub); renderItems(hub); renderKnowledge(hub);
+    if (el('resume-working').hidden) showConfirm();
   };
 
   // ---------- The structured fields ----------
@@ -65,18 +66,20 @@
     const hub = hubState()?.hub; if (!hub) return;
     const a = hub.academics, p = hub.preferences;
     for (const [id, value] of [['hub-degree', a.degree], ['hub-branch', a.branch], ['hub-university', a.university], ['hub-graduation', a.graduationYear], ['hub-cgpa', a.cgpa], ['hub-scale', a.cgpaScale || '10'], ['hub-class10', a.class10], ['hub-class12', a.class12], ['hub-backlogs', a.backlogs], ['hub-phone', hub.phone], ['hub-link-github', hub.links.github], ['hub-link-linkedin', hub.links.linkedin], ['hub-link-portfolio', hub.links.portfolio], ['hub-link-leetcode', hub.links.leetcode], ['hub-roles', p.targetRoles.join(', ')], ['hub-domains', p.domains.join(', ')], ['hub-skip', p.skipCompanies.join(', ')], ['hub-never', hub.neverClaim.join(', ')], ['hub-minfit', String(p.minFit)]]) el(id).value = value || '';
+    // Your resume's GitHub and portfolio links are ready to read, if you want more from them.
+    const user = hub.links.github.match(/^https:\/\/(?:www\.)?github\.com\/([\w-]+)\/?$/i)?.[1] || '';
+    if (user) el('hub-github').value = user;
+    if (hub.links.portfolio) el('hub-portfolio').value = hub.links.portfolio;
     el('hub-type-internship').checked = p.jobTypes.includes('Internship'); el('hub-type-fulltime').checked = p.jobTypes.includes('Full-time');
   };
-  el('hub-save').onclick = function () { perform(this, async () => {
-    await api('/api/profile/hub', {
+  const saveHub = () => api('/api/profile/hub', {
       phone: el('hub-phone').value,
       links: { github: el('hub-link-github').value, linkedin: el('hub-link-linkedin').value, portfolio: el('hub-link-portfolio').value, leetcode: el('hub-link-leetcode').value },
       academics: { degree: el('hub-degree').value, branch: el('hub-branch').value, university: el('hub-university').value, graduationYear: el('hub-graduation').value.trim(), cgpaScale: el('hub-scale').value.trim() || '10', cgpa: el('hub-cgpa').value.trim(), class10: el('hub-class10').value.trim(), class12: el('hub-class12').value.trim(), backlogs: el('hub-backlogs').value.trim() },
       preferences: { targetRoles: listText(el('hub-roles').value), jobTypes: [el('hub-type-internship').checked ? 'Internship' : '', el('hub-type-fulltime').checked ? 'Full-time' : ''].filter(Boolean), domains: listText(el('hub-domains').value), skipCompanies: listText(el('hub-skip').value), minFit: Number(el('hub-minfit').value) },
       neverClaim: listText(el('hub-never').value),
     });
-    notify('Education, links and preferences saved.');
-  }); };
+  el('hub-save').onclick = function () { perform(this, async () => { await saveHub(); notify('Education, links and preferences saved.'); }); };
 
   // ---------- Imports and the merge review ----------
   function describe(change) {
@@ -95,7 +98,7 @@
   }
   function renderReview() {
     const root = el('hub-review'); root.replaceChildren();
-    if (!review) { root.append(make('p', 'Import a source to review its facts here.', 'empty-note')); return; }
+    el('hub-review-panel').hidden = !review; if (!review) return;
     root.append(make('p', `${review.source.name}`, 'meta'));
     for (const line of review.notes) root.append(make('p', line, 'field-hint'));
     const groups = new Map();
@@ -112,51 +115,113 @@
       for (const change of changes) { const [text, detail] = describe(change); box.append(checkboxRow(text, detail, { change: change.id }, change.checked)); }
       root.append(box);
     }
-    if (!review.changes.length) root.append(make('p', 'No new facts to add.', 'empty-note'));
+    if (!review.changes.length) root.append(make('p', 'Nothing new to add.', 'empty-note'));
     if (review.sections.length) {
       const box = make('details', undefined, 'hub-group'), used = review.sections.filter(section => section.use).length;
-      box.append(make('summary', `Sections for the knowledge base (${used} of ${review.sections.length} chosen)`));
-      box.append(make('p', 'Ticked sections become passages that matching and letters can draw on. Personal details are never used.', 'field-hint'));
-      for (const section of review.sections) box.append(checkboxRow(section.path, `${section.locked ? 'Never used · ' : ''}${section.label}${section.project ? ` · ${section.project}` : ''} · ${section.chars.toLocaleString()} characters`, { section: section.id }, section.use, section.locked));
+      box.append(make('summary', `Text InboxPilot can learn from (${used} of ${review.sections.length} parts)`));
+      box.append(make('p', 'InboxPilot can use the ticked parts to match jobs and write letters. Personal details are never used.', 'field-hint'));
+      for (const section of review.sections) box.append(checkboxRow(section.path, `${section.locked ? 'Never used · ' : ''}${section.label}${section.project ? ` · ${section.project}` : ''}`, { section: section.id }, section.use, section.locked));
       root.append(box);
     }
     const confirmRow = make('label', undefined, 'check-label'), confirmBox = make('input'); confirmBox.type = 'checkbox'; confirmBox.id = 'hub-review-confirm';
-    confirmRow.append(confirmBox, ' I checked the selected facts and approve their use');
-    const buttons = make('div', undefined, 'button-row'), apply = make('button', 'Apply selected'), discard = make('button', 'Discard', 'secondary');
+    confirmRow.append(confirmBox, ' I checked these details');
+    const buttons = make('div', undefined, 'button-row'), apply = make('button', 'Use selected'), discard = make('button', 'Skip', 'secondary');
     apply.onclick = function () { perform(this, async () => {
       const accept = [...root.querySelectorAll('input[data-change]')].filter(input => input.checked).map(input => input.dataset.change);
       const sections = [...root.querySelectorAll('input[data-section]')].filter(input => input.checked && !input.disabled).map(input => input.dataset.section);
       const result = await api('/api/profile/merge', { id: review.id, accept, sections, confirmed: confirmBox.checked });
       review = null; renderReview(); await loadAutomation(true);
-      notify([`Applied ${result.applied} ${result.applied === 1 ? 'fact' : 'facts'}; ${result.passages} ${result.passages === 1 ? 'passage is' : 'passages are'} in the knowledge base${result.mode === 'meaning' ? ', searchable by meaning' : ''}.`, ...result.notes].join(' '));
+      notify([`${result.applied} ${result.applied === 1 ? 'detail' : 'details'} added to your profile.`, ...result.notes].join(' '));
     }); };
     discard.onclick = async () => { await api('/api/profile/discard', { id: review.id }).catch(() => {}); review = null; renderReview(); };
     buttons.append(apply, discard); root.append(confirmRow, buttons);
   }
-  const showReview = result => { review = result; renderReview(); el('hub-review-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }); notify(result.changes.length ? `Found ${result.changes.length} ${result.changes.length === 1 ? 'fact' : 'facts'} to review.` : 'Nothing new was found in this source.'); };
-  window.reviewImport = showReview;
+  const showReview = result => { review = result; renderReview(); el('hub-review-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }); notify(result.changes.length ? `Found ${result.changes.length} ${result.changes.length === 1 ? 'detail' : 'details'}. Choose the ones to use.` : 'Nothing new was found.'); };
 
-  el('hub-import').onclick = function () { perform(this, async () => {
-    const file = el('hub-file').files[0];
-    if (!file) throw new Error('Choose a file first.');
-    if (file.size > 8 * 1024 ** 2) throw new Error('Choose a file smaller than 8 MB.');
+  // ---------- Your resume fills your profile ----------
+  const STEPS = { reading: 'Reading your resume…', roles: 'Working out which roles suit you…', saving: 'Filling in your profile…' };
+  let lastFile = null;
+  async function toBase64(file) {
     const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';
     for (let i = 0; i < bytes.length; i += 65536) binary += String.fromCharCode(...bytes.subarray(i, i + 65536));
-    if (/\.(?:pdf|docx)$/i.test(file.name)) notify('Reading the file. A resume is read with your scanning model, which can take a minute or two.');
-    showReview(await api('/api/profile/import', { name: file.name, data: btoa(binary) }));
-    el('hub-file').value = '';
-  }); };
-  el('hub-github-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/github', { username: el('hub-github').value, consent: el('hub-github-ok').checked })); }); };
-  el('hub-portfolio-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/portfolio', { url: el('hub-portfolio').value, consent: el('hub-portfolio-ok').checked })); }); };
-  el('hub-template').onclick = async () => { const response = await fetch('/master_profile_template.md'); downloadData('master_profile.md', await response.text(), 'text/markdown'); };
+    return btoa(binary);
+  }
+  function showFilled(result) {
+    const root = el('resume-result'), names = { Details: 'Contact and education', 'Student or employee IDs': ['ID', 'IDs'], Skills: ['skill', 'skills'], Projects: ['project', 'projects'], Experience: ['job or internship', 'jobs and internships'], Achievements: ['achievement', 'achievements'] };
+    root.replaceChildren(make('h3', result.filled ? 'Your profile is filled in' : 'Your profile already has everything in this resume'));
+    if (result.found.length) {
+      const list = make('ul', undefined, 'resume-found');
+      for (const item of result.found) if (names[item.label]) list.append(make('li', item.label === 'Details' ? names.Details : `${item.count} ${names[item.label][item.count === 1 ? 0 : 1]}`));
+      root.append(list);
+    }
+    if (result.roles.length) {
+      root.append(make('p', 'Roles that suit you, based on your resume:'));
+      const list = make('ul', undefined, 'resume-roles');
+      for (const role of result.roles) { const line = make('li'); line.append(make('strong', role.title)); if (role.because.length) line.append(make('span', ` — ${role.because.join(', ')}`)); else if (role.stated) line.append(make('span', ' — named in your resume')); list.append(line); }
+      root.append(list);
+    }
+    if (result.jobTypes.length) root.append(make('p', `Looking for: ${result.jobTypes.map(type => type === 'Internship' ? 'internships' : 'full-time jobs').join(' and ')}. Change this under Education, links and preferences.`));
+    if (result.missing.length) root.append(make('p', `Not in your resume, so left empty: ${result.missing.join(', ')}. Add them below if you can; many drives ask for them.`));
+    for (const line of result.notes) root.append(make('p', line, 'field-hint'));
+    root.hidden = false;
+  }
+  function showConfirm() { el('resume-confirm').hidden = !hubState()?.reviewPending && !(automationState && !automationState.profile.confirmed && automationState.profile.name); }
+  async function fillFrom(body, name) {
+    if (!el('resume-working').hidden) return;
+    el('resume-result').hidden = true; el('resume-confirm').hidden = true; el('hub-review-panel').hidden = true;
+    el('resume-file-name').textContent = name; el('resume-step').textContent = STEPS.reading;
+    el('resume-working').hidden = false; el('hub-file').disabled = true;
+    const watch = setInterval(async () => { try { const { step } = await api('/api/profile/resume/progress', {}); if (STEPS[step]) el('resume-step').textContent = STEPS[step]; } catch { /* The result still arrives. */ } }, 1500);
+    try {
+      const result = await api('/api/profile/resume', body);
+      await loadAutomation(true);
+      showFilled(result); showConfirm();
+      // Offer to attach it, unless this same file is already an approved resume.
+      const known = automationState.attachments.some(file => file.approved);
+      el('resume-attach-row').hidden = !lastFile || /\.(?:tex|md)$/i.test(lastFile.name); el('resume-attach').checked = !known;
+      if (result.review) { review = result.review; renderReview(); }
+      notify(result.filled ? 'Your profile is filled in. Check it, then choose Everything is correct.' : 'Nothing new was found in this resume.');
+    } catch (error) { notify(friendlyError(error), true); el('resume-file-name').textContent = 'PDF or Word, up to 8 MB. You can also drop it here.'; }
+    finally { clearInterval(watch); el('resume-working').hidden = true; el('hub-file').disabled = false; el('hub-file').value = ''; }
+  }
+  async function useFile(file) {
+    if (!file) return;
+    if (!/\.(?:pdf|docx|txt|tex|md)$/i.test(file.name)) return notify('Choose your resume as a PDF or Word file.', true);
+    if (file.size > 8 * 1024 ** 2) return notify('Choose a file smaller than 8 MB.', true);
+    lastFile = { name: file.name, data: await toBase64(file) };
+    await fillFrom(lastFile, file.name);
+  }
+  el('hub-file').onchange = () => useFile(el('hub-file').files[0]);
+  const drop = el('resume-drop');
+  for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('over'); });
+  for (const type of ['dragleave', 'drop']) drop.addEventListener(type, () => drop.classList.remove('over'));
+  drop.addEventListener('drop', event => { event.preventDefault(); useFile(event.dataTransfer?.files?.[0]); });
+  window.fillFromLibrary = (id, name) => { lastFile = null; el('resume-fill-title').scrollIntoView({ behavior: 'smooth', block: 'center' }); return fillFrom({ id }, name); };
+  // One choice confirms everything shown in the two forms, with any corrections made there.
+  el('resume-correct').onclick = function () { perform(this, async () => {
+    await saveHub();
+    await api('/api/profile', { ...Object.fromEntries(['name', 'email', 'identity', 'skills', 'projects', 'interests', 'persona'].map(key => [key, el('profile-' + key).value])), confirmed: true });
+    let attached = false;
+    if (lastFile && !el('resume-attach-row').hidden && el('resume-attach').checked) {
+      const added = await api('/api/resumes/upload', { ...lastFile, tags: '' });
+      const file = (await api('/api/automation/state')).attachments.find(item => item.id === added.id);
+      await api('/api/resumes/approve', { id: file.id, sha256: file.sha256, makeDefault: !automationState.attachments.some(item => item.approved) }); attached = true;
+    }
+    lastFile = null; await loadAutomation(true); el('resume-confirm').hidden = true;
+    notify(attached ? 'Your profile is complete, and this resume is ready to attach.' : 'Your profile is confirmed.');
+  }, false); };
+
+  // Pressing the button is what lets InboxPilot open GitHub or your page, once.
+  el('hub-github-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/github', { username: el('hub-github').value.trim(), consent: true })); }); };
+  el('hub-portfolio-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/portfolio', { url: el('hub-portfolio').value.trim(), consent: true })); }); };
 
   // ---------- The knowledge base ----------
-  el('hub-rebuild').onclick = function () { perform(this, async () => { const result = await api('/api/profile/knowledge/rebuild', {}); await loadAutomation(false); notify(result.model ? `${result.embedded} ${result.embedded === 1 ? 'passage was' : 'passages were'} indexed with ${result.model}.` : 'No embedding model is installed yet.'); }); };
-  el('hub-embed-model').onclick = () => { showView('setup'); el('download-model').value = 'nomic-embed-text'; notify('Select Download to install nomic-embed-text, then come back and choose Rebuild search index.'); el('download-model').focus(); };
+  el('hub-rebuild').onclick = function () { perform(this, async () => { const result = await api('/api/profile/knowledge/rebuild', {}); await loadAutomation(false); notify(result.model ? 'Matching is up to date.' : 'Choose Get better matching first.'); }); };
+  el('hub-embed-model').onclick = () => { showView('setup'); el('download-model').value = 'nomic-embed-text'; notify('Select Download selected model. When it finishes, come back and choose Update matching.'); el('download-model').focus(); };
   const search = async () => {
     const root = el('hub-search-results'), result = await api('/api/profile/knowledge/search', { query: el('hub-search').value });
-    root.replaceChildren(make('p', result.mode === 'meaning' ? `Closest by meaning (${String(result.model).replace(/:latest$/, '')}):` : result.mode === 'words' ? 'Closest by shared words:' : 'The knowledge base is empty.', 'meta'));
-    for (const item of result.results) { const card = make('article', undefined, 'record'); card.append(make('h3', item.path), make('p', `${item.category} · ${item.byMeaning ? 'similarity' : 'word match'} ${item.score}`, 'meta'), make('p', item.text, 'resume-preview')); root.append(card); }
+    root.replaceChildren(make('p', result.results.length ? 'Closest matches:' : 'Nothing found. Upload your resume first, or try other words.', 'meta'));
+    for (const item of result.results) { const card = make('article', undefined, 'record'); card.append(make('h3', item.path), make('p', item.category, 'meta'), make('p', item.text, 'resume-preview')); root.append(card); }
   };
   el('hub-search-go').onclick = function () { perform(this, search); };
   el('hub-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); el('hub-search-go').click(); } });

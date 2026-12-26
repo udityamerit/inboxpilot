@@ -67,13 +67,16 @@
       const row = node('div', undefined, `ask-item${conversation.id === current ? ' active' : ''}`);
       const open = node('button', conversation.title, 'ask-open'); open.type = 'button'; open.onclick = () => { current = conversation.id; renderList(); renderConversation(); };
       const remove = node('button', '×', 'ask-delete'); remove.type = 'button'; remove.title = 'Delete this conversation'; remove.setAttribute('aria-label', `Delete the conversation "${conversation.title}"`);
-      remove.onclick = async () => { if (!confirm('Delete this conversation? It cannot be recovered.')) return; ({ conversations } = await api('/api/ask/delete', { id: conversation.id })); if (current === conversation.id) current = ''; renderList(); renderConversation(); };
+      remove.onclick = async () => { if (!await askUser({ title: 'Delete this conversation?', text: `“${conversation.title}” will be removed for good. Your emails are not affected.`, yes: 'Delete', danger: true })) return; try { ({ conversations } = await api('/api/ask/delete', { id: conversation.id })); if (current === conversation.id) current = ''; renderList(); renderConversation(); notify('Conversation deleted.'); } catch (error) { notify(friendlyError(error), true); } };
       row.append(open, remove); list.append(row);
     }
     if (!conversations.length) list.append(node('p', 'No conversations yet.', 'meta'));
   }
 
   async function send(question) {
+    // Asking while you speak first writes down the rest of what you said.
+    if (!question && window.voiceInput?.active() && !await window.voiceInput.finish()) return;
+    if (question) window.voiceInput?.stop();
     const text = String(question || el('ask-input').value).trim();
     if (!text || sending) return;
     sending = true; el('ask-send').disabled = true; el('ask-input').value = '';
@@ -95,6 +98,8 @@
     if (!conversations.some(item => item.id === current)) current = '';
     renderList(); renderConversation();
   }
+
+  window.askNow = () => send();
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!el('ask-view')) return;

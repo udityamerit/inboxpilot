@@ -197,14 +197,14 @@ test('a download that does not match the published checksum is deleted and not i
   // A correctly signed checksum, but the file that arrives is not the one it describes.
   const { checker, runs, home } = await updater(t, { server: { hash: `${'0'.repeat(64)}  ${SETUP}`, signature: signFor(SETUP, '0'.repeat(64)) } });
   await checker.check();
-  await assert.rejects(checker.download(), /did not match its published checksum/);
+  await assert.rejects(checker.download(), /did not arrive complete/);
   assert.equal(runs.length, 0);
   assert.deepEqual(await readdir(join(home, 'updates')), []);
   assert.equal(checker.state.phase, '');
-  assert.match(checker.state.installError, /checksum/);
+  assert.match(checker.state.installError, /did not arrive complete/);
   const missing = await updater(t, { server: { hashStatus: 404 } });
   await missing.checker.check();
-  await assert.rejects(missing.checker.download(), /no checksum file/);
+  await assert.rejects(missing.checker.download(), /could not be checked/);
   assert.equal(missing.served.installer, 0);
 });
 
@@ -300,7 +300,7 @@ test('an update without a valid release signature is never downloaded or install
     await assert.rejects(checker.install(), { code: 'UPDATE_SIGNATURE' }, name);
     assert.equal(served.installer, 0, `${name}: nothing downloaded`);
     assert.equal(runs.length, 0, `${name}: nothing installed`);
-    assert.match(checker.state.installError, /not signed/, name);
+    assert.match(checker.state.installError, /could not confirm that this update is genuine/, name);
   }
 });
 

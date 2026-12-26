@@ -134,7 +134,7 @@ test('digest emails with long skill lists are trimmed, not rejected',async()=>{
   // Numbers in a list are kept as text; an empty summary twice in a row still fails visibly.
   const coerced=await analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'s',company:'',role:'',recruiterEmail:'',skills:[1],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{});
   assert.deepEqual(coerced.skills,['1']);
-  await assert.rejects(analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'',company:'',role:'',recruiterEmail:'',skills:[],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{}),/did not pass validation/);
+  await assert.rejects(analyzeEmail({generate:async()=>({text:JSON.stringify({category:'job',importance:'normal',summary:'',company:'',role:'',recruiterEmail:'',skills:[],resumeSuggestions:[]})})},'m',{subject:'s',from:'a@b.c',text:''},{}),/could not make sense of this email/);
 });
 
 test('weak-model answers with null, missing or oddly named fields are normalized instead of discarded',async()=>{

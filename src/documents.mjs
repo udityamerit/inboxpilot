@@ -20,7 +20,7 @@ function runReader(name, data, { render = false } = {}) {
     const timer = setTimeout(() => { worker.kill(); reject(new AppError('DOCUMENT_TIMEOUT', 'Document parsing exceeded its time limit. Use a smaller file.')); }, 20000);
     let output='';worker.stdout.on('data',chunk=>{output+=chunk;if(output.length>20*1024**2)worker.kill();});worker.stderr.resume();
     worker.once('error', () => { clearTimeout(timer); reject(new AppError('DOCUMENT_ERROR','The document could not be safely read.')); });
-    worker.once('close', code => {clearTimeout(timer);try{const marker=output.lastIndexOf('\nOMDOC:');if(code!==0||marker<0)throw new Error();const value=JSON.parse(output.slice(marker+7));value.error?reject(new AppError('DOCUMENT_ERROR',value.error)):resolve(value);}catch{reject(new AppError('DOCUMENT_ERROR','The document parser stopped. Use a smaller or text-based file.'));}});
+    worker.once('close', code => {clearTimeout(timer);try{const marker=output.lastIndexOf('\nOMDOC:');if(code!==0||marker<0)throw new Error();const value=JSON.parse(output.slice(marker+7));value.error?reject(new AppError('DOCUMENT_ERROR',value.error)):resolve(value);}catch{reject(new AppError('DOCUMENT_ERROR','This file could not be read. Try a smaller file, or export it as a PDF from Word or Google Docs.'));}});
     worker.stdin.on('error',()=>{});worker.stdin.end(JSON.stringify({name,data}));
   });
 }
@@ -38,13 +38,13 @@ export async function refreshResumeText(store) {
 export async function importResume(input, store) {
   const extension = String(input.name || '').split('.').pop().toLowerCase();
   if (!['pdf','docx','txt','tex'].includes(extension)) throw new AppError('FILE_TYPE', 'Upload a PDF, DOCX, TXT or LaTeX resume.');
-  if (typeof input.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data)) throw new AppError('FILE_DATA','Invalid file data.');
+  if (typeof input.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data)) throw new AppError('FILE_DATA','This file could not be read. Choose it again.');
   const bytes = Buffer.from(input.data,'base64');
-  if (!bytes.length || bytes.length > 8 * 1024 ** 2) throw new AppError('FILE_SIZE','Each resume must be between 1 byte and 8 MB.');
+  if (!bytes.length || bytes.length > 8 * 1024 ** 2) throw new AppError('FILE_SIZE','Choose a resume smaller than 8 MB.');
   const state = store.read();
   if (state.attachments.reduce((total,file)=>total+file.size,0) + bytes.length > 100 * 1024 ** 2) throw new AppError('QUOTA','The 100 MB local resume library is full. Remove unused versions first.');
   const parsed = await readDocument(input.name, input.data);
-  if (!parsed.text.trim()) throw new AppError('NO_TEXT','No readable text was found. Upload a text-based PDF, DOCX, TXT or LaTeX file.');
+  if (!parsed.text.trim()) throw new AppError('NO_TEXT','This file has no text InboxPilot can read. If it is a scan or a picture, export your resume as a PDF from Word, Google Docs or Overleaf and upload that.');
   const file = { id: randomUUID(), name: String(input.name).replace(/[\\/\r\n]/g,'_').slice(0,150), mimeType: MIME[extension], data: input.data, size: bytes.length, sha256: hash(bytes), text: parsed.text.slice(0,30000), textVersion: TEXT_VERSION, tags: String(input.tags || '').slice(0,500), approved: false, parentId: input.parentId || null, createdAt: new Date().toISOString() };
   await store.update(data => {
     if(data.attachments.reduce((total,item)=>total+item.size,0)+bytes.length>100*1024**2)throw new AppError('QUOTA','The 100 MB local resume library is full. Remove unused versions first.');
@@ -103,6 +103,6 @@ export async function createResumePdf(profile, skills, projects) {
     }
   }
   try { line(profile.name,22,true); line(profile.email); y-=18; line('Skills',14,true); line(skills.join(', ')); y-=18; line('Projects',14,true); for (const p of projects.split('\n')) { line(p); y-=5; } }
-  catch { throw new AppError('PDF_FONT','This name or text needs a Unicode font. Use the LaTeX export and import its compiled PDF instead.'); }
+  catch { throw new AppError('PDF_FONT','Some letters in your text cannot be shown in this PDF. Export the LaTeX file instead, make the PDF in Overleaf and upload it here.'); }
   return Buffer.from(await doc.save());
 }

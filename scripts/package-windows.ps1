@@ -4,6 +4,8 @@ param(
     [string]$OutputDirectory,
     # The Microsoft.Web.WebView2 NuGet package (.nupkg) for the desktop app's window. Downloaded from nuget.org when omitted.
     [string]$WebView2Package,
+    # A folder with the voice engine downloads listed below. Downloaded there when missing.
+    [string]$VoiceCache,
     # Leaves the files unsigned (for a local test build). Installed copies refuse unsigned files as updates.
     [switch]$SkipSigning
 )
@@ -14,6 +16,13 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $scriptDirectory '..\.
 # The WebView2 SDK version the desktop app is built with, and the SHA-256 of its NuGet package.
 $webView2Version = '1.0.4370.26'
 $webView2Sha256 = '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'
+# The voice engine: whisper.cpp's own Windows build, and the small model that tells speech from silence. The speech model
+# itself is downloaded by the app when voice is set up.
+$whisperBuild = 'b5907'
+$whisperSha256 = 'ECCA07B277D943E9B9F4712856A144B857271A6B333104E511E1988E80DB582B'
+$silenceModel = 'ggml-silero-v6.2.0.bin'
+$silenceRevision = '9ffd54a1e1ee413ddf265af9913beaf518d1639b'
+$silenceSha256 = '2AA269B785EEB53A82983A20501DDF7C1D9C48E33AB63A41391AC6C9F7FB6987'
 $projectRoot = (Resolve-Path (Join-Path $scriptDirectory '..')).Path
 $nodeExecutable = (Get-Command node -ErrorAction Stop).Source
 $nodeVersion = & $nodeExecutable -p 'process.version'
@@ -61,6 +70,44 @@ foreach ($source in $webView2Files.Values) {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') { throw "$source in the WebView2 package is not signed by Microsoft." }
 }
 
+# Voice files, each checked against its hash. whisper.cpp publishes no Windows build for arm64; there, voice uses Groq.
+$voiceFiles = @()
+if ($nodeArch -eq 'x64') {
+    if (-not $VoiceCache) { $VoiceCache = Join-Path (Split-Path -Parent $resolvedOutput) 'cache\voice' }
+    New-Item -ItemType Directory -Path $VoiceCache -Force | Out-Null
+    $whisperArchive = Join-Path $VoiceCache "whisper-$whisperBuild-x64.zip"
+    $silenceFile = Join-Path $VoiceCache $silenceModel
+    foreach ($item in @(
+        @{ Path = $whisperArchive; Sha256 = $whisperSha256; Url = "https://github.com/ggml-org/whisper.cpp/releases/download/$whisperBuild/whisper-bin-x64.zip" },
+        @{ Path = $silenceFile; Sha256 = $silenceSha256; Url = "https://huggingface.co/ggml-org/whisper-vad/resolve/$silenceRevision/$silenceModel" })) {
+        if (-not (Test-Path -LiteralPath $item.Path)) { Invoke-WebRequest -UseBasicParsing -Uri $item.Url -OutFile $item.Path }
+        $actual = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash
+        if ($actual -ne $item.Sha256) { throw "$($item.Path) is not the expected file (SHA-256 $actual). Delete it and run again." }
+    }
+    $whisperDirectory = Join-Path $buildDirectory 'whisper'
+    [IO.Compression.ZipFile]::ExtractToDirectory($whisperArchive, $whisperDirectory)
+    # Only the engine itself: none of the archive's other programs is shipped.
+    $voiceFiles = @(Get-ChildItem -LiteralPath (Join-Path $whisperDirectory 'Release') -File | Where-Object { $_.Name -eq 'whisper-server.exe' -or $_.Name -eq 'whisper.dll' -or $_.Name -match '^ggml(-base|-cpu-[a-z0-9]+)?\.dll$' } | ForEach-Object FullName)
+    if ($voiceFiles.Count -lt 5) { throw 'The voice engine archive does not hold the expected files.' }
+    $voiceFiles += $silenceFile
+    # The Visual C++ runtime the engine needs, for PCs that do not have it: Microsoft's redistributable files from the
+    # Visual Studio on the build computer.
+    $runtimeNames = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll')
+    $redist = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll", "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll" -ErrorAction SilentlyContinue | Sort-Object { $_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
+    if ($redist) {
+        $redistRoot = Split-Path -Parent $redist.DirectoryName
+        foreach ($name in $runtimeNames) {
+            $file = Get-ChildItem -Path (Join-Path $redistRoot "Microsoft.VC*\$name") | Where-Object { $_.DirectoryName -notmatch 'Debug' } | Select-Object -First 1
+            if (-not $file) { throw "$name was not found next to $($redist.FullName)." }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "$($file.FullName) is not signed by Microsoft." }
+            $voiceFiles += $file.FullName
+        }
+    }
+    elseif ($env:CI) { throw 'The Visual C++ runtime files were not found, so voice would not start on every PC.' }
+    else { Write-Warning 'The Visual C++ runtime files were not found (Visual Studio is not installed). Voice in this build starts only on PCs that already have them.' }
+}
+
 New-Item -ItemType Directory -Path $packageDirectory | Out-Null
 foreach ($entry in @('src','public','README.md','package.json','package-lock.json','node_modules','Start InboxPilot.cmd')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $entry) -Destination $packageDirectory -Recurse
@@ -84,9 +131,17 @@ foreach ($target in $webView2Files.Keys) {
     Copy-Item -LiteralPath (Join-Path $webView2Directory $webView2Files[$target]) -Destination $destination
 }
 Copy-Item -LiteralPath (Join-Path $webView2Directory 'LICENSE.txt') -Destination (Join-Path $sdkDirectory 'LICENSE.txt')
+if ($voiceFiles.Count) {
+    # Next to node.exe, where src\voice.mjs looks for it.
+    $voiceDirectory = Join-Path $runtimeDirectory 'voice'
+    New-Item -ItemType Directory -Path $voiceDirectory | Out-Null
+    foreach ($file in $voiceFiles) { Copy-Item -LiteralPath $file -Destination $voiceDirectory }
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts\voice\LICENSES.txt') -Destination $voiceDirectory
+}
 @(
     "Bundled Node.js $nodeVersion ($nodeArch). See runtime/LICENSE.txt for Node.js and bundled third-party notices."
     "Bundled Microsoft Edge WebView2 SDK $webView2Version files (runtime/webview2). See runtime/webview2/LICENSE.txt. The WebView2 Runtime itself is part of Windows 11 and most Windows 10 PCs, and is available from Microsoft."
+    if ($voiceFiles.Count) { "Bundled whisper.cpp $whisperBuild and the Silero voice activity model (runtime/voice), both under the MIT License, with Microsoft Visual C++ runtime files. See runtime/voice/LICENSES.txt." }
     'Ollama and model weights are not included. Install/download them from their official sources; their own licenses apply.'
 ) | Set-Content -LiteralPath (Join-Path $packageDirectory 'THIRD-PARTY-NOTICES.txt') -Encoding utf8
 
@@ -104,12 +159,14 @@ function Write-AssemblyInfo([string]$Path, [string]$Title) {
 $commonOptions = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', "/win32icon:$icon", "/resource:$icon,app.ico", "/lib:$frameworkDirectory",
     '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll')
 
+# The message window the desktop app and setup share.
+$messageWindow = Join-Path $projectRoot 'scripts\desktop\MessageWindow.cs'
 # The desktop app (InboxPilot.exe): InboxPilot in its own window. See scripts\desktop\InboxPilot.cs.
 $desktopInfo = Join-Path $buildDirectory 'DesktopInfo.cs'
 Write-AssemblyInfo $desktopInfo 'InboxPilot'
 & $csc @commonOptions "/win32manifest:$(Join-Path $projectRoot 'scripts\desktop\app.manifest')" `
     "/reference:$(Join-Path $sdkDirectory 'Microsoft.Web.WebView2.Core.dll')" "/reference:$(Join-Path $sdkDirectory 'Microsoft.Web.WebView2.WinForms.dll')" `
-    "/out:$(Join-Path $packageDirectory 'InboxPilot.exe')" (Join-Path $projectRoot 'scripts\desktop\InboxPilot.cs') $desktopInfo
+    "/out:$(Join-Path $packageDirectory 'InboxPilot.exe')" (Join-Path $projectRoot 'scripts\desktop\InboxPilot.cs') $messageWindow $desktopInfo
 if ($LASTEXITCODE -ne 0) { throw 'The desktop app could not be compiled.' }
 
 $archive = Join-Path $resolvedOutput "$packageName.zip"
@@ -132,13 +189,13 @@ $source = Join-Path $installerSource 'Setup.cs'
 $uninstallerInfo = Join-Path $buildDirectory 'UninstallerInfo.cs'
 Write-AssemblyInfo $uninstallerInfo 'InboxPilot Uninstaller'
 $uninstaller = Join-Path $buildDirectory 'Uninstall InboxPilot.exe'
-& $csc @installerOptions "/out:$uninstaller" $source $uninstallerInfo
+& $csc @installerOptions "/out:$uninstaller" $source $messageWindow $uninstallerInfo
 if ($LASTEXITCODE -ne 0) { throw 'The uninstaller could not be compiled.' }
 $setupInfo = Join-Path $buildDirectory 'SetupInfo.cs'
 Write-AssemblyInfo $setupInfo 'InboxPilot Setup'
 $setup = Join-Path $resolvedOutput "$packageName-setup.exe"
 if (Test-Path -LiteralPath $setup) { throw "Installer already exists: $setup" }
-& $csc @installerOptions "/resource:$archive,payload.zip" "/resource:$uninstaller,uninstall.exe" "/out:$setup" $source $setupInfo
+& $csc @installerOptions "/resource:$archive,payload.zip" "/resource:$uninstaller,uninstall.exe" "/out:$setup" $source $messageWindow $setupInfo
 if ($LASTEXITCODE -ne 0) { throw 'The installer could not be compiled.' }
 $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$setupHash  $packageName-setup.exe" | Set-Content -LiteralPath (Join-Path $resolvedOutput "$packageName-setup.exe.sha256") -Encoding ascii

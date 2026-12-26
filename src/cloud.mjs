@@ -16,6 +16,11 @@ export const CLOUD_PROVIDERS = {
   },
 };
 export const CLOUD_PREFIX = 'cloud:', TOP_MODELS = 10;
+// What went wrong at a provider, in words for the person who uses InboxPilot. The provider's own message stays in `detail`.
+const providerProblem = (label, status) => status === 401 || status === 403 ? `${label} did not accept your key. Check it under Free cloud AI models.`
+  : status === 402 || status === 429 ? `${label}'s free limit is used up for now.`
+  : status === 400 || status === 404 || status === 422 ? `${label} no longer offers this model for free.`
+  : `${label} is having trouble right now.`;
 export const isCloudModel = model => typeof model === 'string' && model.startsWith(CLOUD_PREFIX);
 // "cloud:<provider>" lets InboxPilot choose; "cloud:<provider>/<model id>" starts with that model.
 export const cloudModelName = (providerId, modelId = '') => CLOUD_PREFIX + providerId + (modelId ? '/' + modelId : '');
@@ -104,10 +109,26 @@ export class CloudProvider {
     if (!response.ok) {
       const raw = Array.isArray(value) ? value[0] : value;
       const message = String(raw?.error?.message || raw?.message || '').replace(/\s+/g, ' ').slice(0, 240);
-      throw Object.assign(new AppError('CLOUD_HTTP', `${provider.label} returned HTTP ${response.status}${message ? `: ${message}` : ''}`, response.status === 401 || response.status === 403 ? 400 : 502),
+      throw Object.assign(new AppError('CLOUD_HTTP', providerProblem(provider.label, response.status), response.status === 401 || response.status === 403 ? 400 : 502),
         { status: response.status, retryAfter: Number(response.headers.get('retry-after')) || 0, detail: message });
     }
     return value;
+  }
+
+  // Speech to text with Groq's hosted Whisper, for a recording you chose to send there. Its strongest model is used.
+  async transcribe(wav, { hints = '', signal } = {}) {
+    const apiKey = this.key('groq');
+    if (!apiKey) throw new AppError('CLOUD_KEY', 'Add your free Groq key in Model & setup first.');
+    const form = new FormData();
+    form.set('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
+    for (const [key, value] of [['model', 'whisper-large-v3'], ['language', 'en'], ['response_format', 'json'], ['temperature', '0'], ['prompt', hints]]) form.set(key, value);
+    let response;
+    try { response = await this.fetch(CLOUD_PROVIDERS.groq.baseUrl + '/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]) }); }
+    catch (error) { if (signal?.aborted) throw error; throw new AppError('CLOUD_NETWORK', 'Groq did not respond. Check your internet connection, or choose This PC under Voice.', 503); }
+    if (!response.ok) throw new AppError('CLOUD_HTTP', response.status === 401 || response.status === 403 ? 'Groq did not accept your key. Check it in Model & setup.' : response.status === 429 ? 'Your free Groq limit is used up for now. Try again later, or choose This PC under Voice.' : 'Groq could not read your recording just now. Try again, or type your question.', 502);
+    const value = await response.json().catch(() => null);
+    if (typeof value?.text !== 'string') throw new AppError('CLOUD_HTTP', 'Groq could not read your recording just now. Try again, or type your question.', 502);
+    return value.text;
   }
 
   async models(providerId, { refresh = false, apiKey, timeout = 30_000 } = {}) {
@@ -166,10 +187,10 @@ export class CloudProvider {
       delete body.response_format; result = await this.request(providerId, '/chat/completions', body, { signal });
     }
     const choice = result.choices?.[0];
-    if (choice?.finish_reason === 'length') throw Object.assign(new AppError('INCOMPLETE_RESPONSE', 'The model ran out of output tokens.', 502), { status: 0 });
+    if (choice?.finish_reason === 'length') throw Object.assign(new AppError('INCOMPLETE_RESPONSE', 'The model stopped before it finished its answer.', 502), { status: 0 });
     const content = choice?.message?.content;
     const text = schema ? jsonText(content || '') : typeof content === 'string' && content.trim() ? content : null;
-    if (!text) throw Object.assign(new AppError('INVALID_RESPONSE', 'The model did not return valid JSON.', 502), { status: 0 });
+    if (!text) throw Object.assign(new AppError('INVALID_RESPONSE', 'The model gave an answer InboxPilot could not use.', 502), { status: 0 });
     return { text, model: `${CLOUD_PROVIDERS[providerId].label} · ${result.model || model.id}` };
   }
 

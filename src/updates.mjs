@@ -137,9 +137,9 @@ export class UpdateChecker {
   // Each release publishes "<file>.sha256" next to the file. Without it, or when it does not match, nothing is installed.
   async expectedHash(url) {
     const response = await this.fetchImpl(`${url}.sha256`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new AppError('UPDATE_CHECKSUM', 'This update has no checksum file, so InboxPilot did not install it. Download it from the release page instead.', 502);
+    if (!response.ok) throw new AppError('UPDATE_CHECKSUM', 'This update could not be checked, so InboxPilot did not install it. Use Download update instead.', 502);
     const match = /\b([a-f0-9]{64})\b/i.exec(await response.text());
-    if (!match) throw new AppError('UPDATE_CHECKSUM', 'This update’s checksum file could not be read, so InboxPilot did not install it.', 502);
+    if (!match) throw new AppError('UPDATE_CHECKSUM', 'This update could not be checked, so InboxPilot did not install it. Use Download update instead.', 502);
     return match[1].toLowerCase();
   }
 
@@ -148,7 +148,7 @@ export class UpdateChecker {
   async checkSignature(url, fileName, sha256) {
     const response = await this.fetchImpl(`${url}.sig`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) });
     if (!response.ok || !verifyRelease(fileName, sha256, await response.text(), this.publicKey)) {
-      throw new AppError('UPDATE_SIGNATURE', 'This update is not signed with InboxPilot’s release key, so InboxPilot did not install it.', 502);
+      throw new AppError('UPDATE_SIGNATURE', 'InboxPilot could not confirm that this update is genuine, so it did not install it.', 502);
     }
   }
 
@@ -167,19 +167,19 @@ export class UpdateChecker {
         // A file kept from an earlier download is used again when it still matches.
         if (!existsSync(target) || await sha256(target) !== expected) {
           const response = await this.fetchImpl(downloadUrl, { headers: this.headers(), signal: AbortSignal.timeout(30 * 60_000) });
-          if (!response.ok || !response.body) throw new AppError('UPDATE_DOWNLOAD', `The download failed (GitHub answered ${response.status}). Try again later.`, 502);
+          if (!response.ok || !response.body) throw new AppError('UPDATE_DOWNLOAD', 'The update could not be downloaded right now. Try again later.', 502);
           const hash = createHash('sha256'), state = this.state;
           let received = 0;
           const counter = new Transform({ transform(chunk, _encoding, done) {
             received += chunk.length;
-            if (received > MAX_INSTALLER) return done(new AppError('UPDATE_DOWNLOAD', 'The download is larger than an InboxPilot installer can be, so it was stopped.', 502));
+            if (received > MAX_INSTALLER) return done(new AppError('UPDATE_DOWNLOAD', 'The download did not look like an InboxPilot update, so it was stopped.', 502));
             hash.update(chunk); state.received = received; done(null, chunk);
           } });
           try { await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(partial)); }
           catch (error) { await rm(partial, { force: true }); throw error; }
           if (hash.digest('hex') !== expected) {
             await rm(partial, { force: true });
-            throw new AppError('UPDATE_CHECKSUM', 'The downloaded update did not match its published checksum, so InboxPilot deleted it. Try again later.', 502);
+            throw new AppError('UPDATE_CHECKSUM', 'The update did not arrive complete, so InboxPilot deleted it. Try again later.', 502);
           }
           await rm(target, { force: true });
           await rename(partial, target);
@@ -199,9 +199,9 @@ export class UpdateChecker {
   // Setup closes InboxPilot, replaces it, keeps the person's data and settings, and opens InboxPilot again.
   async install({ background = false } = {}) {
     if (this.state.phase === 'installing') return this.publicState();
-    if (this.isBusy()) throw new AppError('BUSY', 'InboxPilot is scanning your mail or running a model task. Install the update when it finishes.', 409);
+    if (this.isBusy()) throw new AppError('BUSY', 'InboxPilot is busy with your mail right now. Install the update when it finishes.', 409);
     const ready = await this.download();
-    if (ready.version !== this.state.latest) throw new AppError('UPDATE_UNAVAILABLE', 'A newer update was found meanwhile. Try again.', 409);
+    if (ready.version !== this.state.latest) throw new AppError('UPDATE_UNAVAILABLE', 'A newer update is available now. Try again.', 409);
     this.cancelSchedule();
     await writeFile(this.pendingFile, JSON.stringify({ version: ready.version, at: new Date(this.now()).toISOString() }) + '\n');
     try {
@@ -222,7 +222,7 @@ export class UpdateChecker {
   // "Update now": installs at once when the update is downloaded; otherwise downloads it first in the background
   // (the page follows the progress) and then installs it.
   async requestInstall() {
-    if (this.isBusy()) throw new AppError('BUSY', 'InboxPilot is scanning your mail or running a model task. Install the update when it finishes.', 409);
+    if (this.isBusy()) throw new AppError('BUSY', 'InboxPilot is busy with your mail right now. Install the update when it finishes.', 409);
     if (this.ready?.version === this.state.latest) return this.install();
     if (!this.installable()) await this.download(); // Rejects with the reason.
     this.state.installRequested = true;

@@ -83,6 +83,25 @@ function notify(message, error = false) {
 $('notification').addEventListener('mouseenter', () => clearTimeout(notifyTimer));
 $('notification').addEventListener('mouseleave', () => scheduleNotificationHide(1000));
 $('notification-close').addEventListener('click', hideNotification);
+// InboxPilot's own question window, used in place of the browser's. Resolves to true only when you choose the action.
+// Cancel is chosen first when the action cannot be undone, so Enter never deletes or sends by accident.
+let answerUser = null;
+function askUser({ title, text = '', yes = 'Continue', no = 'Cancel', danger = false }) {
+  const box = $('ask-user');
+  answerUser?.(false);
+  $('ask-user-title').textContent = title; $('ask-user-text').textContent = text; $('ask-user-text').hidden = !text;
+  $('ask-user-yes').textContent = yes; $('ask-user-no').textContent = no;
+  $('ask-user-yes').classList.toggle('danger', danger);
+  return new Promise(resolve => {
+    answerUser = answer => { answerUser = null; if (box.open) box.close(); resolve(answer); };
+    box.showModal(); $(danger ? 'ask-user-no' : 'ask-user-yes').focus();
+  });
+}
+$('ask-user-yes').addEventListener('click', () => answerUser?.(true));
+$('ask-user-no').addEventListener('click', () => answerUser?.(false));
+$('ask-user').addEventListener('close', () => answerUser?.(false));
+// Choosing the space around the window is Cancel.
+$('ask-user').addEventListener('click', event => { if (event.target === $('ask-user')) answerUser?.(false); });
 async function api(endpoint, body, signal) {
   const response = await fetch(endpoint, {
     method: body === undefined ? 'GET' : 'POST',
@@ -92,7 +111,7 @@ async function api(endpoint, body, signal) {
   const result = await response.json();
   if (response.status === 401 && result.error?.code === 'UNAUTHORIZED') forgetSession();
   if (response.status === 423) showLockScreen();
-  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'The local service could not complete the request.'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'InboxPilot could not do that. Try again.'), { status: response.status });
   return result;
 }
 // The session secret that lets this page use InboxPilot's local service. The desktop app gives it to its own window
@@ -120,7 +139,7 @@ async function connectSession() {
 window.addEventListener('hashchange', () => { if (new URLSearchParams(location.hash.slice(1)).has('claim')) location.reload(); });
 function friendlyError(error) {
   if (error.name === 'AbortError') return 'Cancelled. Your source text is still here.';
-  if (error instanceof TypeError) return desktopHost ? 'InboxPilot lost its connection to its local service. Close InboxPilot and open it again.' : 'The local service is unavailable. Keep the launcher open, then refresh this page.';
+  if (error instanceof TypeError) return 'InboxPilot is not responding. Close it and open it again.';
   return error.message;
 }
 function showView(view) {
@@ -174,7 +193,7 @@ function renderStatus() {
   $('status-label').textContent = selected ? `${chosenModel.text} · ${chosenModel.cloud ? 'Cloud' : 'Local'}` : status.running ? 'Choose a text model' : status.installed ? 'Ollama is stopped' : 'Ollama setup needed';
   $('status-button').classList.toggle('ready', !!selected);
   $('setup-banner').hidden = !!selected;
-  $('banner-title').textContent = status.running ? 'Choose a local text model' : status.installed ? 'Start your local runtime' : 'One small setup before you begin';
+  $('banner-title').textContent = status.running ? 'Choose an AI model' : status.installed ? 'Start Ollama' : 'One small setup before you begin';
   $('banner-copy').textContent = status.running ? 'Open setup to select an installed model or download one through Ollama.' : status.installed ? 'Ollama is installed but isn’t responding. Open setup to start it.' : 'Install Ollama, then this app will detect your models automatically.';
   $('runtime-detail').textContent = status.running ? `Ollama ${status.version} is running on this computer.` : status.installed ? 'Ollama is installed, but is not responding.' : 'Ollama was not found. Install it using the official installer, then select Check again.';
   $('start-runtime').hidden = !status.installed || status.running;
@@ -280,7 +299,7 @@ async function checkModel() {
 }
 async function download() {
   const model = $('download-model').value.trim();
-  if (!model) { notify('Enter an Ollama library model tag first.', true); return; }
+  if (!model) { notify('Enter a model name first.', true); return; }
   const existing = status.models.find(item => item.name === model || (!model.includes(':') && item.name === model + ':latest'));
   if (existing) {
     if (existing.eligible) preferred = existing.name;
@@ -314,7 +333,7 @@ async function download() {
     buffer += decoder.decode(); consume(buffer);
     if (!completed) throw new Error('Download interrupted. Select Download to resume.');
     preferred = model; $('progress').value = 100; $('progress-label').textContent = 'Installed and ready to test.';
-    notify('Model downloaded. Text models can be selected and tested; embedding-only models are listed separately.');
+    notify('Model downloaded. You can choose it now.');
   } catch (error) {
     const message = error.name === 'AbortError' ? 'Download cancelled. Partial model files may remain in Ollama; downloading again can resume.' : friendlyError(error);
     $('progress-label').textContent = message; notify(message, error.name !== 'AbortError');
@@ -349,7 +368,7 @@ $('download').onclick = download;
 $('cancel-download').onclick = () => activeController?.abort();
 $('copy').onclick = async () => {
   if (await copyText(textResult())) notify('Copied to your clipboard.');
-  else notify('Clipboard access is unavailable. Use Export text instead.', true);
+  else notify('This could not be copied. Use Export text instead.', true);
 };
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([textResult()], { type: 'text/plain;charset=utf-8' }));
@@ -399,7 +418,7 @@ function renderUpdate(update) {
     copy = `It is downloaded and checked. Choose Install now: InboxPilot closes, installs it and opens again. ${kept}${update.auto && update.postponed ? ' It also installs after InboxPilot next starts.' : ''}`;
     button = 'Install now';
   } else {
-    copy = `You have version ${update.current}. Choose Update now: InboxPilot downloads version ${update.latest}${size}, checks it against its published checksum, installs it and opens again. ${kept}`;
+    copy = `You have version ${update.current}. Choose Update now: InboxPilot downloads version ${update.latest}${size}, checks it, installs it and opens again. ${kept}`;
   }
   $('update-title').textContent = title; $('update-copy').textContent = copy;
   $('update-progress').hidden = progress === null; if (progress !== null) $('update-progress').value = progress;
@@ -456,6 +475,9 @@ let lockState = null, lastActivity = 0;
 function showLockScreen(state) {
   if (state) lockState = state;
   if (!$('lock-screen').hidden) return;
+  // Nothing about your mail stays open in front of the lock, and the microphone stops.
+  for (const box of document.querySelectorAll('dialog[open]')) box.close();
+  window.voiceInput?.stop();
   $('lock-screen').hidden = false; document.body.classList.add('locked');
   for (const part of document.querySelectorAll('body > .rail, body > main')) part.inert = true;
   $('unlock-message').textContent = lockState?.waitSeconds ? `Wait ${lockState.waitSeconds} seconds before trying again.` : '';
@@ -539,7 +561,7 @@ $('lock-change').onclick = function () {
 };
 $('lock-remove').onclick = function () {
   lockAction(this, async () => {
-    if (!confirm('Remove the passphrase? InboxPilot will then open your data with your Windows sign-in alone.')) return;
+    if (!await askUser({ title: 'Remove the passphrase?', text: 'InboxPilot will then open for anyone who is signed in to your Windows account.', yes: 'Remove passphrase', danger: true })) return;
     renderLock(await api('/api/lock/passphrase/remove', { passphrase: $('lock-current').value }));
     for (const id of ['lock-current', 'lock-change-new', 'lock-change-confirm']) $(id).value = '';
     notify('Passphrase removed.');
@@ -551,7 +573,7 @@ async function init() {
     token = await connectSession();
     const session = await api('/api/session');
     if (session.version) $('edition').textContent = `Version ${session.version}`;
-    if (!token) throw Object.assign(new Error(desktopHost ? 'InboxPilot could not connect its window to its local service. Close InboxPilot and open it again.' : 'This page is not connected to InboxPilot. Open InboxPilot from the Start menu or its desktop shortcut.'), { status: 401 });
+    if (!token) throw Object.assign(new Error(desktopHost ? 'InboxPilot did not start properly. Close it and open it again.' : 'This page is not connected to InboxPilot. Open InboxPilot from the Start menu or its desktop shortcut.'), { status: 401 });
     await api('/api/update'); // Confirms the session before anything else loads.
     loadUpdate();
     lockState = await api('/api/lock');
@@ -560,8 +582,8 @@ async function init() {
     await refresh(true);
   }
   catch (error) {
-    $('status-label').textContent = error.status === 401 ? 'Not connected' : 'Local service unavailable';
-    $('automation-status').textContent = error.status === 401 ? 'Automation is unavailable until this page is connected.' : 'Automation is unavailable while the local service is not running.';
+    $('status-label').textContent = error.status === 401 ? 'Not connected' : 'Not responding';
+    $('automation-status').textContent = error.status === 401 ? 'Open InboxPilot from the Start menu to see your mail.' : 'InboxPilot is not responding. Close it and open it again.';
     notify(friendlyError(error), true);
   }
 }

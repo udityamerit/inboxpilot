@@ -29,7 +29,7 @@ export function transaction(db, work) {
 export function openDatabase(file, { wal = true } = {}) {
   let db;
   try { db = new DatabaseSync(file); }
-  catch { throw new AppError('DATA_OPEN', 'InboxPilot could not open its database. Check that the data folder is not read-only, then start InboxPilot again.', 503); }
+  catch { throw new AppError('DATA_OPEN', 'InboxPilot could not open your data. Restart your PC, then open InboxPilot again. Your data has not been changed.', 503); }
   try {
     // FULL makes every commit durable across a power cut; secure_delete overwrites removed rows.
     db.exec(`PRAGMA journal_mode = ${wal ? 'WAL' : 'DELETE'}; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;`);
@@ -46,6 +46,6 @@ export function openDatabase(file, { wal = true } = {}) {
   } catch (error) {
     db.close();
     if (error instanceof AppError) throw error;
-    throw new AppError('DATA_OPEN', 'InboxPilot could not prepare its database. Nothing was changed or reset.', 503);
+    throw new AppError('DATA_OPEN', 'InboxPilot could not open your data. Restart your PC, then open InboxPilot again. Your data has not been changed.', 503);
   }
 }

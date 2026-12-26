@@ -89,13 +89,13 @@ export class OllamaProvider {
         body: body === undefined ? undefined : JSON.stringify(body), signal: combined,
         redirect: 'error',
       });
-      if (!response.ok) throw new AppError('OLLAMA_ERROR', `Ollama returned HTTP ${response.status}. Check that the model is available and try again.`, 502);
+      if (!response.ok) throw new AppError('OLLAMA_ERROR', 'Ollama could not use this model. Check that it is still installed in Model & setup, then try again.', 502);
       return response;
     } catch (error) {
       if (error instanceof AppError) throw error;
       if (signal?.aborted) throw new AppError('CANCELLED', 'Request cancelled.', 499);
-      if (combined.aborted) throw new AppError('TIMEOUT', 'Ollama took too long. Close other memory-heavy apps or choose a smaller local model.', 504);
-      throw new AppError('OLLAMA_OFFLINE', 'Ollama is not running. Start it from the setup panel and retry.', 503);
+      if (combined.aborted) throw new AppError('TIMEOUT', 'Your AI model took too long. Close other large apps, or choose a smaller model.', 504);
+      throw new AppError('OLLAMA_OFFLINE', 'Ollama is not running. Start it in Model & setup, then try again.', 503);
     }
   }
 
@@ -107,7 +107,7 @@ export class OllamaProvider {
       const [version, tags] = await Promise.all([
         this.request('/api/version').then(r => r.json()), this.request('/api/tags').then(r => r.json()),
       ]);
-      if (!Array.isArray(tags.models)) throw new AppError('INVALID_RUNTIME', 'Ollama returned an invalid model list.', 502);
+      if (!Array.isArray(tags.models)) throw new AppError('INVALID_RUNTIME', 'Ollama did not list your models. Update Ollama, then select Check again.', 502);
       const enriched = await Promise.all(tags.models.map(async model => {
         if (model.capabilities || model.remote_host || model.remote_model) return model;
         try {
@@ -151,7 +151,7 @@ export class OllamaProvider {
       if (state.running) return state;
       if (failed) break;
     }
-    throw new AppError('START_FAILED', 'Ollama could not start. Open the Ollama app, check its logs, then select Check again.', 503);
+    throw new AppError('START_FAILED', 'Ollama could not start. Open the Ollama app yourself, then select Check again.', 503);
   }
 
   // A scan asks the model dozens of times in a row; checking every installed model before each call cost about a dozen
@@ -168,10 +168,10 @@ export class OllamaProvider {
     const state = await this.inspect(name);
     if (!state.running) throw new AppError('OLLAMA_OFFLINE', state.error, 503);
     const selected = state.models.find(model => model.name === name);
-    if (!selected?.eligible) throw new AppError('MODEL_UNAVAILABLE', selected?.reason || 'The selected model is no longer installed. Check again and select an available local model.');
+    if (!selected?.eligible) throw new AppError('MODEL_UNAVAILABLE', selected?.reason || 'That model is no longer installed. Choose another one in Model & setup.');
     const details = await (await this.request('/api/show', { model: name })).json();
     if (details.remote_host || details.remote_model || !details.capabilities?.includes('completion')) {
-      throw new AppError('MODEL_UNSUPPORTED', 'Choose a locally installed text generation model. Embedding models cannot draft replies.');
+      throw new AppError('MODEL_UNSUPPORTED', 'This model cannot write text. Choose another one in Model & setup.');
     }
     return { ...selected, capabilities: details.capabilities, family: details.details?.family || selected.family };
   }
@@ -194,8 +194,8 @@ export class OllamaProvider {
     }, { signal, timeout: timeoutMs });
     const result = await response.json();
     if (result.error) throw new AppError('GENERATION_FAILED', 'Ollama could not generate a response. Try a smaller model.', 502);
-    if (!result.done || result.done_reason === 'length') throw new AppError('INCOMPLETE_RESPONSE', 'The model response was incomplete. Shorten the email and try again.', 502);
-    if (typeof result.message?.content !== 'string') throw new AppError('INVALID_RESPONSE', 'The model did not return text. Try again.', 502);
+    if (!result.done || result.done_reason === 'length') throw new AppError('INCOMPLETE_RESPONSE', 'The AI model stopped before it finished. Try again with a shorter email.', 502);
+    if (typeof result.message?.content !== 'string') throw new AppError('INVALID_RESPONSE', 'The AI model gave no answer. Try again.', 502);
     return { text: result.message.content, model, durationMs: Math.round((result.total_duration || 0) / 1e6) };
   }
 
@@ -211,19 +211,19 @@ export class OllamaProvider {
   async embed({ model, input, signal, timeoutMs = 120_000 }) {
     const response = await this.request('/api/embed', { model, input, truncate: true, keep_alive: '10m' }, { signal, timeout: timeoutMs });
     const result = await response.json();
-    if (!Array.isArray(result.embeddings) || result.embeddings.length !== input.length || result.embeddings.some(vector => !Array.isArray(vector) || !vector.length)) throw new AppError('EMBED_FAILED', 'The embedding model returned no vectors. Check it in Model & setup.', 502);
+    if (!Array.isArray(result.embeddings) || result.embeddings.length !== input.length || result.embeddings.some(vector => !Array.isArray(vector) || !vector.length)) throw new AppError('EMBED_FAILED', 'Better matching is not working right now. InboxPilot matches by shared words instead.', 502);
     return result.embeddings;
   }
 
   async download(model, onProgress, signal) {
-    if (!validDownloadName(model)) throw new AppError('INVALID_MODEL', 'Enter a local Ollama library model tag, such as qwen3:8b. URLs and cloud tags are not supported.');
+    if (!validDownloadName(model)) throw new AppError('INVALID_MODEL', 'Enter a model name from the Ollama library, such as qwen3:8b.');
     const response = await this.request('/api/pull', { model, stream: true }, { signal, timeout: 60 * 60 * 1000 });
     const decoder = new TextDecoder();
     let buffer = '', succeeded = false;
     const handle = line => {
       if (!line.trim()) return;
       let event;
-      try { event = JSON.parse(line); } catch { throw new AppError('DOWNLOAD_FAILED', 'Ollama returned invalid download progress.', 502); }
+      try { event = JSON.parse(line); } catch { throw new AppError('DOWNLOAD_FAILED', 'The download was interrupted. Select Download to continue it.', 502); }
       if (event.error) throw new AppError('DOWNLOAD_FAILED', 'Model download failed. Check your internet connection and disk space, then retry.', 502);
       succeeded ||= event.status === 'success';
       onProgress({ status: event.status || 'Downloading', completed: event.completed || 0, total: event.total || 0 });
@@ -232,14 +232,14 @@ export class OllamaProvider {
       buffer += decoder.decode(chunk, { stream: true });
       let newline;
       while ((newline = buffer.indexOf('\n')) >= 0) { handle(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }
-      if (buffer.length > 64_000) throw new AppError('DOWNLOAD_FAILED', 'Invalid download progress response.', 502);
+      if (buffer.length > 64_000) throw new AppError('DOWNLOAD_FAILED', 'The download was interrupted. Select Download to continue it.', 502);
     }
     buffer += decoder.decode();
     handle(buffer);
     if (!succeeded) throw new AppError('DOWNLOAD_FAILED', 'The download ended before completion. Select Download to resume.', 502);
     // Downloads can include embedding models; discovery will classify their capability.
     const state = await this.inspect();
-    if (!state.models.some(item => item.name === model || (!model.includes(':') && item.name === model + ':latest'))) throw new AppError('DOWNLOAD_FAILED', 'Download completed but the model is not listed yet. Check again in setup.', 502);
+    if (!state.models.some(item => item.name === model || (!model.includes(':') && item.name === model + ':latest'))) throw new AppError('DOWNLOAD_FAILED', 'The model is downloaded but not ready yet. Select Check again in a moment.', 502);
   }
 
   stopOwnedRuntime() {

@@ -37,8 +37,8 @@ export function localClock(now, timezone) {
 }
 export function validateSettings(input, previous) {
   const settings = { ...previous };
-  for (const key of ['enabled','calendar','notifications','autoDraft','autoSend','autoSendTailored']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('SETTINGS','Invalid switch value.'); settings[key]=input[key]; }
-  for (const [key,max] of [['model',200],['query',400],['timezone',80],['resumeId',100],['template',3000],['signature',800]]) if (key in input) { if (typeof input[key] !== 'string' || input[key].length>max) throw new AppError('SETTINGS',`Invalid ${key}.`); settings[key]=input[key]; }
+  for (const key of ['enabled','calendar','notifications','autoDraft','autoSend','autoSendTailored']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('SETTINGS','That setting could not be saved. Refresh the page and try again.'); settings[key]=input[key]; }
+  for (const [key,max] of [['model',200],['query',400],['timezone',80],['resumeId',100],['template',3000],['signature',800]]) if (key in input) { if (typeof input[key] !== 'string' || input[key].length>max) throw new AppError('SETTINGS',`Your ${{model:'model',query:'Gmail search scope',timezone:'time zone',resumeId:'default resume',template:'application template',signature:'signature'}[key]} could not be saved because there is too much text. Shorten it and save again.`); settings[key]=input[key]; }
   if ('times' in input) {
     // Accept 7:00 as well as 07:00; store the padded form the scheduler compares against.
     const times=Array.isArray(input.times)?input.times.map(time=>typeof time==='string'&&/^\d:\d\d$/.test(time.trim())?'0'+time.trim():typeof time==='string'?time.trim():time):[];
@@ -119,7 +119,7 @@ export async function analyzeEmail(provider, model, message, profile, attachment
     try { result = normalizeAnalysis(JSON.parse(output.text)); } catch { result = null; }
     if (!result && attempt === 1) messages.push({role:'assistant',content:String(output.text).slice(0,4000)},{role:'user',content:'That answer was not valid. Return the analysis again as one JSON object with every field (category, importance, summary, company, role, recruiterEmail, skills, resumeSuggestions). The summary must not be empty. This is the only correction attempt.'});
   }
-  if (!result) throw new AppError('ANALYSIS_INVALID','The email analysis did not pass validation.');
+  if (!result) throw new AppError('ANALYSIS_INVALID','The AI model could not make sense of this email.');
   const factSource=`${message.subject}\n${message.text}\n${attachmentText}`;
   for (const key of ['company','role']) if (result[key] && !factSource.toLowerCase().includes(result[key].toLowerCase())) result[key]='';
   if (namesSendingBoard(result.company, message.from)) result.company='';
@@ -434,7 +434,7 @@ export class Automation {
     try {
       const state=this.store.read();setJobPortals(state.settings.jobPortals);
       if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile before scanning.');
-      if(!state.settings.model)throw new AppError('MODEL_REQUIRED','Choose an Ollama model in Automation settings.');
+      if(!state.settings.model)throw new AppError('MODEL_REQUIRED','Choose a model for scanning under Accounts & schedules first.');
       if(!isCloudModel(state.settings.model)){const runtime=await this.provider.inspect(state.settings.model); if(!runtime.running)await this.provider.start();}
       // Passages imported before an embedding model was installed get their vectors now, while the scan goes on.
       if((state.knowledge||[]).length)this.profiles.rebuild({refresh:false}).catch(()=>{});
@@ -779,7 +779,7 @@ export class Automation {
     // Unattended sending also needs the job's fit to reach your minimum, and nothing showing you are not eligible.
     const minFit=hubOf(profile).preferences.minFit,fitScore=alert.match?.score;
     const lowFit=Number.isFinite(fitScore)&&fitScore<minFit,notEligible=alert.eligibilityCheck?.status==='not-eligible';
-    const allowed=!manual&&settings.autoSend&&!!resume&&!!recipient&&settings.allowedRecruiters.includes(recipient)&&profile.confirmed;
+    const allowed=!manual&&settings.autoSend&&!!resume&&!!recipient&&settings.allowedRecruiters.includes(recipient)&&profile.confirmed&&!profile.reviewPending;
     const automatic=allowed&&!lowFit&&!notEligible;
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
     let letter=null,failure='';

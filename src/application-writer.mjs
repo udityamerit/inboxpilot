@@ -201,8 +201,8 @@ export async function writeApplication({ provider, model, profile, resumeText = 
       }) },
     ],
   });
-  let letter; try { letter = JSON.parse(result.text); } catch { throw new AppError('DRAFT_INVALID', 'The model did not return a valid application.'); }
-  if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The model did not return a complete application.');
+  let letter; try { letter = JSON.parse(result.text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
+  if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
   let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
   // Always end with the person's own signature, exactly once.
   const closingAt = body.search(CLOSING);

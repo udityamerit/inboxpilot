@@ -13,7 +13,8 @@ import { checkLetter } from '../src/application-writer.mjs';
 
 // A synthetic master profile laid out like a real one: confirmations after values, a private section, logs and notes.
 const MASTER = readFileSync(new URL('./fixtures/master-profile.md', import.meta.url), 'utf8');
-const TEMPLATE = readFileSync(new URL('../public/master_profile_template.md', import.meta.url), 'utf8');
+// The template that versions before 0.6.1 offered. Someone may still upload the copy they saved.
+const TEMPLATE = readFileSync(new URL('./fixtures/older-profile-template.md', import.meta.url), 'utf8');
 const base64 = text => Buffer.from(text).toString('base64');
 
 // A stand-in embedding model: content words hashed into 1024 dimensions, so texts that share words point the same way.
@@ -91,7 +92,7 @@ test('master profile: code reads identity, education, skills, projects, experien
   assert.equal(byPath('Projects › ResumeLens: Transformer Resume Parser').use, true);
 });
 
-test('the downloadable template proposes no sample values as facts', () => {
+test('an older profile template that was never filled in proposes no sample values as facts', () => {
   const { facts } = readMarkdownProfile(TEMPLATE);
   const changes = proposeChanges(initialState().profile, facts, 'template');
   const values = changes.map(change => JSON.stringify(change.proposed));
@@ -217,7 +218,7 @@ test('fit: the model\'s judgement sets the band and code places the score, with 
 
 test('exit check: the master profile imports cleanly and fit reasons cite your own projects', async () => {
   const { profiles, review, result } = await imported();
-  assert.ok(review.notes.some(line => /no model was used/.test(line)));
+  assert.equal(review.source.kind, 'markdown');
   assert.ok(review.notes.some(line => /personal details/.test(line)));
   assert.equal(result.mode, 'meaning');
   const [parser, vision, sales] = await profiles.fitMany([
@@ -263,12 +264,12 @@ test('imports need a tick to apply; a source can be removed and imported again w
   assert.equal(store.read().knowledge.length, 0);
   assert.equal(hubOf(store.read().profile).projects.length, 3, 'accepted facts stay after their source is removed');
   await assert.rejects(profiles.applyProposal({ id: again.id, accept: [], sections: [], confirmed: true }), /expired/);
-  await assert.rejects(profiles.importFile({ name: 'notes.exe', data: base64('x') }), /master_profile/);
+  await assert.rejects(profiles.importFile({ name: 'notes.exe', data: base64('x') }), /PDF or Word/);
 });
 
 test('GitHub import needs consent, reads only public repositories, and offers them unticked', async () => {
   const { profiles } = service();
-  await assert.rejects(profiles.importGitHub({ username: 'octocat' }), /Tick the box/);
+  await assert.rejects(profiles.importGitHub({ username: 'octocat' }), /Choose Read my GitHub/);
   const seen = [];
   const fetchImpl = async url => {
     seen.push(String(url));
@@ -412,7 +413,6 @@ test('a resume without headings is read by the model, and code keeps only what t
   const { store, profiles } = service({ provider, state });
   const resume = 'Asha Verma\nasha.verma.synthetic@gmail.com | +91 90000 11122\nB.Tech in Computer Science and Engineering, Univ Institute of Technology, 2023 - 2027. CGPA 8.1/10\nSkills: Python, SQL\nData Science Intern, Tailspin Analytics, June 2026 - Present. Built a churn-prediction model.\nResumeLens: a transformer resume parser.';
   const review = await profiles.importFile({ name: 'resume.txt', data: base64(resume) });
-  assert.ok(review.notes.some(line => /Read with qwen3:8b/.test(line)));
   const proposed = review.changes.map(change => typeof change.proposed === 'string' ? change.proposed : change.proposed.name || change.proposed.organization);
   assert.ok(proposed.includes('Tailspin Analytics') && proposed.includes('ResumeLens'), proposed.join(', '));
   assert.equal(proposed.some(value => /Imaginary Corp|Invented Project|Kubernetes/.test(value)), false, 'what the resume does not contain is left out');

@@ -47,12 +47,12 @@ Nothing consequential happens on its own: calendar events and emails need permis
 | --- | --- |
 | **Smart triage** | Rules read the sender first: replies to your applications, interview and test calls, and placement-office rounds are always read; job portals and promotions are filtered. The model sorts the rest against your confirmed profile. |
 | **Live sync** | Follows new mail in every connected account within about two minutes, through Gmail's history, and reads each email once even when it reaches two inboxes. |
-| **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Answers are tables built from what InboxPilot has read, each row linked to its email. |
+| **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Type or speak: the microphone turns your words into text in the question box, on your own PC. Answers are tables built from what InboxPilot has read, each row linked to its email. |
 | **Dates and changes** | Code reads dates and times in the email's own words, keeps deadlines apart from events, and links a postponement or cancellation to the earlier event instead of adding another. |
 | **Filtered, with reasons** | What a scan leaves out is listed with its reason. Likely scams (a fee, card details, a chat-app interview) are held back there until you choose **Read it anyway**. |
 | **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
 | **Reminders and Calendar** | Windows notifications for important mail and reminders before events. Once you grant permission, adds Google Calendar events for what is yours: calls to you, rounds that name you, and drives you registered for; moves or marks them cancelled when plans change. |
-| **Profile hub** | Import a `master_profile.md`, resumes, your LinkedIn PDF, your public GitHub repositories or a portfolio page. Every fact is reviewed before it is used. A completeness meter shows what matching still needs. |
+| **Profile hub** | Upload your resume as a PDF and InboxPilot fills in your details, education, links, skills, projects and experience, and suggests target roles with the reasons for each. You check it once before it is used in applications. You can add your LinkedIn PDF, public GitHub projects or a portfolio page. |
 | **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. |
 | **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
 | **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, attaches the one closest to each job, imports your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
@@ -120,7 +120,7 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 ### First run
 
 1. **Model & setup**: pick and test a model. InboxPilot detects Ollama and starts it if it is installed but stopped. Model downloads start only when you request them.
-2. **Profile & resumes**: import your `master_profile.md` or a resume, tick the facts to keep and apply them. Upload and approve the resume to attach. Add your education under **Education, links and preferences** so that eligibility can be checked. For search by meaning, download `nomic-embed-text` in **Model & setup** (about 270 MB).
+2. **Profile & resumes**: upload your resume. InboxPilot fills in your profile and suggests target roles. Check the details, correct what is wrong and choose **Everything is correct**; the same resume can then be attached to applications. For better matching, choose **Get better matching** under **What InboxPilot knows about your work** (about 270 MB).
 3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose when scans run (Live by default), time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
 4. Optional: choose **Start with Windows** to scan whenever you are signed in.
 
@@ -203,7 +203,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are kept in a database in `%LOCALAPPDATA%\InboxPilot Data`, each record encrypted with AES-256-GCM. Windows DPAPI protects the key, and **Model & setup → Data protection** can add a passphrase and lock InboxPilot after a set time. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
-- **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), and Ollama on this computer. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
+- **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), Hugging Face for the voice model you choose to download, and Ollama and the voice engine on this computer. Recordings are never saved, and never leave your PC unless you choose Groq for voice. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
 - **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
 - **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
 - **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -220,6 +220,7 @@ These controls do not protect against malware running as your Windows user. Dele
 
 - Scans run only while Windows is awake and the local service is running (the window or the tray). Missed same-day slots are combined into one catch-up scan on resume.
 - **Ask** answers from what InboxPilot has read; it does not search the rest of your mailbox. Unlimited historical import is not supported.
+- Voice in **Ask** understands English. On a PC without a fast processor the text can take a few seconds, and a noisy room lowers accuracy. Check the text before you ask.
 - Importance and OCR matches are estimates. Open the source email before acting on anything consequential. Name-only and OCR matches are marked as possible, not verified.
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
 - Dates are read from the email's own words and its sent date. Several possible times, recurring invitations and changes that could mean more than one event are shown for you to choose.
@@ -227,7 +228,7 @@ These controls do not protect against malware running as your Windows user. Dele
 - The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
 - Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
 - Eligibility is read from criteria written in the email or post. Criteria only on a portal, or in an image, are not seen, and a fact missing from your profile shows as unknown.
-- A portfolio page that builds its content with JavaScript has no text to import; import your master profile or GitHub instead.
+- A portfolio page that builds its content with JavaScript has no text to import; your resume and GitHub can fill your profile instead.
 - Direct Overleaf automation, other mail providers and Amazon Bedrock are not supported yet.
 
 </details>

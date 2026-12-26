@@ -43,7 +43,9 @@ export class GoogleClient {
     if (!response.ok) {
       // Google's error code/description (e.g. invalid_client, redirect_uri_mismatch) contains no secrets and is needed to fix setup.
       const detail = [value.error, value.error_description].filter(item => typeof item === 'string').join(': ').slice(0, 300);
-      throw new AppError(value.error === 'invalid_grant' ? 'AUTH_REVOKED' : 'GOOGLE_AUTH', `Google authorization failed${detail ? ` (${detail})` : ''}. Reconnect this account in Accounts.`, 401);
+      console.error(`Google sign-in refused${detail ? ` (${detail})` : ''}`);
+      const wrongClient = /^(?:invalid_client|unauthorized_client)$/.test(value.error);
+      throw Object.assign(new AppError(value.error === 'invalid_grant' ? 'AUTH_REVOKED' : 'GOOGLE_AUTH', wrongClient ? 'Google did not accept your Google app details. Copy the client ID and secret again under Google app setup, then connect.' : 'Google ended InboxPilot’s access to this account. Choose Connect again under Accounts & schedules.', 401), { detail });
     }
     return value;
   }
@@ -69,13 +71,13 @@ export class GoogleClient {
   async request(accountId, url, { method = 'GET', body, retryAuth = true, allowedStatuses = [] } = {}) {
     let response;
     try { response = await this.fetch(url, { method, headers: { Authorization: `Bearer ${await this.accessToken(accountId)}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
-    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not return a response. The operation may need reconciliation.', 503); }
+    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', 503); }
     if (response.status === 401 && retryAuth) {
       this.access.delete(accountId);
       return this.request(accountId, url, { method, body, retryAuth: false, allowedStatuses });
     }
     if (allowedStatuses.includes(response.status)) return { httpStatus: response.status };
-    if (!response.ok) throw new AppError(response.status === 401 ? 'AUTH_REVOKED' : response.status === 429 ? 'RATE_LIMIT' : 'GOOGLE_API', `Google returned HTTP ${response.status}. ${response.status === 403 ? 'Check API access and reconnect with the required permissions.' : 'The app will record the failure for review or retry.'}`, response.status === 401 ? 401 : 502);
+    if (!response.ok) throw new AppError(response.status === 401 ? 'AUTH_REVOKED' : response.status === 429 ? 'RATE_LIMIT' : 'GOOGLE_API', response.status === 401 ? 'Google ended InboxPilot’s access to this account. Choose Connect again under Accounts & schedules.' : response.status === 403 ? 'Google did not allow this. Choose Connect again under Accounts & schedules and tick every permission.' : response.status === 429 ? 'Google asked InboxPilot to slow down. It tries again by itself in a few minutes.' : 'Google could not do this right now. Try again in a few minutes.', response.status === 401 ? 401 : 502);
     if (response.status === 204) return {};
     return response.json();
   }
@@ -104,18 +106,18 @@ export class GoogleClient {
       let replaced = null;
       try {
         const url = new URL(req.url, redirect);
-        if (url.pathname !== '/callback' || used || url.searchParams.get('state') !== state || req.headers.host !== new URL(redirect).host) { res.writeHead(400); res.end('Invalid or expired connection attempt.'); return; }
+        if (url.pathname !== '/callback' || used || url.searchParams.get('state') !== state || req.headers.host !== new URL(redirect).host) { res.writeHead(400); res.end('This sign-in link has expired. Go back to InboxPilot and connect again.'); return; }
         used = true;
-        if (url.searchParams.has('error')) { const error = url.searchParams.get('error'); throw new AppError('CONSENT_DECLINED', CONSENT_ERRORS[error] || `Google did not allow the connection (${error.slice(0, 80)}).`); }
-        const code = url.searchParams.get('code'); if (!code) throw new AppError('OAUTH_CODE', 'Google did not return an authorization code.');
+        if (url.searchParams.has('error')) { const error = url.searchParams.get('error'); throw new AppError('CONSENT_DECLINED', CONSENT_ERRORS[error] || 'Google did not allow the connection. Try again and choose Continue on each Google page.'); }
+        const code = url.searchParams.get('code'); if (!code) throw new AppError('OAUTH_CODE', 'Google did not finish the sign-in. Try connecting again.');
         const tokens = await this.tokenRequest({ client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' });
         const granted = (tokens.scope || '').split(' ');
         if (!granted.includes(SCOPES.read)) throw new AppError('MISSING_SCOPE','Gmail read permission was not granted.');
         const profileResponse = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000), redirect: 'error' });
         if (!profileResponse.ok) {
           const failure = await profileResponse.json().catch(() => ({}));
-          const detail = typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : '';
-          throw new AppError('GMAIL_PROFILE', `Gmail API returned HTTP ${profileResponse.status}${detail}. Check that the Gmail API is enabled in your Google Cloud project.`);
+          console.error(`Gmail refused the first read (${profileResponse.status})${typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : ''}`);
+          throw new AppError('GMAIL_PROFILE', 'Google signed you in, but Gmail is not turned on for your Google app yet. Do step 2 under Google app setup (enable the Gmail API), wait a few minutes, then connect again.');
         }
         const profile = await profileResponse.json();
         if (typeof profile.emailAddress !== 'string') throw new AppError('GMAIL_PROFILE', 'Gmail did not return the account address.');
@@ -126,7 +128,7 @@ export class GoogleClient {
           // A refresh token works only with the client that issued it, so an old one is kept only for the same client.
           const sameClient = previous && clientOf(data, previous).clientId === client.clientId;
           const refreshToken = tokens.refresh_token || (sameClient ? previous.tokens?.refresh_token : '');
-          if (!refreshToken) throw new AppError('NO_REFRESH_TOKEN','Google did not grant offline access. Reconnect and approve consent.');
+          if (!refreshToken) throw new AppError('NO_REFRESH_TOKEN','Google did not give InboxPilot lasting access. Connect again and choose Continue on each Google page.');
           if (previous && !sameClient && previous.tokens?.refresh_token) replaced = structuredClone(previous);
           const { oauth: previousClient, ...rest } = previous || {};
           const account = { ...rest, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, ...(own ? { oauth: own } : {}), lastError: '', connectedAt: new Date().toISOString() };
@@ -140,7 +142,7 @@ export class GoogleClient {
       } catch (error) {
         const reason = error instanceof AppError ? error.message : 'Google returned an unexpected response.';
         this.lastAuthError = reason; console.error(`Gmail connection failed: ${reason}`);
-        res.writeHead(400); res.end(callbackPage({ ok: false, heading: 'Connection not completed', detail: `${reason} Check your OAuth setup and permissions in InboxPilot, then connect again.`, returnToApp }));
+        res.writeHead(400); res.end(callbackPage({ ok: false, heading: 'Connection not completed', detail: reason, returnToApp }));
       }
       finally {
         if (used) { clearTimeout(timer); callback.close(); this.pending.delete(callback); }

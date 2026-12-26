@@ -37,4 +37,4 @@ try {
   else throw new Error('unsupported');
   if(links.size)text=`${text.trimEnd()}\n\nDocument links\n${[...links].map(([url,label])=>label&&label!==url?`${label}: ${url}`:url).join('\n')}\n`;
   process.stdout.write('\nOMDOC:'+JSON.stringify(render ? { images } : { text: text.slice(0,120000), truncated: text.length > 120000, images, scanned }));
-} catch (error) { process.stderr.write(String(error?.stack || error)); process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'The file could not be read. Password-protected, damaged and scanned PDFs may need a text export or a separately uploaded image.' })); }
+} catch (error) { process.stderr.write(String(error?.stack || error)); process.stdout.write('\nOMDOC:'+JSON.stringify({ error: 'This file could not be read. It may be damaged, protected with a password or a scan. Export it as a new PDF and try again.' })); }

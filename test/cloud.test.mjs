@@ -120,7 +120,7 @@ test('the pickers list automatic choice plus the ten strongest free models of ea
   assert.equal(openrouter.models.length, 11);
   assert.deepEqual(openrouter.models[0], { name: 'cloud:openrouter', label: 'Automatic · strongest free model available' });
   assert.deepEqual(openrouter.models[1], { name: 'cloud:openrouter/lab/model-13-23b:free', id: 'lab/model-13-23b:free', label: 'Model 13 · 128K context' });
-  assert.match(groq.error, /HTTP 503/); assert.deepEqual(groq.models.map(model => model.name), ['cloud:groq']);
+  assert.equal(groq.error, 'Groq is having trouble right now.'); assert.deepEqual(groq.models.map(model => model.name), ['cloud:groq']);
   // A provider that just failed is not asked again on every page refresh, and only allowed providers are listed.
   groqDown = false; await cloud.catalog();
   assert.equal(calls.filter(call => call.url.includes('groq')).length, 1);
@@ -140,7 +140,7 @@ test('a chosen model is tried first and a failure moves on to the next strongest
   assert.equal(JSON.parse(first.text).summary, 'meta-llama/llama-3.3-70b-instruct:free'); assert.equal(first.fallbacks, 0);
   const second = await request('cloud:openrouter/meta-llama/llama-3.2-3b-instruct:free');
   assert.equal(JSON.parse(second.text).summary, 'deepseek/deepseek-chat-v3-0324:free'); assert.equal(second.fallbacks, 1);
-  assert.match(cloud.publicState()[0].switched, /llama-3\.2-3b-instruct:free: OpenRouter returned HTTP 404/);
+  assert.match(cloud.publicState()[0].switched, /llama-3\.2-3b-instruct:free: OpenRouter no longer offers this model for free/);
   // The failed choice now rests, and the card still says why another model answered.
   await request('cloud:openrouter/meta-llama/llama-3.2-3b-instruct:free');
   assert.match(cloud.publicState()[0].switched, /paused for a while/);

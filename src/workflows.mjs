@@ -17,23 +17,23 @@ const instructions = {
 export function validateInput(input) {
   if (!input || !Object.hasOwn(schemas, input.task)) throw new AppError('INVALID_TASK', 'Choose Summarize, Extract job details, or Draft a reply.');
   if (typeof input.email !== 'string' || !input.email.trim()) throw new AppError('EMPTY_EMAIL', 'Paste an email before continuing.');
-  if (typeof input.model !== 'string' || input.model.length > 200 || !input.model.trim()) throw new AppError('INVALID_MODEL', 'Select an installed text model.');
+  if (typeof input.model !== 'string' || input.model.length > 200 || !input.model.trim()) throw new AppError('INVALID_MODEL', 'Choose a model first.');
   for (const [key, limit] of [['email', 6500], ['resume', 2000], ['instruction', 500]]) {
     if (input[key] !== undefined && (typeof input[key] !== 'string' || input[key].length > limit)) throw new AppError('INPUT_TOO_LONG', `${key} must be text of at most ${limit} characters.`);
   }
   // Bound UTF-8 bytes too: character counts alone underestimate non-Latin context use.
-  if (Buffer.byteLength(input.email + (input.resume || '') + (input.instruction || '')) > 9000) throw new AppError('INPUT_TOO_LONG', 'This content is too long for the local context budget. Use a shorter email excerpt or fewer resume facts.');
+  if (Buffer.byteLength(input.email + (input.resume || '') + (input.instruction || '')) > 9000) throw new AppError('INPUT_TOO_LONG', 'This is too long for the model to read at once. Use a shorter part of the email or fewer resume details.');
   return input;
 }
 
 export function validateResult(task, result) {
   const schema = schemas[task];
-  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new AppError('INVALID_OUTPUT', 'The model returned an invalid result. Try again.', 502);
-  if (Object.keys(result).some(key => !Object.hasOwn(schema.properties, key))) throw new AppError('INVALID_OUTPUT', 'The model returned unexpected fields. Try again.', 502);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new AppError('INVALID_OUTPUT', 'The AI model gave an answer InboxPilot could not use. Try again, or choose another model in Model & setup.', 502);
+  if (Object.keys(result).some(key => !Object.hasOwn(schema.properties, key))) throw new AppError('INVALID_OUTPUT', 'The AI model gave an answer InboxPilot could not use. Try again, or choose another model in Model & setup.', 502);
   for (const [key, field] of Object.entries(schema.properties)) {
     const value = result[key];
     if (field.type === 'string' ? typeof value !== 'string' || !value.trim() || value.length > 12000 : !Array.isArray(value) || value.length > 30 || value.some(item => typeof item !== 'string' || item.length > 4000)) {
-      throw new AppError('INVALID_OUTPUT', 'The model returned an incomplete or invalid result. Try again or choose a different local model.', 502);
+      throw new AppError('INVALID_OUTPUT', 'The AI model gave an answer InboxPilot could not use. Try again, or choose another model in Model & setup.', 502);
     }
   }
   if (task === 'summarize' && /^(?:none|n\/a|null|not available|i (?:cannot|can't|am unable))\b/i.test(result.summary.trim())) {
@@ -58,7 +58,7 @@ export async function runWorkflow(provider, input, signal) {
     durationMs += generated.durationMs || 0;
     try {
       let result;
-      try { result = JSON.parse(generated.text); } catch { throw new AppError('INVALID_OUTPUT', 'The model did not return valid structured text. Try again.', 502); }
+      try { result = JSON.parse(generated.text); } catch { throw new AppError('INVALID_OUTPUT', 'The AI model gave an answer InboxPilot could not use. Try again, or choose another model in Model & setup.', 502); }
       validateResult(input.task, result);
       if (input.task === 'extract' && result.evidence.some(quote => !input.email.includes(quote))) throw new AppError('UNSUPPORTED_EVIDENCE', 'The model supplied a quote that is not in the email. Try again or use another model.', 502);
       return { task: input.task, result, model: generated.model, durationMs, attempts: attempt, createdAt: new Date().toISOString() };
