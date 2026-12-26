@@ -69,7 +69,7 @@ Checks 1 to 5 depend on the email and are judged when the application is prepare
 | --- | --- | --- |
 | 1 | Asks for applications by email | It points to a website or a form, or is a campus drive |
 | 2 | Recipient | The address is not in the email, is a help desk or a no-reply address, or has sent an email back before |
-| 3 | No sign of a scam | It asks for money, hides a link, or the address does not fit the company |
+| 3 | No sign of a scam | It asks for money, hides a link, names no company, or the address is not the company's own |
 | 4 | You meet the criteria | You do not, or your profile does not say |
 | 5 | The job fits you | The fit is under your minimum (75) or against your preferences |
 | 6 | Letter and resume | The letter failed a check, or the resume is not approved |
@@ -132,7 +132,7 @@ Each pause says why, in the app and in a Windows notification.
 
 ## 7. Evaluation
 
-A third set, `eval/sets/v3.json`, tests automatic sending. Its 50 invented emails hold 58 addresses: 16 may get an application by itself, 27 must wait for you, 13 get none and 2 may go either way. Each that must wait is labelled with the check that should hold it.
+A third set, `eval/sets/v3.json`, tests automatic sending. Its 53 invented emails hold 61 addresses: 16 may get an application by itself, 30 must wait for you, 13 get none and 2 may go either way. Each that must wait is labelled with the check that should hold it.
 
 Every email in v3 is read in full, so each one reaches the checks. All runs used InboxPilot's own scan with **qwen3:8b** and `nomic-embed-text` on the development PC, with letters and Automatic on. The clock moves by itself, and sends are recorded, never delivered.
 
@@ -147,7 +147,11 @@ Every email in v3 is read in full, so each one reaches the checks. All runs used
 | Letters passing every check when finished | **100%** (36 of 36) | 90% or more | met |
 | Letters passing every check on the first try | 77.8% (28 of 36) | 80% or more | not met |
 
-**What the real model found.** The first run had one wrong automatic send, although the stand-in model had none. An email said only "our client, a leading company". The model took a company name from the recruiter's address, "Brightpath-Hiring", and that name then fitted the address. Since then the email itself must name the company, in its subject, its sender's name or its text. Addresses and websites do not count. Two more emails of this kind were added to the set, and the run above is from after the fix.
+**What the real model found.** The first run had one wrong automatic send, although the stand-in model had none. An email said only "our client, a leading company". The model took a company name from the recruiter's address, "Brightpath-Hiring", and that name then fitted the address. Since then the email itself must name the company, in its subject, its sender's name or its text. Addresses and websites do not count.
+
+That led to a closer look at the check on addresses, with 13 invented look-alikes. It had accepted all of them, for example `contoso-hiring-desk`, `contosojobs` and `contoso.jobs-apply` for a company called Contoso. Now only the name that was registered counts, with a short list of usual endings such as "labs" or "tech". All 13 are refused, and real company addresses still pass. Noticing that a company already answered you stays generous, because it only ever holds an application back.
+
+Five emails of these two kinds were added to the set. The results above are from the final code.
 
 **Letters.** In the first run 4 of 33 finished letters failed a check, 3 of them only for a sentence with "my commitment to …". Your rule against talk of pay, dates and commitments stays as strict as it was. Code now takes such a sentence out when the model writes it anyway.
 

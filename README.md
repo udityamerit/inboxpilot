@@ -194,7 +194,7 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 - **Automatic**: an application goes out by itself only when it passes all eleven checks. Otherwise it waits for you with the reason.
   1. The email asks for applications by email, not through a website, a form or a campus drive.
   2. The address is written in the email and belongs to a recruiter.
-  3. Nothing looks like a scam, and the address fits the company.
+  3. Nothing looks like a scam, the email names the company, and the address is the company's own, not a copy of its name.
   4. You meet the stated criteria.
   5. The job's fit reaches your minimum (75 unless you change it).
   6. The letter passed every check, and the attached resume is approved.
