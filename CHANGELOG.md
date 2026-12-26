@@ -9,7 +9,7 @@ Applications that can go out by themselves, a page for all of them, and a cleare
 ### Added
 
 - **Manual or Automatic.** With **Manual**, every application waits for you, as before. With **Automatic**, an application goes out by itself when it passes **eleven checks**: the email asks for applications by email, the address belongs to the company, nothing looks like a scam, you meet the criteria, the job fits you, the letter is clean and your resume approved, you have not applied before, you are within your daily limit, it leaves from your personal Gmail, your profile and rules have not changed, and it is outside your quiet hours. Anything else waits, with the reason. Everyone starts with Manual.
-- **Time to cancel.** An automatic application waits 10 minutes (you can choose 0 to 60) with **Cancel** and **Review first**, in the app and in a Windows notification.
+- **Time to cancel.** An automatic application waits 10 minutes (you can choose 0 to 60) with **Cancel** and **Review first** in the app, and **Cancel** in a Windows notification.
 - **Your drafts are in Gmail.** Each application is a real draft in your personal Gmail. Edit it in Gmail or in InboxPilot: the version in Gmail is the one that is checked and sent. This needs one new permission, so connect your personal Gmail again once.
 - **Applications page.** Everything being written, waiting for you, about to go out and sent, in one place. Read a letter, change it and send it there.
 - **Draft requests join a queue.** **Draft application** works during a scan, and your request goes ahead of the next email.

@@ -203,7 +203,7 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
   9. It goes out from your personal Gmail.
   10. Your profile is confirmed, and your profile and rules have not changed since the letter was written.
   11. It is outside your quiet hours (23:00 to 07:00 unless you change them).
-- An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app and in a Windows notification.
+- An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app, and **Cancel** in a Windows notification.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
 
 - **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
