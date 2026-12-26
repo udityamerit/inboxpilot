@@ -35,3 +35,11 @@ test('every file the download page refers to exists, and downloads come from the
   const script = await readFile(join(site, 'site.js'), 'utf8');
   for (const id of [...script.matchAll(/\$\('([a-z-]+)'\)/g)].map(match => match[1])) assert.match(html, new RegExp(`id="${id}"`), `site.js uses #${id}`);
 });
+
+test('the deployed page is tied to its own styles and script, so a browser never mixes two versions', async () => {
+  const html = await page(), workflow = await readFile(join(root, '.github', 'workflows', 'pages.yml'), 'utf8');
+  const loaded = [...html.matchAll(/<(?:link rel="stylesheet" href|script src)="([^"]+)"/g)].map(match => match[1]);
+  assert.ok(loaded.length >= 2);
+  const stamped = workflow.match(/for file in ([^;]+);/)[1].split(' ');
+  assert.deepEqual(loaded.toSorted(), stamped.toSorted(), 'every style and script the page loads is stamped in pages.yml');
+});

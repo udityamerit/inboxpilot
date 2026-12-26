@@ -40,6 +40,15 @@ jobs:
             echo '{}' > site/latest.json
           fi
           cat site/latest.json
+      # Browsers keep each file for 10 minutes on their own, so after an update a returning visitor could get the new
+      # page with the old styles. The address of each file changes with its contents, so they always arrive together.
+      - name: Tie the page to its styles and script
+        run: |
+          for file in style.css site.js; do
+            hash=$(sha256sum "site/$file" | cut -c1-12)
+            sed -i "s|\"$file\"|\"$file?v=$hash\"|" site/index.html
+            grep -F "\"$file?v=$hash\"" site/index.html
+          done
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
