@@ -71,15 +71,24 @@ function domainWords(email) {
   return parts.map(part => part.replace(/[^a-z0-9]/g, '')).filter(Boolean);
 }
 const siteOf = email => { const parts = domainOf(email).split('.'); return parts.slice(-(parts.length > 2 && parts.at(-1).length === 2 && PUBLIC_SUFFIX.has(parts.at(-2)) ? 3 : 2)).join('.'); };
-// First words many companies share say little about whose address it is, so then more of the name has to be in it.
-const COMMON = new Set(['data', 'digital', 'smart', 'tech', 'ai', 'cloud', 'info', 'web', 'net', 'new', 'first', 'best', 'national', 'international', 'general', 'united', 'american', 'indian', 'pro', 'next', 'open', 'blue', 'green', 'red', 'bright', 'future', 'career', 'careers', 'jobs', 'talent', 'hr']);
+// Words that say little about whose address it is: many companies share them, or they are a place or a kind of company.
+const COMMON = new Set(['data', 'digital', 'smart', 'tech', 'technology', 'technologies', 'software', 'ai', 'cloud', 'info', 'web', 'net', 'new', 'first', 'best', 'top', 'national', 'international', 'general', 'united', 'american', 'indian', 'global', 'pro', 'next', 'open', 'blue', 'green', 'red', 'bright', 'future', 'career', 'careers', 'jobs', 'job', 'talent', 'hr', 'hiring', 'recruitment', 'staffing', 'consultancy', 'consulting', 'mnc', 'startup', 'company', 'client', 'india', 'bangalore', 'bengaluru', 'mumbai', 'delhi', 'pune', 'hyderabad', 'chennai', 'kolkata', 'noida', 'gurgaon', 'gurugram']);
+// What a company adds to its name in its own address. Anything else next to a known name ("contoso-hiring-desk",
+// "contosojobs", "contoso-offers") is how a copied name looks, so it does not count as the company's own.
+const ADDED = /^(?:tech|technolog(?:y|ies)|labs?|ai|io|apps?|group|inc|ltd|corp|co|hq|soft(?:ware)?|solutions?|systems?|services?|studios?|digital|data|analytics|research|health|fintech|robotics|cloud|pay)*$/;
+const BEFORE = /^(?:get|try|the|go|use|my|team)?$/;
 // Is this the company's own address? "Cobalt Ridge Technologies" owns hr@cobaltridge.com, "Tata Consultancy Services" tcs.com.
+// Only the name someone registered counts: contoso.jobs-apply.com belongs to jobs-apply, not to Contoso.
 export function companyOwns(company, email) {
-  const words = companyKey(company).split(' ').filter(Boolean), full = words.join('');
-  if (!full) return false;
+  const words = companyKey(company).split(' ').filter(Boolean), full = words.join(''), label = domainWords(email).at(-1) || '';
+  if (!full || !label || (words.length === 1 && COMMON.has(full))) return false;
   const initials = String(company).toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(word => word && !['pvt', 'private', 'ltd', 'limited', 'inc', 'llp', 'llc', 'the', 'and', 'of'].includes(word)).map(word => word[0]).join('');
-  return domainWords(email).some(word => word.includes(full) || (word.length >= 4 && full.startsWith(word)) || (initials.length >= 3 && word === initials)
-    || (words[0].length >= 3 && !COMMON.has(words[0]) && word.startsWith(words[0])));
+  if (initials.length >= 3 && label === initials) return true;
+  const at = label.indexOf(full);
+  if (at >= 0 && BEFORE.test(label.slice(0, at)) && ADDED.test(label.slice(at + full.length))) return true;
+  // The start of a longer name: "meridian-cloud" for Meridian Cloudworks, "lumenlabs" for Lumen Health.
+  const first = words[0], known = first.length >= 3 && !COMMON.has(first);
+  return (full.startsWith(label) && label.length >= first.length && (label !== first || known)) || (known && label.startsWith(first) && ADDED.test(label.slice(first.length)));
 }
 
 const WRITTEN_ADDRESS = /[^\s@<>()[\]]+@[^\s@<>()[\]]+|(?:https?:\/\/|www\.)[^\s>)\]]+/gi;
@@ -93,6 +102,13 @@ export function writesCompany(company, text, addresses = []) {
   const words = plain.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(Boolean);
   // "Gamma Edge" and "GammaEdge" are one name.
   return words.some((_, start) => { let joined = ''; for (let index = start; index < words.length && joined.length < name.length; index++) joined += words[index]; return joined === name; });
+}
+
+// Could this mail be from the company? Generous on purpose, unlike companyOwns: it only ever holds an application back. A
+// hiring system writes for a company from an address such as contoso@hiring-system.com or no-reply@contoso.hiring-system.com.
+function mayBeFrom(company, mail) {
+  const name = companyKey(company).replace(/ /g, ''), from = address(mail.from);
+  return !!name && (sameCompany(mail.company, company) || companyOwns(company, from) || [from.split('@')[0].replace(/[^a-z0-9]/gi, '').toLowerCase(), ...domainWords(from)].some(word => word.includes(name)) || writesCompany(company, `${mail.from || ''}\n${mail.subject || ''}\n${mail.summary || ''}`));
 }
 
 const pass = id => ({ id, ok: true, why: '' }), hold = (id, why) => ({ id, ok: false, why });
@@ -158,8 +174,8 @@ export function alreadyApplied(draft, state, now, written = 0) {
     && (other.status !== 'outbox' || String(other.sendAt) + other.id < String(draft.sendAt || '~') + draft.id));
   if (earlier) return earlier.status === 'outbox' ? `Another application to ${draft.company} for the same role is waiting to go out.` : `You applied to ${draft.company} for the same role on ${new Date(sentTime(earlier)).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: state.settings.timezone })}.`;
   if (written) return `Your Sent mail shows you wrote to ${draft.to} in the last ${APPLIED_DAYS} days.`;
-  // A confirmation counts even when it was left off the brief, and when only its sender's address names the company.
-  const reply = [...state.alerts, ...(state.filtered || [])].find(mail => mail.id !== draft.alertId && !mail.openings?.length && +new Date(mail.receivedAt || mail.at) >= since && (sameCompany(mail.company, draft.company) || companyOwns(draft.company, address(mail.from)))
+  // A confirmation counts even when it was left off the brief, and when only its sender or its words name the company.
+  const reply = [...state.alerts, ...(state.filtered || [])].find(mail => mail.id !== draft.alertId && !mail.openings?.length && +new Date(mail.receivedAt || mail.at) >= since && mayBeFrom(draft.company, mail)
     && APPLIED_REPLY.test(`${mail.subject} ${mail.summary || ''}`) && (!mail.role || sameRole(mail.role, draft.role)));
   return reply ? `An email from ${draft.company} (“${String(reply.subject).slice(0, 80)}”) answers an application of yours.` : '';
 }

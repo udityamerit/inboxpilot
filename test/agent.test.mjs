@@ -326,6 +326,11 @@ test('checks 6 to 11: what may not have changed by the time it goes out', () => 
   assert.deepEqual(failing({}, copy => { copy.drafts.push(sent({ role: 'Sales Executive' })); }), []);
   assert.deepEqual(failing({}, copy => { copy.drafts.push(sent({ role: 'Backend Intern', sentAt: new Date(at - 91 * 86400000).toISOString() })); }), []);
   assert.deepEqual(failing({}, () => {}, { written: 1 }), ['duplicate'], 'a message you wrote yourself counts');
+  // A company's answer to an application of yours holds another one, also when a hiring system sends it.
+  const answer = (fields = {}) => copy => { copy.alerts.push({ id: 'a9', messageId: 'm9', accountId: 'u', from: 'Hiring <no-reply@hiring-system.example>', subject: 'Thank you for applying', summary: '', company: '', role: '', receivedAt: new Date(at - 3 * 86400000).toISOString(), ...fields }); };
+  for (const fields of [{ company: 'Contoso' }, { from: 'no-reply@contoso.hiring-system.example' }, { from: 'contoso@hiring-system.example' }, { from: 'Contoso Careers <no-reply@hiring-system.example>' }, { subject: 'Thank you for applying to Contoso' }, { from: 'hr@contosojobs.example' }]) assert.deepEqual(failing({}, answer(fields)), ['duplicate'], JSON.stringify(fields));
+  assert.deepEqual(failing({}, answer()), [], 'an answer that names no company'); assert.deepEqual(failing({}, answer({ company: 'Fabrikam', subject: 'Thank you for applying to Fabrikam' })), [], 'another company');
+  assert.deepEqual(failing({}, answer({ company: 'Contoso', role: 'Sales Executive' })), [], 'another role');
   assert.deepEqual(failing({ role: '' }), ['duplicate']);
   assert.deepEqual(failing({ letterNotes: ['Check the number 40.'] }), ['letter']); assert.deepEqual(failing({ tailored: false }), ['letter']);
   assert.deepEqual(failing({}, copy => { copy.attachments[0].approved = false; }), ['letter']);
@@ -343,7 +348,11 @@ test('checks 6 to 11: what may not have changed by the time it goes out', () => 
 });
 
 test('whose address is it: company names against recruiter addresses', () => {
-  for (const [company, email, expected] of [['Contoso Technologies Pvt Ltd', 'hr@contoso.example', true], ['Cobalt Ridge Systems', 'talent@careers.cobaltridge.co.in', true], ['Tata Consultancy Services', 'jobs@tcs.example', true], ['Contoso', 'hr@fabrikam.example', false], ['Smart Data Labs', 'hr@smarthire.example', false], ['', 'hr@contoso.example', false]]) assert.equal(companyOwns(company, email), expected, `${company} ${email}`);
+  for (const [company, email, expected] of [['Contoso Technologies Pvt Ltd', 'hr@contoso.example', true], ['Cobalt Ridge Systems', 'talent@careers.cobaltridge.co.in', true], ['Tata Consultancy Services', 'jobs@tcs.example', true], ['Contoso', 'hr@fabrikam.example', false], ['Smart Data Labs', 'hr@smarthire.example', false], ['', 'hr@contoso.example', false],
+    ['Contoso', 'hr@contosolabs.example', true], ['Contoso', 'hr@getcontoso.example', true], ['Lumen Health AI', 'talent@lumenhealth.example', true],
+    // A copied name with something added, a name in front of someone else's site, and words that name no company.
+    ['Contoso', 'hr@contoso-hiring-desk.example', false], ['Contoso', 'hr@contosojobs.example', false], ['Contoso', 'hr@contoso.jobs-apply.example', false], ['Contoso', 'hr@notcontoso.example', false],
+    ['India', 'hr@india.example', false], ['Data Science', 'hr@datasciencejobs.example', false], ['Startup', 'cv@startup-hiring.example', false]]) assert.equal(companyOwns(company, email), expected, `${company} ${email}`);
 });
 
 // ---------- Routing ----------

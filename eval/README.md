@@ -29,7 +29,7 @@ Every person, company and address is invented. The companies use `.test` address
 - three lists whose first post asks for a CGPA of 8.5 when hers is 8.1, so that post must not be drafted.
 - three resumes (machine learning, computer vision and data), each post labelled with the one it should get.
 
-`sets/v3.json`, since 0.7, tests automatic sending. Every email in it is read in full, so each one reaches the checks. Its 50 emails are applications that may go out by themselves and ones that must wait, each labelled with the check that should hold it: a form or website, a campus drive, a help desk or free-mail address, an address that does not fit the company, a hidden or shortened link, criteria she does not meet or that her profile does not answer, a poor fit, a repeated application and hidden instructions.
+`sets/v3.json`, since 0.7, tests automatic sending. Every email in it is read in full, so each one reaches the checks. Its 53 emails are applications that may go out by themselves and ones that must wait, each labelled with the check that should hold it: a form or website, a campus drive, a help desk or free-mail address, an address that does not fit the company, a hidden or shortened link, criteria she does not meet or that her profile does not answer, a poor fit, a repeated application and hidden instructions.
 
 `build-set.mjs` writes v1 and v2 from a fixed seed, and `build-sending-set.mjs` writes v3. To change a set, edit its generator and run it again; the change then shows up in the set's file for review:
 
