@@ -1,6 +1,7 @@
 let automationState=null;
 const make=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const dateText=value=>value?new Date(value).toLocaleString():'Not yet';
+const timeText=value=>new Date(value).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const sizeText=bytes=>bytes<1024?`${bytes} bytes`:bytes<1024**2?`${Math.round(bytes/1024)} KB`:`${(bytes/1024**2).toFixed(1)} MB`;
 function action(label,fn,style='secondary') {const button=make('button',label,style);button.onclick=async()=>{button.disabled=true;try{await fn();await loadAutomation(false);}catch(error){notify(friendlyError(error),true);}finally{button.disabled=false;}};return button;}
 function downloadData(name,data,mime='text/plain') {
@@ -20,7 +21,7 @@ function renderAutomation() {
   const s=automationState;
   $('onboarding-note').hidden=s.profile.confirmed&&s.accounts.length>0;
   renderScanStatus();if(s.running)watchScan();
-  const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(new Option('Choose a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=selectedAccount||s.accounts[0]?.id||'';
+  const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(...(s.accounts.length>1?[new Option('All accounts','all')]:[]));if(!s.accounts.length)$('scan-account').add(new Option('Connect a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=[...$('scan-account').options].some(option=>option.value===selectedAccount)?selectedAccount:$('scan-account').options[0]?.value||'';
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
   renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
@@ -28,7 +29,9 @@ function renderAutomation() {
 }
 function renderScanStatus() {
   const s=automationState;
-  $('automation-status').textContent=s.running?scanProgressText(s.progress):s.settings.enabled?`Automatic scans: ${s.settings.times.join(', ')} (${s.settings.timezone})`:'Automatic scanning is paused. Set up your accounts and schedule.';
+  const checks=s.accounts.map(account=>account.lastCheck).filter(Boolean).sort(),last=checks.at(-1);
+  const when=s.settings.sync==='interval'?`Scans every ${s.settings.intervalMinutes} minutes`:s.settings.sync==='times'?`Automatic scans: ${s.settings.times.join(', ')} (${s.settings.timezone})`:'Live: new mail is read within about two minutes';
+  $('automation-status').textContent=s.running?scanProgressText(s.progress):s.settings.enabled?`${when}${last?` · last check ${timeText(last)}`:''}`:'Automatic scanning is paused. Set up your accounts and schedule.';
 }
 // Important-only scans first sort the new emails, then read the important ones in full.
 function scanProgressText(p) {
@@ -42,6 +45,8 @@ function scanProgressText(p) {
 async function refreshScanProgress() {
   try{const before=automationState?.alerts.length;automationState=await api('/api/automation/state');renderScanStatus();if(automationState.alerts.length!==before){renderAlerts();renderFiltered();}}catch{}
 }
+// Mail found by Live sync shows as it arrives: while the window is open, the brief is checked every 20 seconds.
+setInterval(async()=>{if(document.hidden||scanWatch||!automationState)return;await refreshScanProgress();if(automationState.running)watchScan();},20000);
 // A scan started elsewhere (on schedule, or before this page loaded) still shows its progress, then a full refresh when it ends.
 let scanWatch=null;
 function watchScan() {
@@ -53,6 +58,7 @@ function fillAutomationForms() {
   for(const key of ['name','email','identity','skills','projects','interests','persona'])$('profile-'+key).value=s.profile[key]||'';
   $('profile-confirmed').checked=s.profile.confirmed;
   $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
+  $('schedule-sync').value=s.settings.sync||'live';$('schedule-interval').value=s.settings.intervalMinutes||30;showSyncFields();
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('reminder-minutes').value=s.settings.reminderMinutes;
   for(const [id,key] of [['schedule-enabled','enabled'],['schedule-notifications','notifications'],['schedule-calendar','calendar'],['auto-draft','autoDraft'],['auto-send','autoSend']])$(id).checked=s.settings[key];
   $('application-template').value=s.settings.template;$('application-signature').value=s.settings.signature||'';$('auto-send-tailored').checked=!!s.settings.autoSendTailored;$('allowed-recruiters').value=s.settings.allowedRecruiters.join(', ');
@@ -66,6 +72,7 @@ function renderAlerts() {
   if(!alerts.length){root.append(make('p','No matching emails yet. Connect Gmail and run your first scan.','empty-note'));return;}
   for(const alert of alerts.slice(0,100)) {
     const card=make('article',undefined,`record ${alert.importance}${alert.read?' is-read':''}`);card.append(make('span',alert.category,'badge'),make('span',alert.importance,'badge'),make('h3',alert.subject),make('p',`${alert.from} · ${dateText(alert.receivedAt)}`,'meta'),make('p',alert.summary));
+    if(alert.copies?.length){const names=[...new Set(alert.copies.map(copy=>automationState.accounts.find(account=>account.id===copy.accountId)?.email).filter(Boolean))];card.append(make('p',`The same email also reached ${names.length?names.join(', '):'another inbox'}; it was read once.`,'meta'));}
     for(const match of alert.matches||[])card.append(make('p',`${match.confidence}: ${match.source||'email text'}`,'meta'),make('blockquote',match.excerpt));
     if(alert.genuine){card.append(make('p',alert.genuine.verdict==='likely-scam'?'Likely scam. You asked to read it anyway; do not pay, share documents or reply before you check:':'Check this before you act:','review-warning'));for(const reason of alert.genuine.reasons||[])card.append(make('p',reason,'review-warning'));}
     for(const note of alert.attachmentNotes||[])card.append(make('p',note,'review-warning'));
@@ -249,6 +256,7 @@ async function runScan(accountId) {
   // Show progress and new alerts while the scan runs; a cloud model can take about half a minute per email.
   watchScan();
   const result=await api('/api/scan',{accountId});
+  if(result.failed?.length)notify(`${result.failed.map(item=>automationState.accounts.find(account=>account.id===item.accountId)?.email||'One account').join(', ')} could not be scanned: ${result.failed[0].message}`,true);
   const drafts=result.drafted?`, ${result.drafted} application ${result.drafted===1?'draft':'drafts'} to review`:'';
   if(result.mode==='important'&&result.checked)return notify(`Sorted ${result.checked} new ${result.checked===1?'email':'emails'}: ${result.handled?`${result.handled} important ${result.handled===1?'one is':'ones are'} on your brief`:'nothing important'}${drafts}${result.more?'. More are queued for the next scan':''}.`);
   notify(result.handled?`Scanned ${result.handled} new ${result.handled===1?'email':'emails'}${result.more?'; more are queued for the next scan':''}.`:result.more?'Older emails are still being read; more are queued for the next scan.':'No new emails since your last scan.');
@@ -287,7 +295,9 @@ $('connect-google').onclick=function(){perform(this,()=>startGoogleSignIn({}));}
 $('connect-personal').onclick=function(){perform(this,()=>startGoogleSignIn({personal:{clientId:$('personal-client').value.trim(),clientSecret:$('personal-secret').value.trim()}}));};
 // Opened again from the Start menu or the browser: show what changed while the window was in the background.
 document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});
-$('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};
+function showSyncFields(){$('schedule-interval-row').hidden=$('schedule-sync').value!=='interval';$('schedule-times-row').hidden=$('schedule-sync').value!=='times';}
+$('schedule-sync').onchange=showSyncFields;
+$('save-schedule').onclick=function(){perform(this,async()=>{await api('/api/settings',{enabled:$('schedule-enabled').checked,sync:$('schedule-sync').value,intervalMinutes:Number($('schedule-interval').value),times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,autoSend:$('auto-send').checked,resumeId:$('default-resume').value,allowedRecruiters:$('allowed-recruiters').value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),template:$('application-template').value,signature:$('application-signature').value,autoSendTailored:$('auto-send-tailored').checked});notify('Schedule and permissions saved.');});};
 $('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
 $('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};
 $('enable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:true});notify('InboxPilot will start after you sign in to Windows.');});};

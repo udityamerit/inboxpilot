@@ -27,6 +27,12 @@ export class MailGateway {
   // The sent message that carries a draft's Message-ID, or null. Used to check whether a send that timed out went out.
   async findSent(accountId, draftId) { this.unsupported('find sent mail'); }
 
+  // Live sync. startCursor() gives a mark for "now"; changes(cursor) the ids of messages that reached the inbox after it,
+  // as { ids, cursor } with the next mark, or null when the mark is too old and a search must take its place. A gateway
+  // without history (Google's Gmail MCP server has none) leaves these unsupported, and InboxPilot searches instead.
+  async startCursor(accountId) { this.unsupported('follow new mail'); }
+  async changes(accountId, cursor) { this.unsupported('follow new mail'); }
+
   unsupported(what) { throw new AppError('MAIL_UNSUPPORTED', `${this.name} cannot ${what} yet.`); }
 }
 

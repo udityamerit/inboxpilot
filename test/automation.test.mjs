@@ -32,7 +32,7 @@ test('encrypted persistence hides secrets and survives restart',async t=>{
   const reopened=await EncryptedStore.open(dir,protector);assert.equal(reopened.read().oauth.clientSecret,'secret-value');
 });
 test('schedule uses local time, coalesces due slots and survives engine restart',async()=>{
-  const {engine,store,google,provider,calls}=fixture();assert.deepEqual(localClock(now,'Asia/Calcutta'),{date:'2026-12-06',time:'07:30'});
+  const {engine,store,google,provider,calls}=fixture();store.data.settings.sync='times';assert.deepEqual(localClock(now,'Asia/Calcutta'),{date:'2026-12-06',time:'07:30'});
   await engine.tick();await engine.tick();assert.equal(calls.list,1);
   const next=new Automation({store,google,mail:google,provider,now:()=>now});await next.tick();assert.equal(calls.list,1);
   assert.equal(store.read().drafts.length,1);
@@ -46,7 +46,8 @@ test('validates schedule, timezone and unattended send permissions',()=>{
 });
 test('the same message ID is isolated across connected accounts',async()=>{
   const {engine,store}=fixture();await store.update(state=>state.accounts.push({...state.accounts[0],id:'a2',email:'other@gmail.com'}));
-  await engine.scan('a1');await engine.scan('a2');assert.equal(store.read().alerts.length,2);assert.equal(store.read().drafts.length,2);
+  // Different emails that happen to share a Gmail message id in two accounts stay apart.
+  await engine.scan('a1');engine.mail.message=async()=>({...structuredClone(message),text:message.text+' Second account copy with other details.'});await engine.scan('a2');assert.equal(store.read().alerts.length,2);assert.equal(store.read().drafts.length,2);
 });
 test('unapproved automatic recipients never send; approved rule sends once',async()=>{
   const {engine,store,calls}=fixture({auto:true});await engine.scan('a1');await engine.scan('a1');assert.equal(calls.send,1);assert.equal(store.read().drafts[0].status,'sent');
@@ -558,12 +559,12 @@ test('a batch round goes on your calendar only when it names you or you register
   alert=f.store.read().alerts.find(item=>item.messageId==='r2');
   assert.equal(alert.importance,'high');assert.equal(alert.notListed,undefined);assert.equal(f.calls.calendar,1);
   // A notice to everyone who registered: on your calendar only after a registration confirmation for that company.
-  const notice=id=>({...round(id,'All registered students must report on time.'),subject:'Northwind Labs PPT & online test is scheduled on 11th December 2026 by 10.00 am at Hall 3'});
+  const notice=(id,body='All registered students must report on time.')=>({...round(id,body),subject:'Northwind Labs PPT & online test is scheduled on 11th December 2026 by 10.00 am at Hall 3'});
   f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Northwind Labs'}:{subject:'Application',body:'Hello.',reviewNotes:[]}),model:'custom:local',durationMs:1});
   await f.engine.processMessage('u1',notice('z1'));
   assert.equal(f.store.read().alerts.find(item=>item.messageId==='z1').calendarHint,'batch');assert.equal(f.calls.calendar,1);
   await f.engine.processMessage('a1',{...message,id:'reg',from:'Career Centre <cdc@portal.exampleuni.ac.in>',subject:'Confirmed: Your Registration for Northwind Labs Placement Drive',text:'Your registration is confirmed.'});
-  await f.engine.processMessage('u1',notice('z2'));
+  await f.engine.processMessage('u1',notice('z2','Reminder: all registered students must carry their ID cards.'));
   assert.equal(f.calls.calendar,2);
 });
 test('your own university is never recorded as the company',async()=>{
