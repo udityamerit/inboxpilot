@@ -114,18 +114,20 @@ export async function extractProfile({ provider, model, resume, signal }) {
     seen.add(key); skills.push(skill.replace(/,/g, ';'));
   }
 
-  const lines = [];
+  const lines = [], structured = { experience: [], projects: [] };
   for (const job of list(draft.experience)) {
     const role = text(job?.role), organization = text(job?.organization), dates = text(job?.dates), summary = text(job?.summary);
     if (!(role && appears(role)) && !(organization && appears(organization))) { removed++; continue; }
     const head = [role, organization].filter(part => part && appears(part)).join(' – ') + (dates && appears(dates) ? ` (${dates})` : '');
     lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);
+    structured.experience.push({ role: role && appears(role) ? role : '', organization: organization && appears(organization) ? organization : '', dates: dates && appears(dates) ? dates : '', summary: summary && grounded(summary) ? summary : '' });
   }
   for (const project of list(draft.projects)) {
     const title = text(project?.name), role = text(project?.role), summary = text(project?.summary);
     if (!title || !appears(title)) { removed++; continue; }
     const head = title + (role && appears(role) ? ` (${role})` : '');
     lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);
+    structured.projects.push({ name: title, role: role && appears(role) ? role : '', summary: summary && grounded(summary) ? summary : '' });
   }
 
   const interests = [...new Set(list(draft.interests).map(text).filter(item => {
@@ -143,5 +145,5 @@ export async function extractProfile({ provider, model, resume, signal }) {
   if (!profile.identity) notes.push('No student or employee ID appears in the resume; add it yourself if you have one.');
   if (!profile.email) notes.push('No email address was found in the resume.');
   if (removed) notes.push(`Left out ${removed} suggested ${removed === 1 ? 'item' : 'items'} that the resume does not contain.`);
-  return { profile, model: result.model, notes };
+  return { profile, structured, model: result.model, notes };
 }

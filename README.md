@@ -52,8 +52,10 @@ Nothing consequential happens on its own: calendar events and emails need permis
 | **Filtered, with reasons** | What a scan leaves out is listed with its reason. Likely scams (a fee, card details, a chat-app interview) are held back there until you choose **Read it anyway**. |
 | **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
 | **Reminders and Calendar** | Windows notifications for important mail and reminders before events. Once you grant permission, adds Google Calendar events for what is yours: calls to you, rounds that name you, and drives you registered for; moves or marks them cancelled when plans change. |
+| **Profile hub** | Import a `master_profile.md`, resumes, your LinkedIn PDF, your public GitHub repositories or a portfolio page. Every fact is reviewed before it is used. A completeness meter shows what matching still needs. |
+| **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. |
 | **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
-| **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, extracts your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
+| **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, attaches the one closest to each job, imports your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
 | **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
 | **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
@@ -118,7 +120,7 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 ### First run
 
 1. **Model & setup**: pick and test a model. InboxPilot detects Ollama and starts it if it is installed but stopped. Model downloads start only when you request them.
-2. **Profile & resumes**: upload a resume, review the extracted text and approve the file. Check your name, email, student or employee ID, skills, projects and interests, then save.
+2. **Profile & resumes**: import your `master_profile.md` or a resume, tick the facts to keep and apply them. Upload and approve the resume to attach. Add your education under **Education, links and preferences** so that eligibility can be checked. For search by meaning, download `nomic-embed-text` in **Model & setup** (about 270 MB).
 3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose when scans run (Live by default), time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
 4. Optional: choose **Start with Windows** to scan whenever you are signed in.
 
@@ -179,12 +181,13 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 
 ## Application drafts and sending
 
-- Drafts are prepared only when an email gives a recruiter's address to apply to and the job fits your profile. A list of openings, such as a placement office's, is split into one opening per recruiter address; each opening shows how well it fits, openings that fit at least partly are drafted, and any other can be drafted with **Draft application**.
+- Drafts are prepared only when an email gives a recruiter's address to apply to, the job fits your profile and nothing shows you are not eligible. A list of openings, such as a placement office's, is split into one opening per recruiter address. Each opening shows its fit score and your eligibility. Openings that fit at least partly are drafted, and any other can be drafted with **Draft application**.
+- Letters use the passages of your projects and experience closest to the job from your knowledge base, and never name a skill you marked **Never claim**.
 - Applications are sent from your personal Gmail, never from a university or work account.
 - Job boards, alert services and no-reply addresses are never used as recipients.
 - Letters exclude pay, duration, location and availability, and pass tone and link checks before sending.
 - **Approve & send now** shows the account, recipient, message and attachment for review first.
-- Optional automatic sending requires exact recruiter addresses, an approved resume, a confirmed profile and your approved template. Changing the rules or files invalidates earlier approval.
+- Optional automatic sending requires exact recruiter addresses, an approved resume, a confirmed profile and your approved template. It also needs the job's fit to reach your minimum (75 unless you change it) and nothing showing you are not eligible; otherwise the draft waits for your review. Changing the rules or files invalidates earlier approval.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
 
 ## Resumes and Overleaf
@@ -200,7 +203,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Encrypted at rest.** Settings, OAuth tokens, profiles, resumes, summaries, drafts and activity are kept in a database in `%LOCALAPPDATA%\InboxPilot Data`, each record encrypted with AES-256-GCM. Windows DPAPI protects the key, and **Model & setup → Data protection** can add a passphrase and lock InboxPilot after a set time. The folder is tied to your Windows account and is not a portable backup.
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Sending (`gmail.send`) and Calendar events (`calendar.events`) are requested only if you choose them.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
-- **Only the services you use.** Every connection passes a built-in allow list: Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), and Ollama on this computer. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
+- **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), and Ollama on this computer. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
 - **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
 - **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
 - **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -223,6 +226,8 @@ These controls do not protect against malware running as your Windows user. Dele
 - Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
 - The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
 - Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
+- Eligibility is read from criteria written in the email or post. Criteria only on a portal, or in an image, are not seen, and a fact missing from your profile shows as unknown.
+- A portfolio page that builds its content with JavaScript has no text to import; import your master profile or GitHub instead.
 - Direct Overleaf automation, other mail providers and Amazon Bedrock are not supported yet.
 
 </details>

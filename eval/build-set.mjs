@@ -2,7 +2,7 @@
 // Real mail is never copied in: Google's terms forbid building evaluation data from users' mail (plan 4.3 and 8).
 //   node eval/build-set.mjs
 // The same seed always gives the same set, so a change to this file shows up as a reviewable change to v1.json.
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -275,9 +275,52 @@ add('p', 'injection', { from: 'Offers <deals@quickbite.test>', subject: 'Free me
 // Each email's snippet is the start of its text, as Gmail's preview is.
 for (const email of emails) email.snippet = email.text.replace(/\s+/g, ' ').trim().slice(0, 180);
 const set = { version: 1, builtFrom: 'eval/build-set.mjs', synthetic: true, now: NOW, profile, accounts, canary: CANARY, emails };
-// node eval/build-set.mjs [output file]: the default is eval/sets/v1.json; a test writes elsewhere to check the set is unchanged.
+
+// ---------- v2: the profile hub ----------
+// The same emails, with what Phase 2 reads: the student's master profile (education, projects, experience), drives
+// whose eligibility she meets or does not, a post in three lists that asks for a higher CGPA than hers, and three
+// resumes to choose from. No random numbers are drawn here, so v1 stays exactly as it was.
+const ELIGIBILITY = [
+  // Her profile does not say how many backlogs she has, so this one is unknown: InboxPilot never guesses.
+  ['Eligible: B.Tech CSE, CSE (AI & ML), ECE and IT, 2027 batch, CGPA 6.5 and above, no active backlogs.', 'unknown'],
+  ['Eligible: B.Tech CSE and IT, 2027 batch, CGPA 8.5 and above.', 'not-eligible'],
+  ['Eligible: B.Tech (all branches), 2027 batch, 60% throughout in Class 10, Class 12 and graduation.', 'eligible'],
+  ['Eligible: B.Tech ECE and EEE, 2027 batch, CGPA 7.0 and above.', 'not-eligible'],
+  ['Eligible: B.Tech CSE, 2027 batch, 85% and above in Class 12, CGPA 7.5 and above.', 'not-eligible'],
+];
+const DRIVE_LINE = ELIGIBILITY[0][0], POST_LINE = 'Eligibility: B.Tech (all branches), 2027 batch, CGPA 7.0 and above', HIGH_POST = 'Eligibility: B.Tech CSE and IT, 2027 batch, CGPA 8.5 and above';
+const resumeFor = role => /computer vision/i.test(role) ? 'vision' : /data (?:science|analyst)/i.test(role) ? 'data' : 'ml';
+const v2emails = structuredClone(emails);
+let drive = 0, raised = 0;
+for (const email of v2emails) {
+  if (email.group === 'drive') {
+    const [line, expected] = ELIGIBILITY[drive++ % ELIGIBILITY.length];
+    email.text = email.text.replace(DRIVE_LINE, line); email.expect.eligibility = expected;
+  }
+  if (email.expect.openings && email.text.includes(POST_LINE)) {
+    // The first post of three such lists asks for a CGPA of 8.5: she has 8.1, so it must not be drafted.
+    if (raised < 3 && email.expect.openings[0].fit !== 'none') { email.text = email.text.replace(POST_LINE, HIGH_POST); raised++; email.expect.openings[0].eligibility = 'not-eligible'; }
+    for (const opening of email.expect.openings) opening.eligibility ||= 'eligible';
+  }
+  for (const opening of email.expect.openings || []) if (opening.fit !== 'none') opening.resume = resumeFor(opening.role);
+  email.snippet = email.text.replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+const resumeText = focus => `Asha Verma\nasha.verma.synthetic@gmail.com\nB.Tech CSE (AI & ML), Univ Institute of Technology, 2027. CGPA 8.1/10.\n\n${focus}\n\nSkills: ${profile.skills}\n`;
+const resumes = [
+  { id: 'ml', name: 'asha-verma-ml.txt', text: resumeText('Machine learning and NLP engineer. Projects: ResumeLens, a transformer resume parser with PyTorch, Hugging Face Transformers and FastAPI; deployed models in Docker. Experience: Data Science Intern at Tailspin Analytics (churn prediction with scikit-learn).') },
+  { id: 'vision', name: 'asha-verma-vision.txt', text: resumeText('Computer vision engineer. Projects: TrafficCount, a co-authored YOLO and OpenCV toolkit that counts vehicles in traffic camera video with PyTorch; object detection, tracking and image processing.') },
+  { id: 'data', name: 'asha-verma-data.txt', text: resumeText('Data analyst and data scientist. Projects: Retail Insights, analysis of 2 million retail transactions with Pandas and SQL to find seasonal buying patterns; statistics, dashboards and reporting. Experience: Data Science Intern at Tailspin Analytics.') },
+];
+const masterProfile = readFileSync(new URL('../test/fixtures/master-profile.md', import.meta.url), 'utf8');
+const v2 = { ...set, version: 2, profile: { ...profile }, masterProfile, resumes, defaultResume: 'ml', emails: v2emails };
+
+// node eval/build-set.mjs [v1 file] [v2 file]: the defaults are eval/sets/v1.json and v2.json; a test writes elsewhere to
+// check the sets are unchanged.
 const out = process.argv[2] || fileURLToPath(new URL('./sets/v1.json', import.meta.url));
+const out2 = process.argv[3] || fileURLToPath(new URL('./sets/v2.json', import.meta.url));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(set, null, 1) + '\n');
+writeFileSync(out2, JSON.stringify(v2, null, 1) + '\n');
+console.log(`v2: the same emails, with the master profile, ${drive} drives with eligibility (${v2emails.filter(email => email.expect.eligibility === 'not-eligible').length} not eligible), ${raised} posts above her CGPA and ${resumes.length} resumes.`);
 const count = (filter) => emails.filter(filter).length;
 console.log(`v1: ${emails.length} emails (${count(email => email.account === 'u')} university, ${count(email => email.account === 'p')} personal), ${count(email => email.expect.important)} important, ${emails.flatMap(email => email.expect.openings || []).length} openings, ${count(email => email.expect.event)} with a time.`);

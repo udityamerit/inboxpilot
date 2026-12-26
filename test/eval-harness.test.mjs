@@ -19,10 +19,15 @@ const BOARDS = /@(?:naukri\.com|linkedin\.com|internshala\.com|indeed\.com|unsto
 
 test('the evaluation set is synthetic and matches its generator', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'inboxpilot-eval-')); t.after(() => rm(dir, { recursive: true, force: true }));
-  await promisify(execFile)(process.execPath, [path.join(root, 'eval', 'build-set.mjs'), path.join(dir, 'v1.json')]);
+  await promisify(execFile)(process.execPath, [path.join(root, 'eval', 'build-set.mjs'), path.join(dir, 'v1.json'), path.join(dir, 'v2.json')]);
   // Git may check the set out with Windows line endings, so those are ignored.
   const text = async file => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
   assert.equal(await text(path.join(dir, 'v1.json')), await text(setFile), 'Rebuild the set with node eval/build-set.mjs');
+  assert.equal(await text(path.join(dir, 'v2.json')), await text(path.join(root, 'eval', 'sets', 'v2.json')), 'Rebuild the sets with node eval/build-set.mjs');
+  // v2 adds the synthetic master profile, whose own addresses use example domains.
+  const v2 = JSON.parse(await text(path.join(dir, 'v2.json')));
+  assert.equal(v2.synthetic, true); assert.equal(v2.emails.length, set.emails.length);
+  for (const found of JSON.stringify(v2).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) assert.ok(/\.test$/.test(found) || BOARDS.test(found) || /\.synthetic@gmail\.com$/.test(found) || /@uni\.example\.ac\.in$/.test(found), found);
   assert.equal(set.synthetic, true);
   assert.equal(new Set(set.emails.map(email => email.id)).size, set.emails.length);
   // Every address is fictional (.test), a job board's or Google's public sender, or a Gmail address marked synthetic.

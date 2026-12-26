@@ -2,6 +2,44 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-27
+
+Profile hub and knowledge base, Phase 2 of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): InboxPilot learns your education, projects and experience from your own documents. It checks your eligibility for each drive, scores how well each job fits and why, and gives letters the facts of your own work. The [Phase 2 report](docs/reports/inboxpilot-0.6-phase2-report.md) explains how each part works.
+
+### Added
+
+- **Import your profile** under **Profile & resumes**. Sources you can import:
+  - a `master_profile.md` (a template is offered for download);
+  - a resume in PDF, Word, TXT or LaTeX;
+  - your LinkedIn **Save to PDF** file;
+  - your public GitHub repositories;
+  - one portfolio page.
+
+  Markdown, LaTeX and LinkedIn files are read by code, section by section, with no model. A resume without headings is read by your scanning model. GitHub and the portfolio page are read only after you tick a box, and only once.
+- **Review before anything changes.** Each import lists every fact it found, grouped as details, skills, projects, experience, achievements and preferences. It also lists the sections it would add to the knowledge base. You tick what to keep. Sections with your date of birth, address or salary are never stored or used.
+- **Profile completeness.** A meter shows what matching still needs and why: your CGPA for drives, your backlogs, your projects for fit reasons, and so on.
+- **Education, links and preferences.** Form fields for:
+  - your degree, branch, graduation year, CGPA, Class 10 and 12 marks and backlogs;
+  - your links;
+  - the roles, job types and domains you want, and companies to skip;
+  - skills a letter must never claim;
+  - the minimum fit for automatic sending.
+- **Knowledge base.** Imported sections become passages that InboxPilot searches by meaning with `nomic-embed-text` on your PC, or by shared words until it is installed. You can search it yourself and remove a source at any time.
+- **Eligibility.** InboxPilot compares a drive's or post's stated criteria with your education: CGPA, Class 10 and 12 and degree percentages, batch, branch and backlogs. Each email and post says *Eligible*, *Not eligible* with the reason, or *Eligibility unknown* with what to add. A missing fact is never treated as a failure. No application is drafted for a post you are not eligible for.
+- **Fit score with reasons.** Each job and each post in a list gets a score from 0 to 100, with the skills that match, the skills that are missing and your project or internship closest to it. An example: *"Strong fit (88): Python and FastAPI match; closest to your project ResumeLens. Missing: Java."*
+
+### Changed
+
+- **Letters draw on your own work.** A tailored letter gets the passages of your projects and experience closest to the job, cleaned of pay, dates, contact details and notes about your records. A letter that names a skill you marked *never claim* is held for review.
+- **The resume closest to the job.** With more than one approved resume, each draft for review gets the one closest to the job by meaning, and the draft says why. Your default resume wins a near tie and is always used for automatic sending.
+- **Automatic sending also needs a good fit.** An application below your minimum fit (75 unless you change it), or for a post you are not eligible for, waits for your review instead of being sent.
+- **Extract profile** on a resume is now **Import into profile**, and opens the same review.
+- The Network activity panel lists two new destinations. **GitHub profile** is api.github.com, reached only for the user whose repositories you import. **Your portfolio page** is reachable for one minute after you ask to import it. Private and local addresses are refused.
+
+### Fixed
+
+- Job skills such as "machine learning", "scikit learn" and "data analytics" are no longer taken for soft skills and left out of matching.
+
 ## [0.5.0] - 2026-12-26
 
 Understanding, Phase 1 of the [1.0 plan](docs/roadmap/inboxpilot-1.0-plan.md): InboxPilot follows your mail live, reads dates, companies and changes with code, holds back likely scams, and answers questions in a new **Ask** screen.

@@ -63,6 +63,9 @@ export async function findOllama({ env = process.env, platform = process.platfor
   return null;
 }
 
+// Embedding models, best first: nomic-embed-text is the default (plan 4.6), qwen3-embedding reads more languages.
+const EMBEDDING_ORDER = [/^nomic-embed-text(?::|$)/i, /^qwen3-embedding/i, /^mxbai-embed-large/i, /^bge-m3/i, /^snowflake-arctic-embed/i, /^all-minilm/i, /embed/i];
+
 /** Provider contract: inspect(), generate({model,messages,schema,signal}), download().
  * A future Bedrock provider must implement this contract; no implicit cloud fallback. */
 export class OllamaProvider {
@@ -194,6 +197,22 @@ export class OllamaProvider {
     if (!result.done || result.done_reason === 'length') throw new AppError('INCOMPLETE_RESPONSE', 'The model response was incomplete. Shorten the email and try again.', 502);
     if (typeof result.message?.content !== 'string') throw new AppError('INVALID_RESPONSE', 'The model did not return text. Try again.', 502);
     return { text: result.message.content, model, durationMs: Math.round((result.total_duration || 0) / 1e6) };
+  }
+
+  // The installed model for the knowledge base's search by meaning, the first found in this order; null when none is.
+  async embeddingModel() {
+    const tags = await (await this.request('/api/tags', undefined, { timeout: 5000 })).json();
+    const names = (Array.isArray(tags.models) ? tags.models : []).map(model => model.name || model.model || '').filter(name => name && !/(?:[:\-]cloud)(?:$|[:\-])/i.test(name));
+    for (const pattern of EMBEDDING_ORDER) { const found = names.find(name => pattern.test(name)); if (found) return found; }
+    return null;
+  }
+
+  // Vectors for each text, from a local embedding model. Texts longer than the model's context are shortened by Ollama.
+  async embed({ model, input, signal, timeoutMs = 120_000 }) {
+    const response = await this.request('/api/embed', { model, input, truncate: true, keep_alive: '10m' }, { signal, timeout: timeoutMs });
+    const result = await response.json();
+    if (!Array.isArray(result.embeddings) || result.embeddings.length !== input.length || result.embeddings.some(vector => !Array.isArray(vector) || !vector.length)) throw new AppError('EMBED_FAILED', 'The embedding model returned no vectors. Check it in Model & setup.', 502);
+    return result.embeddings;
   }
 
   async download(model, onProgress, signal) {

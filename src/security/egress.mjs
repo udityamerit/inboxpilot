@@ -3,6 +3,12 @@ import { AppError } from '../errors.mjs';
 // Every connection InboxPilot makes goes through this gate. It allows only the services below and records each request
 // (never its contents) for the Network activity panel. Anything else is refused before it leaves the computer.
 export const RELEASE_REPO_PATH = '/udityamerit/inboxpilot-releases/';
+// A portfolio page you asked to import: its site may be reached for one minute, for that read only.
+const pages = new Map();
+// The site with or without "www.", since many sites redirect from one to the other.
+const siteOf = url => url.hostname.replace(/^www\./, '') + (url.port ? `:${url.port}` : '');
+export function allowPage(url, ms = 60_000, now = Date.now()) { pages.set(siteOf(new URL(url)), now + ms); }
+const pageAllowed = url => { const site = siteOf(url), until = pages.get(site); if (until && until < Date.now()) pages.delete(site); return !!until && until >= Date.now(); };
 export const DESTINATIONS = [
   { service: 'Google sign-in', purpose: 'Connects your Gmail accounts and keeps them signed in.', match: url => url.protocol === 'https:' && url.hostname === 'oauth2.googleapis.com' },
   { service: 'Gmail', purpose: 'Reads your mail, and sends only what you approve.', match: url => url.protocol === 'https:' && url.hostname === 'gmail.googleapis.com' },
@@ -11,6 +17,8 @@ export const DESTINATIONS = [
     (url.hostname === 'api.github.com' && url.pathname.startsWith('/repos' + RELEASE_REPO_PATH))
     || (url.hostname === 'github.com' && url.pathname.startsWith(RELEASE_REPO_PATH + 'releases/'))
     || url.hostname === 'release-assets.githubusercontent.com' || url.hostname === 'objects.githubusercontent.com') },
+  { service: 'GitHub profile', purpose: 'Reads your public repositories, only when you import them in Profile.', match: url => url.protocol === 'https:' && url.hostname === 'api.github.com' && (/^\/users\/[A-Za-z0-9-]{1,39}(?:\/repos)?$/.test(url.pathname) || /^\/repos\/[A-Za-z0-9-]{1,39}\/[\w.%-]{1,100}\/readme$/.test(url.pathname)) },
+  { service: 'Your portfolio page', purpose: 'Reads the one page you enter in Profile, once, when you import it.', match: url => url.protocol === 'https:' && pageAllowed(url) },
   { service: 'OpenRouter', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'openrouter.ai' },
   { service: 'Groq', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'api.groq.com' },
   { service: 'Google Gemini', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'generativelanguage.googleapis.com' },

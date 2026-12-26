@@ -9,6 +9,7 @@ import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cl
 import { note, settingsChanges, listText } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
 import { validClient } from './oauth-clients.mjs';
+import { validateHubForm, removeHubItem } from './profile/hub.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
 const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
@@ -21,7 +22,19 @@ export function orderSkills(skills,jobSkills=[]) {
 
 export async function automationApi(path,input,engine) {
   const store=engine.store;
-  if(path==='/api/automation/state')return engine.publicState();
+  if(path==='/api/automation/state')return {...engine.publicState(),profileHub:engine.profiles?await engine.profiles.publicState():null};
+  // The profile hub: imports, the merge review, the knowledge base and the structured fields.
+  if(path==='/api/profile/import')return engine.profiles.importFile(input);
+  if(path==='/api/profile/import/resume'){const file=store.read().attachments.find(item=>item.id===input.id);if(!file)throw new AppError('FILE_MISSING','That resume is no longer in your library.');return engine.profiles.importFile({name:file.name,data:file.data});}
+  if(path==='/api/profile/import/github')return engine.profiles.importGitHub(input);
+  if(path==='/api/profile/import/portfolio')return engine.profiles.importPortfolio(input);
+  if(path==='/api/profile/merge')return engine.profiles.applyProposal(input);
+  if(path==='/api/profile/discard')return engine.profiles.discard(input.id);
+  if(path==='/api/profile/sources/remove')return engine.profiles.removeSource(String(input.id||''));
+  if(path==='/api/profile/knowledge/search')return engine.profiles.search(input.query);
+  if(path==='/api/profile/knowledge/rebuild')return engine.profiles.rebuild();
+  if(path==='/api/profile/hub'){await store.update(state=>{const hub=validateHubForm(input,state.profile.hub);state.profile={...state.profile,hub};note(state,'profile','Academics, links and preferences saved.');});return {saved:true};}
+  if(path==='/api/profile/hub/remove'){await store.update(state=>{state.profile=removeHubItem(state.profile,input.kind,String(input.id||''));});return {removed:true};}
   if(path==='/api/profile') {
     const profile={};
     for(const [key,max] of [['name',150],['email',254],['identity',100],['skills',2500],['projects',6000],['interests',2000],['persona',20]]){if(typeof input[key]!=='string'||input[key].length>max)throw new AppError('PROFILE',`Invalid ${key}.`);profile[key]=input[key].trim();}
@@ -29,7 +42,7 @@ export async function automationApi(path,input,engine) {
     if(!address(profile.email))throw new AppError('PROFILE','Enter a valid email address, such as name@example.com.');
     if(!['student','employee','job-seeker'].includes(profile.persona))throw new AppError('PROFILE','Choose whether you are a student, employee or job seeker.');
     if(input.confirmed!==true)throw new AppError('PROFILE','Tick “I checked these facts and approve their use” to save your profile.');
-    profile.confirmed=true;await store.update(state=>{state.profile=profile;});return {saved:true};
+    profile.confirmed=true;await store.update(state=>{state.profile={...profile,hub:state.profile.hub};});return {saved:true};
   }
   if(path==='/api/oauth/config') {
     if(!validClient(input))throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');

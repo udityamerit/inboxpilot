@@ -23,7 +23,7 @@ function renderAutomation() {
   renderScanStatus();if(s.running)watchScan();
   const selectedAccount=$('scan-account').value;$('scan-account').replaceChildren(...(s.accounts.length>1?[new Option('All accounts','all')]:[]));if(!s.accounts.length)$('scan-account').add(new Option('Connect a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=[...$('scan-account').options].some(option=>option.value===selectedAccount)?selectedAccount:$('scan-account').options[0]?.value||'';
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
-  renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();
+  renderAlerts();renderFiltered();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used · encrypted local storage · 8 MB per file`;
 }
@@ -57,6 +57,7 @@ function fillAutomationForms() {
   const s=automationState;
   for(const key of ['name','email','identity','skills','projects','interests','persona'])$('profile-'+key).value=s.profile[key]||'';
   $('profile-confirmed').checked=s.profile.confirmed;
+  window.fillProfileHub?.();
   $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
   $('schedule-portals').value=(s.settings.jobPortals||[]).join(', ');$('schedule-sync').value=s.settings.sync||'live';$('schedule-interval').value=s.settings.intervalMinutes||30;showSyncFields();
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('reminder-minutes').value=s.settings.reminderMinutes;
@@ -72,6 +73,8 @@ function renderAlerts() {
   if(!alerts.length){root.append(make('p','No matching emails yet. Connect Gmail and run your first scan.','empty-note'));return;}
   for(const alert of alerts.slice(0,100)) {
     const card=make('article',undefined,`record ${alert.importance}${alert.read?' is-read':''}`);card.append(make('span',alert.category,'badge'),make('span',alert.importance,'badge'),make('h3',alert.subject),make('p',`${alert.from} · ${dateText(alert.receivedAt)}`,'meta'),make('p',alert.summary));
+    if(alert.match)card.append(make('p',alert.match.text,`fit-line fit-${alert.match.level}`));
+    if(alert.eligibilityCheck)card.append(eligibilityLine(alert.eligibilityCheck));
     if(alert.copies?.length){const names=[...new Set(alert.copies.map(copy=>automationState.accounts.find(account=>account.id===copy.accountId)?.email).filter(Boolean))];card.append(make('p',`The same email also reached ${names.length?names.join(', '):'another inbox'}; it was read once.`,'meta'));}
     for(const match of alert.matches||[])card.append(make('p',`${match.confidence}: ${match.source||'email text'}`,'meta'),make('blockquote',match.excerpt));
     if(alert.genuine){card.append(make('p',alert.genuine.verdict==='likely-scam'?'Likely scam. You asked to read it anyway; do not pay, share documents or reply before you check:':'Check this before you act:','review-warning'));for(const reason of alert.genuine.reasons||[])card.append(make('p',reason,'review-warning'));}
@@ -123,11 +126,15 @@ function renderFiltered() {
 }
 // A list of openings (such as a placement office's) shows each post with its recruiter; posts that fit at least partly are drafted by themselves.
 const FIT_TEXT={strong:'fits your profile',some:'partly fits',none:'does not fit your profile'};
+// Your eligibility for a drive or post, from your academics: met, not met, or what your profile still needs.
+function eligibilityLine(check){const words={eligible:'Eligible','not-eligible':'Not eligible',unknown:'Eligibility unknown'};return make('span',`${words[check.status]}. ${check.summary}`,`eligibility-line eligibility-${check.status}`);}
 function openingsList(alert) {
   const box=make('div',undefined,'openings');box.append(make('p',`${alert.openings.length} openings in this email`,'meta'));
   const list=make('ul');
   for(const opening of alert.openings) {
-    const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail} · ${FIT_TEXT[opening.fit]||'fit not judged'}`,'meta'));
+    const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail}${opening.match?'':` · ${FIT_TEXT[opening.fit]||'fit not judged'}`}`,'meta'));
+    if(opening.match)item.append(make('span',opening.match.text,`fit-line fit-${opening.match.level}`));
+    if(opening.eligibilityCheck)item.append(eligibilityLine(opening.eligibilityCheck));
     if(opening.eligibility||opening.deadline)item.append(make('span',[opening.eligibility?` · Eligibility: ${opening.eligibility}`:'',opening.deadline?` · Apply by ${opening.deadline.timeGiven?dateText(opening.deadline.at):new Date(opening.deadline.at).toLocaleDateString()}`:''].join(''),'meta'));
     const drafted=automationState.drafts.some(draft=>draft.alertId===alert.id&&draft.to===opening.recruiterEmail);
     if(drafted)item.append(make('span',' · Draft ready','reviewed-label'));
@@ -147,6 +154,8 @@ function renderDrafts() {
     const card=make('article',undefined,`record ${draft.status}`);card.append(make('span',draft.status,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to}`,'meta'));
     card.append(make('p','Resume: '+draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name||'Missing file').join(', ')));
     if(draft.writer)card.append(make('p',`Written for this job in your style by ${draft.writer}`,'meta'));
+    if(draft.fit)card.append(make('p',draft.fit.text,'fit-line'));
+    if(draft.resumeReason)card.append(make('p',draft.resumeReason,'meta'));
     for(const note of draft.reviewNotes||[])card.append(make('p',note,'review-warning'));
     if(draft.error)card.append(make('p',draft.error,'review-warning'));
     const actions=make('div',undefined,'actions');
@@ -178,7 +187,7 @@ function renderResumes() {
     const actions=make('div',undefined,'actions');
     actions.append(action('Download / review',async()=>{const result=await api('/api/resumes/file',{id:file.id});const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));downloadData(result.name,bytes,result.mimeType);}));
     if(!file.approved)actions.append(action('Approve this resume',async()=>{await api('/api/resumes/approve',{id:file.id,sha256:file.sha256,makeDefault:!automationState.settings.resumeId&&!automationState.attachments.some(item=>item.approved&&item.mimeType!=='application/x-tex')});notify('Resume approved. It can now be attached to applications.');}));
-    actions.append(action('Extract profile',async()=>{notify(`Reading the resume with ${describeModel(selected).text}. This can take a minute or two.`);const result=await api('/api/profile/extract',{id:file.id,model:selected});for(const [key,value]of Object.entries(result.profile))if($('profile-'+key))$('profile-'+key).value=value;$('profile-confirmed').checked=false;notify([`Filled from the resume with ${result.model}.`,...result.notes,'Review every field, then confirm and save.'].join(' '));}));
+    actions.append(action('Import into profile',async()=>{notify('Reading the resume. With your scanning model this can take a minute or two.');window.reviewImport(await api('/api/profile/import/resume',{id:file.id}));}));
     actions.append(action('Remove',async()=>{if(!confirm(`Remove ${file.name} from this computer? This cannot be undone.`))return;await api('/api/resumes/remove',{id:file.id});notify('Resume removed from the local library.');}));card.append(actions);root.append(card);
   }
 }

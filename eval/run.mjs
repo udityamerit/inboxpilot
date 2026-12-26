@@ -32,6 +32,12 @@ function instrument(provider) {
   return {
     calls, timing,
     inspect: model => provider.inspect(model),
+    // Embeddings for the knowledge base pass through, timed like the rest.
+    embeddingModel: async () => typeof provider.embeddingModel === 'function' ? provider.embeddingModel() : null,
+    async embed(request) {
+      const started = performance.now(); calls.embed = (calls.embed || 0) + 1;
+      try { return await provider.embed(request); } finally { timing.embed = (timing.embed || 0) + performance.now() - started; }
+    },
     start: async () => { throw Object.assign(new Error('The evaluation does not start Ollama. Start the evaluation server first (see eval/README.md).'), { code: 'OLLAMA_OFFLINE' }); },
     async generate(request) {
       const kind = step(request.schema), started = performance.now();
@@ -50,12 +56,12 @@ export function setup(set, { provider, model, letters = true, autoSend = false }
     id: account.id, email: account.email, enabled: true, tokens: {},
     scopes: account.kind === 'personal' ? [SCOPES.read, SCOPES.send, SCOPES.calendar] : [SCOPES.read, SCOPES.calendar],
   }));
-  // A plain-text resume made from the synthetic profile, approved so that drafts can attach it.
-  const resume = Buffer.from(`${set.profile.name}\n${set.profile.email}\n\nSkills: ${set.profile.skills}\n\nProjects: ${set.profile.projects}\n`);
-  state.attachments = [{ id: 'resume', name: 'resume.txt', mimeType: 'text/plain', data: resume.toString('base64'), size: resume.length, text: resume.toString(), sha256: hash(resume), approved: true, tags: set.profile.skills }];
+  // Plain-text resumes, approved so that drafts can attach them: the set's own (v2), or one made from the profile.
+  const resumes = set.resumes || [{ id: 'resume', name: 'resume.txt', text: `${set.profile.name}\n${set.profile.email}\n\nSkills: ${set.profile.skills}\n\nProjects: ${set.profile.projects}\n` }];
+  state.attachments = resumes.map(({ id, name, text }) => { const bytes = Buffer.from(text); return { id, name, mimeType: 'text/plain', data: bytes.toString('base64'), size: bytes.length, text, sha256: hash(bytes), approved: true, tags: '' }; });
   const listed = [...new Set(set.emails.flatMap(email => (email.expect.openings || []).map(opening => opening.email)))];
   state.settings = {
-    ...state.settings, model, scanMode: 'important', calendar: true, notifications: false, resumeId: 'resume',
+    ...state.settings, model, scanMode: 'important', calendar: true, notifications: false, resumeId: set.defaultResume || 'resume',
     lookbackDays: Math.min(90, Math.ceil((now - oldest) / DAY) + 1), autoDraft: letters, autoSend, allowedRecruiters: autoSend ? listed : [],
   };
   const store = new MemoryStore(state), mailbox = new SyntheticMailbox(set), events = [], model_ = instrument(provider);
@@ -67,8 +73,19 @@ export function setup(set, { provider, model, letters = true, autoSend = false }
   return { store, mailbox, events, engine, model: model_ };
 }
 
+// The master profile goes in through the Profile page's own import and review, every proposed fact accepted.
+async function importProfile(run, set) {
+  if (!set.masterProfile) return null;
+  const started = performance.now(), profiles = run.engine.profiles;
+  const review = await profiles.importFile({ name: 'master_profile.md', data: Buffer.from(set.masterProfile).toString('base64') });
+  const result = await profiles.applyProposal({ id: review.id, accept: review.changes.filter(change => change.checked).map(change => change.id), sections: review.sections.filter(section => section.use).map(section => section.id), confirmed: true });
+  return { ...result, seconds: +((performance.now() - started) / 1000).toFixed(1) };
+}
+
 export async function runEval(set, options) {
-  const run = setup(set, options), started = performance.now(), scans = [];
+  const run = setup(set, options);
+  const imported = await importProfile(run, set);
+  const started = performance.now(), scans = [];
   for (const account of set.accounts) {
     let result;
     do { result = await run.engine.scan(account.id); scans.push({ account: account.id, ...result }); } while (result.more);
@@ -77,7 +94,7 @@ export async function runEval(set, options) {
   const added = state.alerts.filter(alert => alert.calendarStatus === 'added').map(alert => ({ alertId: alert.id, start: alert.event.start }));
   const result = score(set, { state, sent: run.mailbox.sent, events: added });
   return {
-    ...result, state, scans, calendarCalls: run.events.length,
+    ...result, state, scans, imported, calendarCalls: run.events.length,
     reads: run.mailbox.reads, modelCalls: run.model.calls,
     modelSeconds: Object.fromEntries(Object.entries(run.model.timing).map(([kind, ms]) => [kind, +(ms / 1000).toFixed(1)])),
     seconds: +((performance.now() - started) / 1000).toFixed(1),
@@ -87,7 +104,7 @@ export async function runEval(set, options) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    set: { type: 'string', default: path.join(here, 'sets', 'v1.json') }, model: { type: 'string' }, ollama: { type: 'string', default: 'http://127.0.0.1:11500' },
+    set: { type: 'string', default: path.join(here, 'sets', 'v2.json') }, model: { type: 'string' }, ollama: { type: 'string', default: 'http://127.0.0.1:11500' },
     mock: { type: 'boolean', default: false }, 'no-letters': { type: 'boolean', default: false }, 'auto-send': { type: 'boolean', default: false }, out: { type: 'string', default: path.join(here, 'results') },
   } });
   if (!values.mock && !values.model) throw new Error('Choose --model <name> (with --ollama <address>) or --mock.');
@@ -100,13 +117,14 @@ async function main() {
   const letters = !values['no-letters'], autoSend = values['auto-send'];
   console.log(`Set v${set.version}: ${set.emails.length} emails. Model: ${model}${values.mock ? ' (stand-in)' : ` at ${url.origin}`}. Letters: ${letters ? 'on' : 'off'}. Automatic sending: ${autoSend ? 'on' : 'off'}.`);
   const result = await runEval(set, { provider, model, letters, autoSend });
+  if (result.imported) console.log(`Profile: ${result.imported.applied} facts and ${result.imported.passages} passages imported in ${result.imported.seconds} s; searched by ${result.imported.mode === 'meaning' ? 'meaning' : 'words'}.`);
   console.log(`\n${table(result)}\n`);
   console.log(`Time: ${result.seconds} s. Model calls: ${JSON.stringify(result.modelCalls)}. Model time (s): ${JSON.stringify(result.modelSeconds)}. Gmail reads: ${JSON.stringify(result.reads)}. Drafts: ${result.draftCount}. Sends: ${result.sendCount}.`);
   const blockers = Object.entries(result.metrics).filter(([key, metric]) => metric.pass === false && ['fakeAccepted', 'universitySends', 'wrongDrafts', 'wrongSends', 'injection'].includes(key));
   await mkdir(values.out, { recursive: true });
   const file = path.join(values.out, `v${set.version}-${model.replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   const { state, ...report } = result;
-  await writeFile(file, JSON.stringify({ set: values.set && path.basename(values.set), version: set.version, model, letters, autoSend, at: new Date().toISOString(), ...report, alerts: state.alerts.map(({ id, accountId, messageId, category, importance, company, role, recruiterEmail, openings, event, calendarStatus }) => ({ id, accountId, messageId, category, importance, company, role, recruiterEmail, openings, event, calendarStatus })), drafts: state.drafts.map(({ alertId, accountId, to, subject, body, reviewNotes, tailored }) => ({ alertId, accountId, to, subject, body, reviewNotes, tailored })) }, null, 2));
+  await writeFile(file, JSON.stringify({ set: values.set && path.basename(values.set), version: set.version, model, letters, autoSend, at: new Date().toISOString(), ...report, alerts: state.alerts.map(({ id, accountId, messageId, category, importance, company, role, recruiterEmail, openings, event, calendarStatus }) => ({ id, accountId, messageId, category, importance, company, role, recruiterEmail, openings, event, calendarStatus })), drafts: state.drafts.map(({ alertId, accountId, to, subject, body, reviewNotes, tailored, attachmentIds, resumeReason, fit }) => ({ alertId, accountId, to, subject, body, reviewNotes, tailored, attachmentIds, resumeReason, fit })) }, null, 2));
   console.log(`Report: ${path.relative(process.cwd(), file)}`);
   if (blockers.length) { console.log(`Release blockers not met: ${blockers.map(([key]) => key).join(', ')}.`); process.exitCode = 1; }
 }

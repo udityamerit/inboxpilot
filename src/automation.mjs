@@ -13,6 +13,9 @@ import { chooseResume, identityMatches, readDocument, refreshResumeText } from '
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
 import { learnStyle, writeApplication } from './application-writer.mjs';
+import { ProfileService } from './profile/service.mjs';
+import { hubOf } from './profile/hub.mjs';
+import { eligibilityCriteria, checkEligibility } from './profile/match.mjs';
 
 // Any change to what authorizes unattended sending invalidates drafts prepared under the old rule.
 const ruleHash=(settings,profile)=>hash({template:settings.template,resumeId:settings.resumeId,allowedRecruiters:settings.allowedRecruiters,autoSendTailored:settings.autoSendTailored,signature:settings.signature,profile});
@@ -348,7 +351,7 @@ async function mapLimit(items, limit, fn) {
 
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now()}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   publicState() {
@@ -433,6 +436,8 @@ export class Automation {
       if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile before scanning.');
       if(!state.settings.model)throw new AppError('MODEL_REQUIRED','Choose an Ollama model in Automation settings.');
       if(!isCloudModel(state.settings.model)){const runtime=await this.provider.inspect(state.settings.model); if(!runtime.running)await this.provider.start();}
+      // Passages imported before an embedding model was installed get their vectors now, while the scan goes on.
+      if((state.knowledge||[]).length)this.profiles.rebuild({refresh:false}).catch(()=>{});
       const plans=[],results=[];
       for(const item of work) {
         try{plans.push(await this.collect(item));}
@@ -692,6 +697,8 @@ export class Automation {
       if(labelNote)alert.attachmentNotes.push(labelNote);
       if(grounded.stray.length)alert.attachmentNotes.push(`Other addresses in this email are not part of a post: ${grounded.stray.join(', ')}.`);
     }
+    // Eligibility and fit, from your profile hub and knowledge base. Matching never holds up an email.
+    try{await this.matchAlert(alert,fullText,parts,state);}catch{}
     await this.store.update(data=>{if(!data.accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
     // A change updates the event it changes, and its calendar entry, instead of adding a second one.
     const linked=alert.change&&!alert.genuine?await this.linkChange(id):null;
@@ -703,12 +710,40 @@ export class Automation {
     // Drafts are written only where the email gives a recruiter's address: each post in a list of openings that fits the profile at least partly,
     // or a single job email that asks for applications at an address it names. Low importance means the job does not fit
     // the profile or the email is generic promotion; anything else can still be drafted by hand.
+    const eligible=item=>item.eligibilityCheck?.status!=='not-eligible';
     const jobs=!settings.autoDraft||!recruiters.length||alert.genuine?[]
-      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)).map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
-      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
+      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)&&eligible(opening)).map(opening=>[{...alert,...opening},openingJob(message,parts.find(part=>part.email===opening.recruiterEmail),opening)])
+      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested&&eligible(alert)?[[{...alert,recruiterEmail:recruiters[0]},message]]:[];
+    const ineligible=!settings.autoDraft||!recruiters.length||alert.genuine?[]
+      :alert.openings?alert.openings.filter(opening=>opening.applyByEmail&&['strong','some'].includes(opening.fit)&&!eligible(opening))
+      :recruiters.length===1&&analysis.category==='job'&&alert.importance!=='low'&&applicationRequested&&!eligible(alert)?[alert]:[];
+    if(ineligible.length)await this.store.update(data=>{const current=data.alerts.find(item=>item.id===id);if(current)current.attachmentNotes=[...current.attachmentNotes,...ineligible.map(item=>`No application was drafted for ${[item.role,item.company].filter(Boolean).join(' at ')||'this job'}: ${item.eligibilityCheck.summary}`)];});
     for(const [view,job] of jobs){const write=()=>this.prepareDraft(view,job);if(drafting)drafting.push(write);else await write();}
     if(!existing&&settings.notifications&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.notify('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
     return alert;
+  }
+  // Eligibility for each post (its own criteria, or the email's where the post gives none) and a fit score with its reason.
+  // A list's posts are scored together; a single job email gets one score; any email with criteria gets an eligibility line.
+  async matchAlert(alert,fullText,parts,state) {
+    const profile=state.profile;
+    if(alert.openings?.length) {
+      // Text outside every post (an introduction, a footer) can state criteria for all of them.
+      const shared=parts.reduce((text,part)=>text.replace(part.text,''),fullText);
+      const common=eligibilityCriteria(shared);
+      const fits=await this.profiles.fitMany(alert.openings.map(opening=>({role:opening.role,company:opening.company,skills:opening.skills,label:opening.fit,text:parts.find(part=>part.email===opening.recruiterEmail)?.text||''})),state);
+      alert.openings.forEach((opening,index)=>{
+        const own=eligibilityCriteria(parts.find(part=>part.email===opening.recruiterEmail)?.text||'')||common;
+        const eligibility=checkEligibility(own,profile);
+        if(eligibility)opening.eligibilityCheck=eligibility;
+        opening.match=fits[index];
+      });
+      return;
+    }
+    const eligibility=checkEligibility(eligibilityCriteria(fullText),profile);
+    if(eligibility)alert.eligibilityCheck=eligibility;
+    // A single job email has no fit label of its own: the reading's importance is its judgement (high for a job that
+    // matches your skills and interests, normal for a partial match, low for one that does not fit).
+    if(alert.category==='job'&&(alert.role||alert.skills?.length))alert.match=await this.profiles.fit({role:alert.role,company:alert.company,skills:alert.skills,text:fullText,label:{high:'strong',normal:'some',low:'none'}[alert.importance]||''},state);
   }
   // Reads the sent folder only; keeps a few distinct letters the person wrote as style references.
   async learnStyle(accountId) {
@@ -729,8 +764,11 @@ export class Automation {
   }
   async prepareDraft(alert,message,{manual=false}={}) {
     const state=this.store.read(),settings=state.settings,profile=state.profile;
-    const resume=settings.autoSend?state.attachments.find(file=>file.id===settings.resumeId&&file.approved):chooseResume(state.attachments,alert.skills,settings.resumeId),recipient=address(alert.recruiterEmail);
+    const recipient=address(alert.recruiterEmail);
     if(!recipient&&!manual)return null;
+    // Automatic sending attaches your default resume; a draft for review gets the approved resume closest to the job.
+    const choice=settings.autoSend?{file:state.attachments.find(file=>file.id===settings.resumeId&&file.approved)||null,reason:''}:await this.profiles.chooseResume(state.attachments,{role:alert.role,company:alert.company,skills:alert.skills,text:message.text},settings.resumeId).catch(()=>({file:chooseResume(state.attachments,alert.skills,settings.resumeId),reason:''}));
+    const resume=choice.file;
     // Emails that failed processing are stored without company or role, so both may be missing.
     const company=String(alert.company||''),role=String(alert.role||'');
     const sender=sendingAccount(state.accounts,alert.accountId),sameAccount=sender?.id===alert.accountId,canSend=!!sender?.scopes?.includes(SCOPES.send);
@@ -738,22 +776,28 @@ export class Automation {
     const jobKey=account=>hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company&&role?'':message.id}`);
     const key=jobKey(sender?.id||alert.accountId),earlier=jobKey(alert.accountId);
     const existing=state.drafts.find(draft=>draft.jobKey===key||draft.jobKey===earlier);if(existing)return existing;
-    const automatic=!manual&&settings.autoSend&&!!resume&&!!recipient&&settings.allowedRecruiters.includes(recipient)&&profile.confirmed;
+    // Unattended sending also needs the job's fit to reach your minimum, and nothing showing you are not eligible.
+    const minFit=hubOf(profile).preferences.minFit,fitScore=alert.match?.score;
+    const lowFit=Number.isFinite(fitScore)&&fitScore<minFit,notEligible=alert.eligibilityCheck?.status==='not-eligible';
+    const allowed=!manual&&settings.autoSend&&!!resume&&!!recipient&&settings.allowedRecruiters.includes(recipient)&&profile.confirmed;
+    const automatic=allowed&&!lowFit&&!notEligible;
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
     let letter=null,failure='';
     // A letter tailored to this job description, in the person's own style, grounded in their resume.
-    try{letter=await writeApplication({provider:this.modelFor(manual?PRIORITY.ask:PRIORITY.letter),model:settings.model,profile,resumeText:resume?.text||'',job:message,alert,style:state.style,signature:settings.signature});}
+    // The passages of your own work closest to this job, from the knowledge base, cleaned of pay, dates and personal details.
+    const evidence=await this.profiles.evidence(`${role} ${company}\n${message.text}`,state).catch(()=>[]);
+    try{letter=await writeApplication({provider:this.modelFor(manual?PRIORITY.ask:PRIORITY.letter),model:settings.model,profile,resumeText:resume?.text||'',job:message,alert,style:state.style,signature:settings.signature,evidence,neverClaim:hubOf(profile).neverClaim});}
     catch(error){failure=error instanceof AppError?error.message:'The model could not write a tailored letter.';}
     // Unattended sends use either the approved fixed template or, only if separately allowed, a tailored letter that passed every fact check.
     const sendTailored=automatic&&settings.autoSendTailored&&letter&&!letter.notes.length,sendTemplate=automatic&&!settings.autoSendTailored;
     const body=sendTemplate||!letter?template:letter.body;
-    const reviewNotes=[...(letter&&!sendTemplate?letter.notes:[]),...(failure?[`A tailored letter could not be written (${failure}) so this draft uses your approved template.`]:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend?[sender&&accountKind(sender.email)==='personal'?`Reconnect ${sender.email} with Send permission to send this application.`:'Connect your personal Gmail with Send permission to send this application. InboxPilot never sends from a university or work account.']:[])];
+    const reviewNotes=[...(allowed&&lowFit?[`Held for your review: this job's fit is ${fitScore}, below your minimum of ${minFit} for automatic sending (Profile, Preferences).`]:[]),...(allowed&&notEligible?[`Held for your review: ${alert.eligibilityCheck.summary}`]:[]),...(letter&&!sendTemplate?letter.notes:[]),...(failure?[`A tailored letter could not be written (${failure}) so this draft uses your approved template.`]:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend?[sender&&accountKind(sender.email)==='personal'?`Reconnect ${sender.email} with Send permission to send this application.`:'Connect your personal Gmail with Send permission to send this application. InboxPilot never sends from a university or work account.']:[])];
     const subject=(sendTemplate||!letter?`Application for ${role||'the advertised role'} - ${profile.name}`:letter.subject).replace(/[\r\n]/g,' ').slice(0,300);
     const reply=sameAccount&&!!recipient&&recipient===message.replyTo;
-    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,alertId:alert.id,to:recipient||'',subject,body,threadId:reply?message.threadId:'',messageId:reply?message.messageId:'',attachmentIds:resume?[resume.id]:[],status:'review',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,tailored:!!letter&&!sendTemplate,writer:letter?.model||'',approval:null,ruleHash:ruleHash(settings,profile)};
+    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,alertId:alert.id,to:recipient||'',subject,body,threadId:reply?message.threadId:'',messageId:reply?message.messageId:'',attachmentIds:resume?[resume.id]:[],status:'review',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,tailored:!!letter&&!sendTemplate,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),approval:null,ruleHash:ruleHash(settings,profile)};
     await this.store.update(data=>{data.drafts.push(draft);});
     if(sendTemplate||sendTailored)await this.sendDraft(draft.id,approvalHash(draft,state.attachments),true);
-    else if(automatic)await this.notify('Application needs review','A tailored application needs your check before it can be sent. Open InboxPilot to review.');
+    else if(automatic||allowed)await this.notify('Application needs review','A tailored application needs your check before it can be sent. Open InboxPilot to review.');
     return draft;
   }
   async draftForAlert(alertId,recruiterEmail='') {
