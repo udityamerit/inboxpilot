@@ -8,7 +8,7 @@ import { asksByEmail, postFields, postSkills, subjectFields } from './pipeline/s
 import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { ModelQueue, PRIORITY, queuedProvider } from './pipeline/model-queue.mjs';
 import { contentKey } from './pipeline/copies.mjs';
-import { answerQuestion, modelSentence } from './ask.mjs';
+import { answerQuestion, modelSentence, pickLookup } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { isCloudModel } from './cloud.mjs';
@@ -891,8 +891,18 @@ export class Automation {
     if(typeof question!=='string'||!question.trim()||question.length>500)throw new AppError('ASK_QUESTION','Type a question of up to 500 characters.');
     if(conversationId&&(typeof conversationId!=='string'||!/^[\w-]{1,64}$/.test(conversationId)))throw new AppError('ASK_CONVERSATION','That conversation is no longer here.');
     const state=this.store.read(),context={now:this.now(),timeZone:state.settings.timezone};
-    const answer=answerQuestion(state,question.trim(),context);
-    // Only a search reaches the model, and only to write a sentence about the emails code found.
+    const earlier=(state.conversations||[]).find(item=>item.id===conversationId)?.messages.slice(-2)||[];
+    if(earlier[1]?.topic)context.previous={topic:earlier[1].topic,company:earlier[1].company||'',text:earlier[0].text};
+    let answer=answerQuestion(state,question.trim(),context);
+    // A question no pattern places: the model picks the lookup, code answers. A lookup that finds nothing does not hide
+    // emails the search found.
+    if(answer.topic==='search'&&state.settings.model) {
+      try {
+        const topic=await pickLookup(this.modelFor(PRIORITY.ask),state.settings.model,question.trim());
+        if(topic!=='search'){const picked=answerQuestion(state,question.trim(),{...context,topic});if(picked.table?.rows.length||picked.cards?.length||!answer.cards?.length)answer=picked;}
+      } catch{/* The search stands. */}
+    }
+    // The model writes a sentence only about the emails code found, for a search or a summary.
     if(answer.found?.length&&state.settings.model) {
       try{const sentence=await modelSentence(this.modelFor(PRIORITY.ask),state.settings.model,question,answer.found,context.timeZone);if(sentence)answer.text=sentence;}
       catch{/* The code-written sentence stands. */}

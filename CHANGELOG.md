@@ -16,6 +16,10 @@ Speak to Ask, a profile that fills itself from your resume, and messages in plai
 - **Roles that suit you.** InboxPilot reasons over your resume to suggest target roles, and shows which of your skills and projects each one is based on. A role is kept only when at least two of its reasons are really in your resume.
 - **No setup before the first upload.** If you have not chosen a model, InboxPilot uses one that suits your PC and starts Ollama if needed. Without any model it still reads your contact details, links, education and skills.
 
+- **Ask understands questions the way you say them.** "What do I have today?", "Am I free on Monday?" and "Did anyone write back to me?" now reach the right answer. A short follow-up such as "and tomorrow?" goes on from the question before it. When the words alone are not enough, your chosen model picks which of InboxPilot's read-only lookups to use. The rows still come only from your mail.
+- **Your day in one answer.** Ask lists events and deadlines together for a day or a week, and the newest important emails.
+- **Drives you can apply to.** Answers about openings show whether you are eligible, your fit score and, when you ask for the best ones, the best fit first.
+
 ### Changed
 
 - **Messages in plain words.** Every notice, question and error is written for the person who uses InboxPilot, with no address, port, code or other technical detail. Questions such as "Delete this conversation?" open in InboxPilot's own window instead of the browser's pop-up. Windows notifications carry InboxPilot's name and icon.

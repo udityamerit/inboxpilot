@@ -2,8 +2,9 @@
 // shortlists, drives and openings, placement-office mail, replies to your applications), the time it covers ("this week",
 // "tomorrow", "in the next 3 days") in your time zone, and any company it names. Code then builds the table or cards from
 // what InboxPilot has already read, each row linked to its email, so no test, shortlist or opening is ever invented.
-// A question code cannot place becomes a search of your brief; the model may then write a sentence or two about the
-// emails found, and only about those.
+// A question the word patterns cannot place goes to the model, which only picks one of the read-only lookups in ASK_TOOLS;
+// code runs it. A question none of them fits becomes a search of your brief, and the model may then write a sentence or
+// two about the emails found, and only about those.
 import { toUtc } from './pipeline/dates.mjs';
 import { companyKey, sameCompany } from './pipeline/link.mjs';
 import { senderRole } from './pipeline/rules.mjs';
@@ -50,15 +51,30 @@ export function questionRange(text, { now, timeZone }) {
 
 // What a question is about. The first match wins, so "the Acme test deadline" is about deadlines.
 const TOPICS = [
-  ['shortlists', /\b(?:shortlist(?:ed|s)?|selected|selection lists?|final selects?|my name|am i (?:in|on)|names? me|named me|listed me|lists? (?:with|naming) me)\b/],
-  ['deadlines', /\b(?:deadlines?|due|last dates?|apply by|register by|closing|closes|expir\w*)\b/],
-  ['replies', /\b(?:repl(?:y|ied|ies)|responded|heard back|got back|answered|response)\b/],
-  ['placement', /\b(?:placement (?:office|cell|team)|cdc|from (?:the )?placement|university mail|college mail|campus mail)\b/],
+  ['shortlists', /\b(?:clear(?:ed)?|qualif(?:y|ied)|get through|got through|make it|made it) (?:to |in |through |into )?(?:the |my |any |this |that )?(?:[\w&.-]+ ){0,3}(?:rounds?|tests?|assessments?|interviews?|lists?|drives?)\b|\b(?:shortlist(?:ed|s)?|selected|selection lists?|final selects?|my name|am i (?:in|on)|names? me|named me|listed me|lists? (?:with|naming) me)\b/],
+  ['deadlines', /\b(?:deadlines?|due|last (?:dates?|days?) (?:to|for|of)|last dates?|apply by|register by|closing|closes|close (?:today|tomorrow|soon|this)|expir\w*|(?:have|need|supposed) to (?:submit|fill|finish|complete|register|apply)|(?:must|should) i (?:submit|fill|finish|complete|register))\b/],
+  ['replies', /\b(?:repl(?:y|ied|ies)|respond(?:ed)?|he(?:ar|ard) (?:back|from)|(?:get|got|gotten|getting) back|(?:write|wrote|written|writing) back|answered|response)\b/],
+  ['placement', /\b(?:placement (?:office|cell|team)|cdc|from (?:the )?placement|(?:university|college|campus) (?:e?mails?|send|sent|office)|(?:from|by) (?:my |the )?(?:university|college|campus))\b/],
   ['events', /\b(?:tests?|assessments?|exams?|interviews?|ppts?|pre-?placement talks?|talks?|rounds?|events?|schedule[ds]?|calendar|agenda|meetings?|what(?:'s| is) on)\b/],
-  ['drives', /\b(?:drives?|openings?|jobs?|opportunit(?:y|ies)|hiring|internships?|roles?|positions?|vacanc\w*|apply)\b/],
+  ['drives', /\b(?:drives?|openings?|jobs?|opportunit(?:y|ies)|hiring|recruiting|internships?|roles?|positions?|vacanc\w*|apply|eligible|compan(?:y|ies) (?:are |is |that |which )?(?:com(?:e|ing)|came|visit\w*))\b/],
+  ['latest', /\b(?:what(?:'s| is|s) new|anything new|new (?:e?mails?|messages?)|latest|summar(?:y|i[sz]e)|catch me up|important (?:e?mails?|messages?)|(?:did|have) i miss(?:ed)?)\b/],
+  ['agenda', /\b(?:what (?:do|have) i (?:have|got)|(?:do i have|is there|have i got) (?:any ?thing|something)|any ?thing (?:on|for|planned|i (?:have|need) to)|what(?:'s| is|s) (?:happening|coming up|next|planned|there)|coming up|my (?:day|week|plans?)|am i (?:free|busy)|(?:free|busy) (?:on|today|tomorrow|this|next)|what (?:should|must|do) i (?:need to )?do|to ?do)\b/],
 ];
+// The lookups a question can use. They only read what InboxPilot has already stored; none sends or changes anything.
+export const ASK_TOOLS = {
+  events: 'tests, assessments, interviews, talks, rounds: when they are',
+  deadlines: 'last dates to apply, register, fill or submit something',
+  agenda: 'everything planned on a day or in the coming days, whether the person is free, what to do first',
+  shortlists: 'results: whether the person was selected, shortlisted, rejected or cleared a round',
+  drives: 'jobs, internships, campus drives, companies that are hiring, what suits the person, eligibility',
+  placement: 'what the placement office, college or university sent',
+  replies: 'whether recruiters or companies answered applications the person sent',
+  latest: 'a summary of the newest or most important emails',
+  search: 'anything else, such as finding an email about a certain subject, person or document',
+};
 const KIND_WORDS = [['interview', /\binterviews?\b/], ['test', /\b(?:tests?|assessments?|exams?|coding (?:round|challenge))\b/], ['talk', /\b(?:ppts?|pre-?placement talks?|talks?|webinars?)\b/], ['round', /\b(?:rounds?|selection process|group discussions?)\b/]];
-const STOP = new Set('the a an and or of to in on at for from with by is are was were be been my me i you your what which who when where how do did does any have has had there this that these those about tell show list give all new latest please can could would should will'.split(' '));
+const STOP = new Set('the a an and or of to in on at for from with by is are was were be been my me i you your what which who when where how do did does any have has had there this that these those about tell show list give all new latest please can could would should will anything something everything there um uh just now'.split(' '));
+const DAY_WORDS = /^(?:today|tonight|tomorrow|morning|afternoon|evening|night|week|weekend|month|next|coming|day|days|hours?|after|sunday|monday|tuesday|wednesday|thursday|friday|saturday|planned|scheduled|\d+)$/;
 
 // Companies InboxPilot knows from your mail, so "the Acme test" finds Acme.
 function namedCompany(question, alerts) {
@@ -71,10 +87,29 @@ function namedCompany(question, alerts) {
   return best;
 }
 
+// A short question that only changes the day or the company ("and tomorrow?", "what about Acme?") goes on from the one
+// before it. `context.previous` is that question's { topic, text, company }; `context.topic` is a lookup already picked.
 export function readQuestion(text, context, alerts = []) {
-  const q = String(text || '').toLowerCase();
-  const topic = TOPICS.find(([, pattern]) => pattern.test(q))?.[0] || 'search';
-  return { topic, range: questionRange(q, context), kinds: topic === 'events' ? KIND_WORDS.filter(([, pattern]) => pattern.test(q)).map(([kind]) => kind) : [], company: namedCompany(q, alerts) };
+  const q = String(text || '').toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const ask = { topic: context.topic || TOPICS.find(([, pattern]) => pattern.test(q))?.[0] || 'search', range: questionRange(q, context), kinds: [], company: namedCompany(q, alerts), text: q };
+  const { previous } = context, kinds = KIND_WORDS.filter(([, pattern]) => pattern.test(q)).map(([kind]) => kind);
+  if (!context.topic && ask.topic === 'search' && ASK_TOOLS[previous?.topic] && previous.topic !== 'search' && (ask.range || ask.company) && q.split(/\s+/).length <= 8 && /^(?:and|also|then|ok(?:ay)?|what about|how about|what of|on|in|for|only|next|tomorrow|today|this)\b/.test(q)) {
+    const before = String(previous.text || '').toLowerCase();
+    ask.topic = previous.topic; ask.followsUp = true;
+    ask.range ||= questionRange(before, context); ask.company ||= previous.company || '';
+    if (ask.topic === 'events') ask.kinds = KIND_WORDS.filter(([, pattern]) => pattern.test(before)).map(([kind]) => kind);
+  } else if (ask.topic === 'events') ask.kinds = kinds;
+  // "Anything tomorrow?" names a day and nothing else: that is the day's plan.
+  if (!context.topic && ask.topic === 'search' && ask.range && !ask.range.past && !ask.company && !q.split(/[^a-z0-9]+/).some(word => word.length > 2 && !STOP.has(word) && !DAY_WORDS.test(word))) ask.topic = 'agenda';
+  return ask;
+}
+
+// The model picks the lookup for a question the patterns above cannot place. It sees the question and the list of
+// lookups, never your mail, and whatever it answers can only be one of them.
+const PICK_PROMPT = `You choose which lookup answers a question a student or job seeker asks about their own email. The question may be spoken, so ignore filler words and small mistakes. Lookups:\n${Object.entries(ASK_TOOLS).map(([name, about]) => `- ${name}: ${about}`).join('\n')}\nReturn JSON with lookup.`;
+export async function pickLookup(provider, model, question) {
+  const result = await provider.generate({ model, schema: { type: 'object', properties: { lookup: { type: 'string', enum: Object.keys(ASK_TOOLS) } }, required: ['lookup'] }, numCtx: 8192, numPredict: 30, timeoutMs: 30_000, messages: [{ role: 'system', content: PICK_PROMPT }, { role: 'user', content: JSON.stringify({ question: String(question).slice(0, 500) }) }] });
+  try { const { lookup } = JSON.parse(result.text); return Object.hasOwn(ASK_TOOLS, lookup) ? lookup : 'search'; } catch { return 'search'; }
 }
 
 const format = (at, timeZone, withTime = true) => new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', ...(withTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) }).format(new Date(at));
@@ -137,6 +172,29 @@ function deadlines(state, ask, { now, timeZone }) {
   return { text, table: { columns: ['Due', 'What', 'Company', 'Time left'], rows } };
 }
 
+// A day's plan: events and deadlines together, in time order.
+function agenda(state, ask, context) {
+  const { now, timeZone } = context, range = ask.range || { from: now, to: now + 7 * DAY, label: 'in the next 7 days' };
+  const plan = { ...ask, range, kinds: [] };
+  const happening = events(state, plan, context).table.rows.filter(row => !row.struck && !row.notYours), due = deadlines(state, plan, context).table.rows;
+  const rows = [...happening.map(row => ({ ...row, cells: [row.cells[0], row.cells[1], row.cells[2], row.cells[3]] })), ...due.map(row => ({ ...row, cells: [row.cells[0], `Deadline: ${row.cells[1]}`, row.cells[2], row.at < now ? 'Passed' : `${row.cells[3]} left`] }))].sort((a, b) => a.at - b.at);
+  const counts = [happening.length && plural(happening.length, ['event', 'events']), due.length && plural(due.length, ['deadline', 'deadlines'])].filter(Boolean).join(' and ');
+  const next = rows.find(row => row.at >= now);
+  const text = rows.length ? `${counts} ${range.label}.${next ? ` First: ${next.cells[1]}, ${next.cells[0]}.` : ''}` : `Your emails mention no event or deadline ${range.label}.${lastCheckText(state, timeZone)}`;
+  return { text, table: { columns: ['When', 'What', 'Company', 'Status'], rows } };
+}
+
+// The newest emails on your brief, the most important first within each day.
+function latest(state, ask, { now, timeZone }) {
+  const range = ask.range || { from: now - 3 * DAY, to: now + DAY, label: 'in the last 3 days' }, weight = { high: 0, normal: 1, low: 2 };
+  const day = alert => format(alert.receivedAt, timeZone, false);
+  const mail = state.alerts.filter(alert => usable(alert) && received(alert, range) && ofCompany(ask.company, alert.company)).sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt));
+  const days = [...new Set(mail.map(day))], shown = [...mail].sort((a, b) => days.indexOf(day(a)) - days.indexOf(day(b)) || (weight[a.importance] ?? 1) - (weight[b.importance] ?? 1)).slice(0, 8);
+  const high = mail.filter(alert => alert.importance === 'high').length;
+  const text = mail.length ? `${plural(mail.length, ['email', 'emails'])} on your brief ${range.label}${high ? `, ${high} of high importance` : ''}.${mail.length > shown.length ? ` Here are ${shown.length} of them.` : ''}` : `Nothing new on your brief ${range.label}.${lastCheckText(state, timeZone)}`;
+  return { text, cards: shown.map(alert => ({ title: alert.subject, lines: [alert.summary || '', `From ${alert.from} · ${format(alert.receivedAt, timeZone)}`].filter(Boolean), ...sourceOf(alert) })), ...(/\bsummar|catch me up/.test(ask.text) ? { found: shown } : {}) };
+}
+
 function received(alert, range) { const at = +new Date(alert.receivedAt); return at >= range.from && at < range.to; }
 
 function shortlists(state, ask, { now, timeZone }) {
@@ -155,18 +213,24 @@ function shortlists(state, ask, { now, timeZone }) {
 
 function drives(state, ask, { now, timeZone }) {
   const range = ask.range || { from: now - 7 * DAY, to: now + DAY, label: 'in the last 7 days' };
-  const rows = [];
+  const onlyEligible = /\beligible\b/.test(ask.text) && !/\bnot eligible\b/.test(ask.text), best = /\b(?:best|top|suits?|suitable|match(?:es|ing)?|fits?|right for me|for me)\b/.test(ask.text);
+  const rows = []; let left = 0;
   for (const alert of state.alerts.filter(alert => usable(alert) && received(alert, range))) {
-    const posts = alert.openings?.length ? alert.openings : alert.category === 'job' && (alert.company || alert.role) ? [{ company: alert.company, role: alert.role, fit: alert.importance === 'high' ? 'strong' : alert.importance === 'low' ? 'weak' : '', deadline: alert.deadline }] : [];
+    const posts = alert.openings?.length ? alert.openings : alert.category === 'job' && (alert.company || alert.role) ? [{ company: alert.company, role: alert.role, fit: alert.importance === 'high' ? 'strong' : alert.importance === 'low' ? 'weak' : '', deadline: alert.deadline, match: alert.match, eligibilityCheck: alert.eligibilityCheck }] : [];
     for (const post of posts) {
       if (!ofCompany(ask.company, post.company, alert.company)) continue;
-      rows.push({ at: +new Date(alert.receivedAt), cells: [post.company || alert.company || '', post.role || '', post.fit ? `${post.fit[0].toUpperCase()}${post.fit.slice(1)}` : 'Not judged', post.deadline?.at ? format(post.deadline.at, timeZone, post.deadline.timeGiven !== false) : ''], ...sourceOf(alert) });
+      const can = post.eligibilityCheck?.status || alert.eligibilityCheck?.status || '', score = Number.isFinite(post.match?.score) ? post.match.score : null;
+      if (onlyEligible && can === 'not-eligible') { left++; continue; }
+      rows.push({ at: +new Date(alert.receivedAt), score: score ?? { strong: 80, some: 50, weak: 20 }[post.fit] ?? 0, strong: post.fit === 'strong', can, cells: [post.company || alert.company || '', post.role || '', `${post.fit ? `${post.fit[0].toUpperCase()}${post.fit.slice(1)}` : 'Not judged'}${score === null ? '' : ` (${score})`}`, { eligible: 'Yes', 'not-eligible': 'No' }[can] || 'Not known', post.deadline?.at ? format(post.deadline.at, timeZone, post.deadline.timeGiven !== false) : ''], ...sourceOf(alert) });
     }
   }
-  rows.sort((a, b) => b.at - a.at);
-  const strong = rows.filter(row => row.cells[2] === 'Strong').length;
-  const text = rows.length ? `${plural(rows.length, ['opening', 'openings'])} ${range.label}${strong ? `, ${strong} a strong fit for your profile` : ''}.` : `No openings found ${range.label}.${lastCheckText(state, timeZone)}`;
-  return { text, table: { columns: ['Company', 'Role', 'Fit', 'Apply by'], rows } };
+  rows.sort((a, b) => (best ? b.score - a.score : 0) || b.at - a.at);
+  const strong = rows.filter(row => row.strong).length, sure = rows.filter(row => row.can === 'eligible').length;
+  const others = left ? ` ${plural(left, ['other', 'others'])} asked for something your profile does not meet.` : '';
+  const text = !rows.length ? `No openings${onlyEligible && left ? ' you are eligible for' : ''} found ${range.label}.${others || lastCheckText(state, timeZone)}`
+    : onlyEligible ? `You are eligible for ${sure} of ${plural(rows.length + left, ['opening', 'openings'])} ${range.label}.${rows.length > sure ? ` ${rows.length - sure} did not say enough to be sure.` : ''}${others}`
+      : `${plural(rows.length, ['opening', 'openings'])} ${range.label}${strong ? `, ${strong} a strong fit for your profile` : ''}.`;
+  return { text, table: { columns: ['Company', 'Role', 'Fit', 'Eligible', 'Apply by'], rows } };
 }
 
 function placement(state, ask, { now, timeZone }) {
@@ -203,7 +267,7 @@ function search(state, ask, question, { timeZone }) {
 // of their source email.
 export function answerQuestion(state, question, context) {
   const ask = readQuestion(question, context, state.alerts);
-  const build = { events, deadlines, shortlists, drives, placement, replies }[ask.topic];
+  const build = { events, deadlines, agenda, shortlists, drives, placement, replies, latest }[ask.topic];
   const answer = build ? build(state, ask, context) : search(state, ask, question, context);
   return { topic: ask.topic, ...answer, ...(ask.company ? { company: ask.company } : {}) };
 }

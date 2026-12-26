@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { questionRange, readQuestion, answerQuestion, modelSentence } from '../src/ask.mjs';
+import { questionRange, readQuestion, answerQuestion, modelSentence, pickLookup, ASK_TOOLS } from '../src/ask.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { Automation } from '../src/automation.mjs';
 import { createApp } from '../src/server.mjs';
@@ -129,4 +129,78 @@ test('the server routes Ask and Filtered requests to the assistant', async t => 
   const filtered = await (await fetch(base + '/api/filtered/read', { method: 'POST', headers, body: JSON.stringify({ id: 'gone' }) })).json();
   assert.equal(filtered.error.code, 'FILTERED_MISSING', 'reaches the assistant instead of "page does not exist"');
   assert.equal((await fetch(base + '/ask-ui.js')).status, 200);
+});
+
+test('questions the way people say them reach the right lookup', () => {
+  const alerts = [alert('a', { company: 'Contoso' }), alert('b', { company: 'Fabrikam' })];
+  for (const [topic, questions] of Object.entries({
+    agenda: ['Is there anything tomorrow morning?', 'What\u2019s happening this week?', 'What do I have today?', 'Am I free on Monday?', 'What should I do first today?', 'and tomorrow?'],
+    events: ['um when is my next interview', 'What time is the Contoso test?'],
+    deadlines: ['What do I need to submit in the next two days?', 'Which forms are closing soon?', 'Anything I have to finish by tomorrow?'],
+    shortlists: ['Did I clear the Fabrikam round?', 'Is my name in the Contoso list?'],
+    replies: ['Did anyone write back to me?', 'Has Contoso got back to me?', 'Did any recruiter reply to my applications in the last 7 days?'],
+    drives: ['Which companies came for placement this month?', 'Which drives am I eligible for?'],
+    placement: ['What did my college send yesterday?', 'Any mail from the placement cell?'],
+    latest: ['What is new today?', 'Summarise my important emails'],
+    search: ['Find the email about the hostel fee'],
+  })) for (const question of questions) assert.equal(readQuestion(question, context, alerts).topic, topic, question);
+});
+
+test('a short question goes on from the one before it', () => {
+  const alerts = [alert('a', { company: 'Contoso' })], previous = { topic: 'events', text: 'any interviews this week', company: '' };
+  const next = readQuestion('and tomorrow?', { ...context, previous }, alerts);
+  assert.deepEqual([next.topic, next.range.label, next.kinds], ['events', 'tomorrow', ['interview']]);
+  const company = readQuestion('what about Contoso?', { ...context, previous }, alerts);
+  assert.deepEqual([company.topic, company.range.label, company.company], ['events', 'this week', 'Contoso']);
+  assert.equal(readQuestion('What about the hackathon prize?', { ...context, previous }, alerts).topic, 'search', 'a new subject is a new question');
+});
+
+test('a day\u2019s plan: events and deadlines in time order, without cancelled ones or ones that are not yours', () => {
+  const state = stateWith([
+    alert('d1', { company: 'Zeta', subject: 'Zeta drive', deadline: { at: at('2026-12-06T12:30:00Z'), timeGiven: true } }),
+    alert('t1', { company: 'Acme', event: event('2026-12-06T08:30:00Z') }),
+    alert('c1', { company: 'Orbit', event: event('2026-12-06T09:30:00Z', { status: 'cancelled' }) }),
+    alert('n1', { company: 'Nova', notListed: true, event: event('2026-12-06T10:30:00Z') }),
+  ]);
+  const answer = answerQuestion(state, 'What do I have today?', context);
+  assert.deepEqual(answer.table.rows.map(row => row.alertId), ['t1', 'd1']);
+  assert.equal(answer.text, '1 event and 1 deadline today. First: Test: Acme, Sun 6 Dec, 14:00.');
+  assert.match(answer.table.rows[1].cells[1], /^Deadline: Zeta drive/); assert.match(answer.table.rows[1].cells[3], / left$/);
+  assert.match(answerQuestion(state, 'Am I free on Wednesday?', context).text, /^Your emails mention no event or deadline on Wednesday\. Last check:/, 'never claims you are free');
+});
+
+test('drives you are eligible for: those that rule you out are left out and counted, unknown ones say so', () => {
+  const job = (id, status, score) => alert(id, { company: id, role: 'Engineer', category: 'job', importance: 'high', match: { score }, ...(status ? { eligibilityCheck: { status } } : {}) });
+  const state = stateWith([job('Acme', 'eligible', 71), job('Zeta', 'not-eligible', 90), job('Nova', '', 88)]);
+  const answer = answerQuestion(state, 'Which drives am I eligible for?', context);
+  assert.deepEqual(answer.table.rows.map(row => [row.cells[0], row.cells[3]]).sort(), [['Acme', 'Yes'], ['Nova', 'Not known']]);
+  assert.equal(answer.text, 'You are eligible for 1 of 3 openings in the last 7 days. 1 did not say enough to be sure. 1 other asked for something your profile does not meet.');
+  const best = answerQuestion(state, 'What is the best job for me?', context).table.rows;
+  assert.deepEqual(best.map(row => row.cells[2]), ['Strong (90)', 'Strong (88)', 'Strong (71)']);
+});
+
+test('the newest emails, important ones first, and a summary only when asked', () => {
+  const state = stateWith([alert('l1', { importance: 'low' }), alert('h1', { importance: 'high' }), alert('old', { receivedAt: at('2026-11-01T06:00:00Z') })]);
+  const answer = answerQuestion(state, 'Anything new?', context);
+  assert.deepEqual(answer.cards.map(card => card.alertId), ['h1', 'l1']); assert.equal(answer.found, undefined);
+  assert.equal(answer.text, '2 emails on your brief in the last 3 days, 1 of high importance.');
+  assert.equal(answerQuestion(state, 'Summarise my important emails', context).found.length, 2);
+});
+
+test('the model only picks a lookup, sees no mail, and its choice never hides what the search found', async () => {
+  const state = stateWith([alert('t1', { company: 'Acme', event: event('2026-12-08T08:30:00Z') }), alert('h1', { subject: 'Hostel fee receipt', summary: 'The hostel fee is paid.' })]);
+  state.settings.model = 'custom:local';
+  const asked = []; let lookup = 'agenda';
+  const provider = { generate: async request => { asked.push(request); return { text: JSON.stringify(request.schema.properties.lookup ? { lookup } : { answer: '' }) }; } };
+  const engine = new Automation({ store: new MemoryStore(state), google: {}, mail: {}, provider, now: () => now });
+  const planned = await engine.ask('', 'What ought I prepare for?');
+  assert.equal(planned.answer.topic, 'agenda'); assert.deepEqual(planned.answer.table.rows.map(row => row.alertId), ['t1']);
+  assert.equal(asked.length, 1); assert.doesNotMatch(JSON.stringify(asked[0].messages), /Acme|Hostel fee receipt/);
+  assert.deepEqual(asked[0].schema.properties.lookup.enum, Object.keys(ASK_TOOLS));
+  lookup = 'replies';
+  assert.deepEqual((await engine.ask('', 'hostel fee?')).answer.cards.map(card => card.alertId), ['h1'], 'the search stands');
+  asked.length = 0; await engine.ask('', 'tests this week'); assert.equal(asked.length, 0, 'a question code can place needs no model');
+  const followed = await engine.ask(planned.conversationId, 'and next week?');
+  assert.deepEqual([followed.answer.topic, followed.answer.table.rows.length], ['agenda', 1]);
+  assert.equal(await pickLookup({ generate: async () => ({ text: '{"lookup":"send_mail"}' }) }, 'm', 'q'), 'search', 'nothing outside the list');
 });
