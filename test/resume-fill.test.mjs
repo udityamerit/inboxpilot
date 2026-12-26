@@ -5,8 +5,10 @@ import { AppError } from '../src/errors.mjs';
 import { hubOf } from '../src/profile/hub.mjs';
 import { ProfileService } from '../src/profile/service.mjs';
 import { phoneFrom, portfolioFrom, resumeFacts } from '../src/profile/importers.mjs';
-import { resumeFacts as readByCode } from '../src/profile-extract.mjs';
-import { completeness } from '../src/profile/hub.mjs';
+import { resumeFacts as readByCode, sourceIndex } from '../src/profile-extract.mjs';
+import { completeness, skillList } from '../src/profile/hub.mjs';
+import { skillCoverage } from '../src/profile/match.mjs';
+import { splitTop } from '../src/profile/markdown.mjs';
 import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib';
 import { isRole, jobTypesFor, rolesFromSkills, suggestRoles, tidyRole } from '../src/profile/roles.mjs';
 
@@ -173,4 +175,18 @@ test('an email behind a link is found, and only what is missing is named as miss
   assert.equal(store.read().profile.email, 'asha.verma.synthetic@gmail.com');
   const label = profile => completeness({ ...initialState().profile, ...profile }).items[0].label;
   assert.deepEqual([label({ name: 'Asha' }), label({ email: 'a@example.com' }), label({})], ['Email address', 'Your name', 'Name and email']);
+});
+
+test('a skill with a list in brackets stays one skill, and matches a job that asks for a name in its brackets', () => {
+  const profile = { ...initialState().profile, skills: 'Python, Structured Query Language (SQL), Generative AI (LLMs, RAG), Data Structures and Algorithms, Excel (basic)' };
+  assert.deepEqual(skillList(profile), ['Python', 'Structured Query Language (SQL)', 'Generative AI (LLMs, RAG)', 'Data Structures and Algorithms', 'Excel (basic)']);
+  const { matched, missing } = skillCoverage(['SQL', 'RAG', 'LLM', 'Generative AI', 'Visual Basic', 'Go'], profile);
+  assert.deepEqual([matched, missing], [['SQL', 'RAG', 'LLM', 'Generative AI'], ['Visual Basic', 'Go']]);
+  assert.deepEqual(splitTop('Python (basic, SQL, Java').map(item => item.trim()), ['Python (basic', 'SQL', 'Java'], 'a bracket that is never closed does not swallow the rest');
+  assert.deepEqual(rolesFromSkills(['Generative AI (LLMs, RAG)', 'LangChain', 'FAISS'])[0].because, ['Generative AI (LLMs, RAG)', 'LangChain', 'FAISS']);
+});
+
+test('a name the model misspells while copying gets the spelling in the resume', () => {
+  const { spelled } = sourceIndex('Detects leaf disease with a PyTorch model. Fine-tuned Scikit-learn and Node.js services.');
+  assert.equal(spelled('A Py.Torch model, fine-tuned with Scikit-learn and Node.js for a real-time demo.'), 'A PyTorch model, fine-tuned with Scikit-learn and Node.js for a real-time demo.');
 });

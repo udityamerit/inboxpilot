@@ -1,5 +1,6 @@
 import { AppError } from '../errors.mjs';
 import { hash } from '../mail.mjs';
+import { splitTop } from './markdown.mjs';
 
 // The profile hub: the structured part of your profile, next to the six text fields the rest of InboxPilot has always
 // used (name, email, IDs, skills, projects and experience, interests). Imports propose facts; you accept or reject each
@@ -43,9 +44,12 @@ export function hubOf(profile = {}) {
   };
 }
 
+// The skills field as names; "Generative AI (LLMs, RAG)" is one of them.
+export const skillNames = profile => splitTop(profile?.skills).map(item => item.trim()).filter(Boolean);
+
 // Your skills as a list: the verified skills field, then the stacks of your projects and the tools of your experience.
 export function skillList(profile, { evidence = true } = {}) {
-  const hub = hubOf(profile), own = String(profile?.skills || '').split(/[,\n;]/).map(item => item.trim()).filter(Boolean);
+  const hub = hubOf(profile), own = skillNames(profile);
   const all = evidence ? [...own, ...hub.projects.flatMap(item => item.stack), ...hub.experience.flatMap(item => item.tools)] : own;
   const never = new Set(hub.neverClaim.map(item => item.toLowerCase()));
   const seen = new Set();

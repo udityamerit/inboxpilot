@@ -1,5 +1,4 @@
 import { sourceIndex } from '../profile-extract.mjs';
-import { skillList } from './hub.mjs';
 
 // Target roles worked out from a resume. The model reasons from what the resume proves to the jobs it suits; code keeps
 // a role only when it is a real job title and at least two of the reasons given for it are in the resume. When no model
@@ -107,7 +106,7 @@ export async function suggestRoles({ provider, model, facts, signal }) {
     } catch (error) { if (signal?.aborted) throw error; }
   }
   // Too few from the model: code adds what the skills and the work itself show.
-  if (suggested.length < 4) suggested = [...suggested, ...rolesFromSkills(skillList({ skills: facts.skills.map(skill => skill.name.replace(/\s*[,;]\s*/g, ' ')).join(', ') }), work)];
+  if (suggested.length < 4) suggested = [...suggested, ...rolesFromSkills(facts.skills.map(skill => skill.name), work)];
   const seen = new Set(), roles = [];
   for (const role of [...stated, ...suggested]) { const id = key(role.title); if (!id || seen.has(id)) continue; seen.add(id); roles.push(role); }
   return { roles: roles.slice(0, Math.max(MAX_ROLES, stated.length)), industries };

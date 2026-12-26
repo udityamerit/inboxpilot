@@ -9,7 +9,7 @@ import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cl
 import { note, settingsChanges, listText } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
 import { validClient } from './oauth-clients.mjs';
-import { validateHubForm, removeHubItem } from './profile/hub.mjs';
+import { validateHubForm, removeHubItem, skillNames } from './profile/hub.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
 const skillWords=value=>` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g,' ').trim().split(' ').map(word=>word.length>3&&word.endsWith('s')?word.slice(0,-1):word).join(' ')} `;
@@ -127,7 +127,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/resumes/suggest') {
     const state=store.read(),file=state.attachments.find(file=>file.id===input.resumeId),alert=state.alerts.find(alert=>alert.id===input.alertId);
     if(!file?.approved||!alert||!state.profile.confirmed)throw new AppError('RESUME_SUGGESTION','Choose an approved resume and a job after confirming your profile.');
-    const skills=state.profile.skills.split(/[,\n]/).map(value=>value.trim()).filter(Boolean);
+    const skills=skillNames(state.profile);
     const ordered=orderSkills(skills,alert.skills);
     const suggestion={id:randomUUID(),resumeId:file.id,sourceHash:file.sha256,alertId:alert.id,profileHash:hash(state.profile),skills:ordered,projects:state.profile.projects,explanation:alert.resumeSuggestions.length?alert.resumeSuggestions:['Highlight the verified skills matching this job. No improvement in hiring odds is guaranteed.'],status:'pending',createdAt:new Date().toISOString()};
     await store.update(data=>data.suggestions.push(suggestion));return suggestion;

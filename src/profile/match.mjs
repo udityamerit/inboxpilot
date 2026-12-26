@@ -1,4 +1,5 @@
 import { hubOf, skillList } from './hub.mjs';
+import { splitTop } from './markdown.mjs';
 
 // Matching: eligibility is plain code (cut-offs against your academics); fit combines the model's judgement of the post
 // with code's measures (skills covered, closeness to your own work, target roles) and names the projects closest to the
@@ -135,10 +136,12 @@ const contains = (text, phrase) => phrase.length >= 2 && new RegExp(`(^|[^a-z0-9
 export function skillCoverage(jobSkills, profile) {
   const own = skillList(profile), ownSet = new Set(own.map(canonical)), never = new Set(hubOf(profile).neverClaim.map(canonical));
   const ownText = ` ${[...ownSet].join(' | ')} `;
+  // "Structured Query Language (SQL)" and "Generative AI (LLMs, RAG)" name the skills in their brackets too.
+  const inBrackets = new Set(own.flatMap(skill => [...skill.matchAll(/\(([^()]*)\)/g)].flatMap(match => splitTop(match[1]))).map(canonical).filter(Boolean));
   const matched = [], missing = [];
   for (const raw of (jobSkills || []).map(item => String(item || '').trim()).filter(item => item && item.length <= 60 && !SOFT.test(item))) {
     const options = raw.split(/\s+or\s+|\//i).map(item => item.trim()).filter(Boolean);
-    const hit = options.find(option => { const key = canonical(option); return !never.has(key) && (ownSet.has(key) || (key.length >= 3 && contains(ownText, key)) || [...ownSet].some(skill => skill.length >= 3 && contains(` ${key} `, skill))); });
+    const hit = options.find(option => { const key = canonical(option); return !never.has(key) && (ownSet.has(key) || inBrackets.has(key) || (key.length >= 3 && contains(ownText, key)) || [...ownSet].some(skill => skill.length >= 3 && contains(` ${key} `, skill))); });
     (hit ? matched : missing).push(hit || raw);
   }
   const total = matched.length + missing.length;

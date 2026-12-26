@@ -1,4 +1,5 @@
 import { AppError } from './errors.mjs';
+import { splitTop } from './profile/markdown.mjs';
 
 // Resume → profile form. The model proposes; this module keeps only what the resume actually says.
 const MAX_INPUT = 12000;
@@ -26,19 +27,14 @@ export function sourceIndex(resume) {
     if (!terms.length) return false;
     return terms.filter(word => words.has(word) || (word.length >= 5 && stems.has(word.slice(0, 5)))).length / terms.length >= ratio;
   };
-  return { appears, grounded };
+  // A small model can misspell a name while copying it ("Py.Torch"); the resume's own spelling is kept instead.
+  const bare = word => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), own = resume.toLowerCase();
+  const written = new Map((resume.match(/[\p{L}\p{N}]+(?:[._/-][\p{L}\p{N}]+)*/gu) || []).map(word => [bare(word), word]));
+  const spelled = sentence => sentence.replace(/[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)+/gu, word => own.includes(word.toLowerCase()) ? word : written.get(bare(word)) || word);
+  return { appears, grounded, spelled };
 }
 
-// Split "a, b (c, d), e" on top-level commas only.
-function splitList(value) {
-  const items = []; let depth = 0, current = '';
-  for (const char of value) {
-    if (char === '(' || char === '[') depth++;
-    if ((char === ')' || char === ']') && depth) depth--;
-    if ((char === ',' || char === ';') && !depth) { items.push(current); current = ''; } else current += char;
-  }
-  return [...items, current].map(text).filter(Boolean);
-}
+const splitList = value => splitTop(value).map(text).filter(Boolean);
 
 // A group's name in a skills section: "Languages:", or one with a comma of its own, "AI, ML & Data Science:".
 const GROUP = /^(?:[^:,]{2,40}|[A-Z][^:()]{1,50}):\s*/;
@@ -95,7 +91,7 @@ const fit = (items, separator, limit) => items.reduce((kept, item) => { const ne
 export async function extractProfile({ provider, model, resume, signal }) {
   const source = cleanResumeText(resume);
   if (!source) throw new AppError('PROFILE_PARSE', 'This file has no text InboxPilot can read. If it is a scan or a picture, export your resume as a PDF from Word, Google Docs or Overleaf and upload that.');
-  const facts = resumeFacts(source), { appears, grounded } = sourceIndex(source);
+  const facts = resumeFacts(source), { appears, grounded, spelled } = sourceIndex(source);
   const result = await provider.generate({
     model, schema, signal, numCtx: 8192, numPredict: 3000, timeoutMs: 300_000,
     messages: [{ role: 'system', content: instructions }, { role: 'user', content: source.slice(0, MAX_INPUT) }],
@@ -121,14 +117,14 @@ export async function extractProfile({ provider, model, resume, signal }) {
 
   const lines = [], structured = { experience: [], projects: [] };
   for (const job of list(draft.experience)) {
-    const role = text(job?.role), organization = text(job?.organization), dates = text(job?.dates), summary = text(job?.summary);
+    const role = text(job?.role), organization = text(job?.organization), dates = text(job?.dates), summary = spelled(text(job?.summary));
     if (!(role && appears(role)) && !(organization && appears(organization))) { removed++; continue; }
     const head = [role, organization].filter(part => part && appears(part)).join(' – ') + (dates && appears(dates) ? ` (${dates})` : '');
     lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);
     structured.experience.push({ role: role && appears(role) ? role : '', organization: organization && appears(organization) ? organization : '', dates: dates && appears(dates) ? dates : '', summary: summary && grounded(summary) ? summary : '' });
   }
   for (const project of list(draft.projects)) {
-    const title = text(project?.name), role = text(project?.role), summary = text(project?.summary);
+    const title = text(project?.name), role = text(project?.role), summary = spelled(text(project?.summary));
     if (!title || !appears(title)) { removed++; continue; }
     const head = title + (role && appears(role) ? ` (${role})` : '');
     lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);

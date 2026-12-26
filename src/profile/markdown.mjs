@@ -65,14 +65,21 @@ export function plainText(text) {
   return String(text || '').split('\n').map(plainLine).filter((line, index, list) => line.trim() || (index > 0 && list[index - 1].trim())).join('\n').trim();
 }
 
-// Splits "a, b (c, d), e" on top-level commas and semicolons only.
-export function splitList(value) {
+// Splits "a, b (c, d), e" at commas, semicolons and line ends, but not inside brackets. A bracket that is never closed
+// does not swallow the rest: then every comma counts.
+export function splitTop(value) {
   const items = []; let depth = 0, current = '';
   for (const char of String(value || '')) {
     if (char === '(' || char === '[') depth++;
     if ((char === ')' || char === ']') && depth) depth--;
-    if ((char === ',' || char === ';') && !depth) { items.push(current); current = ''; } else current += char;
+    if (char === '\n' || ((char === ',' || char === ';') && !depth)) { items.push(...(depth ? current.split(/[,;]/) : [current])); current = ''; depth = 0; } else current += char;
   }
+  return [...items, ...(depth ? current.split(/[,;]/) : [current])];
+}
+
+// The items of a written list, where "B and C" at its end are two items.
+export function splitList(value) {
+  const items = splitTop(value), current = items.pop();
   // A list that ends "…, B and C" has C as an item of its own (outside brackets).
   const last = items.length ? current.match(/^(.*?\S)\s+(?:and|&)\s+([^()\[\]]+)$/) : null;
   const all = last && !/[([]/.test(last[2]) ? [...items, last[1], last[2]] : [...items, current];
