@@ -57,6 +57,12 @@ export function subjectFields(subject) {
 }
 
 // Returns { company, role, eligibility }, each '' when code could not read it.
+// The skills a post asks for, from its labelled line ("Skills:", "Requirements:", "What they look for:", "Tech stack:").
+const SKILL_LINE = /(?:^|[.!?][ \t]+)[ \t*•·-]*(?:(?:key |technical |required |desired )?skills?(?: required| needed| set)?|requirements?|required skills|eligibility skills|what (?:they|we) (?:look|are looking) for|looking for|tech(?:nology)? stack|must[- ]haves?)[ \t]*[:\-–][ \t]*((?:[^.\n]|\.(?=\S))+)/im;
+export function postSkills(text) {
+  const line = String(text || '').match(SKILL_LINE)?.[1] || '';
+  return [...new Set(line.split(/,|;|\band\b/i).map(item => clean(item)).filter(item => item.length >= 1 && item.length <= 40))].slice(0, 15);
+}
 export function postFields(text) {
   const source = String(text || '').replace(/\r/g, '');
   let company = clean(labelled(source, 'company')), role = clean(labelled(source, 'role'));

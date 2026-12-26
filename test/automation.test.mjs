@@ -587,3 +587,49 @@ test('job portals you add are filtered like the built-in ones, and personal mail
   assert.equal(quickSort({...summary,subject:'Interview invitation: Data Intern'}),'','a call is never sorted out');
   setJobPortals([]);
 });
+import { listAnalysis } from '../src/automation.mjs';
+import { postSkills } from '../src/pipeline/structure.mjs';
+test('a list of openings is understood in one short model call: code writes the summary, the model labels each post',async()=>{
+  const f=placementFixture(),asked=[];const reply=f.provider.generate;
+  f.provider.generate=async request=>{asked.push(request);return reply(request);};
+  await f.engine.scan('u1');
+  const list=f.store.read().alerts.find(alert=>alert.messageId==='d1');
+  // The meeting notice is still read by the model; the list is not read as a whole.
+  assert.equal(asked.filter(request=>request.schema.properties.category).length,1);
+  const labelling=asked.filter(request=>request.schema.properties.openings);
+  assert.equal(labelling.length,1);
+  assert.match(labelling[0].messages[0].content,/the hiring company and the role/,'company and role are asked for when the layout hides them');
+  assert.equal(list.category,'job');assert.equal(list.importance,'high','one post is a strong fit');
+  assert.equal(list.summary,'This email lists 3 openings with an address to apply to: Data Science Intern at Nimbus Analytics, Sales Associate at ShopKart and ML Engineer Intern at Orbit Labs. One fits your profile, and 1 partly.');
+  assert.equal(list.company,'','a list is not one company');
+  assert.deepEqual(list.openings.find(item=>item.recruiterEmail==='talent@nimbus.example').skills,['Python','SQL','pandas'],'skills from the post\'s own line');
+});
+test('when code reads every post, the model is asked only whether to apply by email and the fit',async()=>{
+  const text=['Opening 1','Contoso Robotics is hiring a Backend Developer Intern.','What they look for: Go, PostgreSQL.','How to apply: email your CV to hr@contoso.example.','',
+    'Opening 2','Fabrikam is hiring a Data Analyst Intern.','What they look for: SQL, Power BI.','How to apply: email your CV to jobs@fabrikam.example.'].join('\n');
+  const parts=splitOpenings(text,['hr@contoso.example','jobs@fabrikam.example']);let request;
+  const openings=await labelOpenings({generate:async r=>{request=r;return {text:'{"openings":[{"number":1,"applyByEmail":true,"fit":"strong"},{"number":2,"applyByEmail":true,"fit":"some"}]}'};}},'m',parts,{persona:'student',skills:'Go',interests:'backend'});
+  assert.deepEqual(Object.keys(request.schema.properties.openings.items.properties),['number','applyByEmail','fit']);
+  assert.doesNotMatch(request.messages[0].content,/hiring company|technical skills/);
+  assert.deepEqual(openings.map(item=>[item.company,item.role,item.skills.join('/'),item.fit]),[['Contoso Robotics','Backend Developer Intern','Go/PostgreSQL','strong'],['Fabrikam','Data Analyst Intern','SQL/Power BI','some']]);
+});
+test('a list with a time in it, or one that names you, is still read in full by the model',async()=>{
+  for(const extra of ['The online test for all three is on 9 December 2026 at 10:00 AM.','Selected: 23BCS10042 Alex.']){
+    const f=placementFixture(),asked=[];const reply=f.provider.generate;
+    f.provider.generate=async request=>{asked.push(request);return reply(request);};
+    const original=f.google.message;f.google.message=async(account,id)=>{const m=await original(account,id);if(id==='d1')m.text+='\n\n'+extra;return m;};
+    await f.engine.scan('u1');
+    assert.equal(asked.filter(request=>request.schema.properties.category).length,2,extra);
+    assert.equal(f.store.read().alerts.find(alert=>alert.messageId==='d1').openings.length,3,extra);
+  }
+});
+test('the summary of a list says what it offers and how many posts fit',()=>{
+  const post=(role,company,fit)=>({role,company,fit});
+  assert.equal(listAnalysis([post('A','X','none'),post('B','Y','none')]).importance,'low');
+  assert.equal(listAnalysis([post('A','X','some'),post('B','Y','none')]).summary,'This email lists 2 openings with an address to apply to: A at X and B at Y. One fits your profile partly.');
+  const five=listAnalysis(['A','B','C','D','E'].map(role=>post(role,'Co','strong')));
+  assert.equal(five.summary,'This email lists 5 openings with an address to apply to: A at Co, B at Co, C at Co, D at Co and more. 5 fit your profile.');
+  assert.deepEqual(postSkills('Requirements: process coordination, MS Office'),['process coordination','MS Office']);
+  assert.deepEqual(postSkills('Tech stack: React; Node.js and MongoDB.'),['React','Node.js','MongoDB']);
+  assert.deepEqual(postSkills('Send your CV to hr@co.example'),[]);
+});
