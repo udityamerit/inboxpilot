@@ -3,6 +3,7 @@ import { importResume, latexResume } from './documents.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
 import { validateSettings } from './automation.mjs';
 import { anyAutomatic, modeFor } from './agent/policy.mjs';
+import { requestsOf } from './agent/requests.mjs';
 import { canDraft } from './agent/routing.mjs';
 import { setStartup } from './windows.mjs';
 import { randomUUID } from 'node:crypto';
@@ -74,7 +75,7 @@ export async function automationApi(path,input,engine) {
     const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
     // Google cancels InboxPilot's access first; the account is removed here either way.
     const revoked=await engine.google.revoke(account.tokens?.refresh_token);
-    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});
+    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);if(state.settings.account===input.id)state.settings.account='all';state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);state.requests=requestsOf(state).filter(item=>item.status==='writing'||state.alerts.some(alert=>alert.id===item.alertId));for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});
     // Only once the account is gone: a queued cancel for an account still connected would end its access.
     const queued=!revoked&&queueRevoke(store,account);
     await store.update(state=>note(state,'account',`${account.email} was disconnected and its emails and drafts removed from this computer. ${revoked?'Google cancelled InboxPilot\'s access.':queued?'Google could not be reached, so InboxPilot keeps trying to cancel its access in the background.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`));
@@ -100,7 +101,10 @@ export async function automationApi(path,input,engine) {
     const id=input.provider;if(!cloudProvider(id)||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
     const models=await engine.cloud.models(id,{refresh:true});return {freeModels:models.length,best:models.slice(0,TOP_MODELS).map(model=>model.id)};
   }
+  // Whose mail InboxPilot fetches and shows: one account, or all of them.
+  if(path==='/api/accounts/choose')return engine.chooseAccount(input.account);
   if(path==='/api/settings') {
+    delete input.account;
     if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
     const settings=validateSettings(input,store.read().settings);
     if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
@@ -165,7 +169,9 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/style/exclude')return engine.excludeStyleLetter(input.accountId,input.id);
   // Letters the person removed stay removed after forgetting and re-learning.
   if(path==='/api/style/clear'){await store.update(state=>{state.style={examples:[],signature:'',learnedAt:'',excluded:state.style?.excluded||[]};});return {cleared:true};}
-  if(path==='/api/drafts/create'){if(input.recruiterEmail!==undefined&&(typeof input.recruiterEmail!=='string'||input.recruiterEmail.length>320))throw new AppError('OPENING_MISSING','Choose an opening from the list.');return engine.draftForAlert(input.alertId,input.recruiterEmail||'');}
+  if(path==='/api/drafts/create'){if(input.recruiterEmail!==undefined&&(typeof input.recruiterEmail!=='string'||input.recruiterEmail.length>320))throw new AppError('OPENING_MISSING','Choose an opening from the list.');return engine.requestDraft(input.alertId,input.recruiterEmail||'');}
+  // Takes an application out of the line of letters still to write.
+  if(path==='/api/drafts/unqueue')return engine.requests.remove(input.id);
   if(path==='/api/drafts/send')return engine.sendDraft(input.id,input.hash);
   // Discard, and Cancel for one that waits in the outbox: it never goes out, and its draft is deleted from Gmail.
   if(path==='/api/drafts/discard')return engine.outbox.discard(input.id);

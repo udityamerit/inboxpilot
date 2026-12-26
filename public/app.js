@@ -147,7 +147,7 @@ function friendlyError(error) {
   return error.message;
 }
 function showView(view) {
-  for (const name of ['automation','ask','profile','accounts','workspace', 'setup']) {
+  for (const name of ['automation','applications','ask','profile','accounts','workspace', 'setup']) {
     $(name+'-view').hidden=name!==view;
     $(name + '-tab').classList.toggle('active', name === view);
     if (name === view) $(name + '-tab').setAttribute('aria-current', 'page');

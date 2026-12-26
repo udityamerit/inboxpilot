@@ -225,9 +225,9 @@ test('unsent drafts can be discarded and drafted again; sent drafts stay as a re
   const {engine,store}=fixture();await engine.scan('a1');
   const draft=store.read().drafts[0];assert.equal(draft.status,'review');
   await automationApi('/api/drafts/discard',{id:draft.id},engine);assert.equal(store.read().drafts.length,0);
-  const again=await automationApi('/api/drafts/create',{alertId:store.read().alerts[0].id},engine);assert.equal(again.status,'review');assert.equal(store.read().drafts.length,1);
+  await automationApi('/api/drafts/create',{alertId:store.read().alerts[0].id},engine);await engine.requests.working;assert.equal(store.read().drafts[0].status,'review');assert.equal(store.read().drafts.length,1);
   await store.update(state=>{state.drafts[0].status='sent';});
-  await assert.rejects(automationApi('/api/drafts/discard',{id:again.id},engine),/Only unsent drafts/);
+  await assert.rejects(automationApi('/api/drafts/discard',{id:store.read().drafts[0].id},engine),/Only unsent drafts/);
   await assert.rejects(automationApi('/api/drafts/discard',{id:'missing'},engine),/Draft not found/);
 });
 
@@ -402,7 +402,7 @@ test('a placement office list of openings drafts posts that fit at least partly,
 test('an opening can be drafted by hand, and a university account never sends',async()=>{
   const {engine,store}=placementFixture();await engine.scan('u1');
   const list=store.read().alerts.find(alert=>alert.messageId==='d1');
-  const draft=await automationApi('/api/drafts/create',{alertId:list.id,recruiterEmail:'hr@shopkart.example'},engine);
+  await automationApi('/api/drafts/create',{alertId:list.id,recruiterEmail:'hr@shopkart.example'},engine);await engine.requests.working;const draft=store.read().drafts.find(item=>item.to==='hr@shopkart.example');
   assert.deepEqual([draft.to,draft.accountId],['hr@shopkart.example','a1']);
   await assert.rejects(automationApi('/api/drafts/create',{alertId:list.id,recruiterEmail:'nobody@else.example'},engine),{code:'OPENING_MISSING'});
   await store.update(data=>{data.drafts[0].accountId='u1';});

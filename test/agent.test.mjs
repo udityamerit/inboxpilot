@@ -7,6 +7,8 @@ import { AppError } from '../src/errors.mjs';
 import { quietUntil } from '../src/agent/hours.mjs';
 import { GATES, SEND_GAP, companyOwns, decide, emailChecks, markLinks, modeFor, ruleHash, sourceOf } from '../src/agent/policy.mjs';
 import { askedSubject, canDraft, canSend, conversation, sendingAccount, yoursToAnswer } from '../src/agent/routing.mjs';
+import { answeredBy, inOrder, priorityOf } from '../src/pipeline/priority.mjs';
+import { scoped } from '../src/agent/scope.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { approvalHash, hash } from '../src/mail.mjs';
 import { companyFromAddress, companyName, roleFromText, roleName } from '../src/pipeline/names.mjs';
@@ -136,7 +138,7 @@ test('Cancel deletes the draft in Gmail, and that job is not written to again by
   await run.store.update(state => { state.processed = {}; state.accounts[0].scanCursor = null; });
   await run.engine.scan('p'); assert.equal(run.store.read().drafts.length, 0);
   // You can still ask for it.
-  await run.api('/api/drafts/create', { alertId: run.store.read().alerts[0].id }); assert.equal(run.draft().status, 'review');
+  await run.api('/api/drafts/create', { alertId: run.store.read().alerts[0].id }); await run.engine.requests.working; assert.equal(run.draft().status, 'review');
 });
 
 test('a draft deleted or sent in Gmail is gone or sent here too; "Review first" takes it out of the outbox', async () => {
@@ -373,6 +375,143 @@ test('an account with only the older permission still sends what you approve, bu
   assert.deepEqual([run.box.sent.length, run.box.calls.send], [1, 1]);
 });
 
+// ---------- The line of letters you asked for ----------
+const ASKS = ['Contoso', 'Fabrikam', 'Northwind'].map((name, index) => ({ id: `m${index + 1}`, account: 'p', text: `${name} is hiring a Backend Intern. Python and Flask required. Send your resume to hr@${name.toLowerCase()}.example.`, from: `hr@${name.toLowerCase()}.example`, subject: `Backend Intern at ${name}`, company: name, role: 'Backend Intern', recruiterEmail: `hr@${name.toLowerCase()}.example` }));
+
+test('Draft application is never refused: it joins a line and is written in turn, also while a scan runs', async () => {
+  const run = agent({ mode: 'manual', emails: ASKS, settings: { autoDraft: false } });
+  await run.engine.scan('p');
+  const alerts = run.store.read().alerts; assert.equal(alerts.length, 3); assert.equal(run.store.read().drafts.length, 0);
+  let release; const held = new Promise(resolve => { release = resolve; }), write = run.engine.requests.write, order = [];
+  run.engine.requests.write = async (id, recruiter) => { order.push(id); if (order.length === 1) await held; return write(id, recruiter); };
+  run.engine.running = true;   // a scan is under way
+  const places = [];
+  for (const alert of alerts) places.push((await run.api('/api/drafts/create', { alertId: alert.id })).place);
+  assert.deepEqual(places, [1, 2, 3]);
+  assert.equal((await run.api('/api/drafts/create', { alertId: alerts[1].id })).place, 2, 'asking twice does not write it twice');
+  assert.deepEqual(run.engine.publicState().requests.map(item => [item.status, item.company]), [['writing', alerts[0].company], ['waiting', alerts[1].company], ['waiting', alerts[2].company]]);
+  // One that is being written cannot be taken out; one that waits can.
+  const [first, , last] = run.store.read().requests;
+  await assert.rejects(run.api('/api/drafts/unqueue', { id: first.id }), { code: 'REQUEST_WRITING' });
+  await run.api('/api/drafts/unqueue', { id: last.id });
+  release(); await run.engine.requests.working;
+  assert.deepEqual(order, [alerts[0].id, alerts[1].id]);
+  assert.deepEqual(run.store.read().drafts.map(draft => [draft.company, draft.status]), [[alerts[0].company, 'review'], [alerts[1].company, 'review']]);
+  assert.deepEqual(run.store.read().requests, []);
+});
+
+test('an application that could not be written says why, can be tried again, and a restart carries on', async () => {
+  const run = agent({ mode: 'manual', emails: ASKS, settings: { autoDraft: false } });
+  await run.engine.scan('p');
+  const [one, two] = run.store.read().alerts, write = run.engine.requests.write;
+  run.engine.requests.write = async () => { throw new AppError('GOOGLE_OFFLINE', 'Google could not be reached. Check your internet connection.'); };
+  await run.api('/api/drafts/create', { alertId: one.id }); await run.engine.requests.working;
+  assert.deepEqual(run.store.read().requests.map(item => [item.status, item.error]), [['failed', 'Google could not be reached. Check your internet connection.']]);
+  run.engine.requests.write = write;
+  await run.api('/api/drafts/create', { alertId: one.id }); await run.engine.requests.working;
+  assert.equal(run.store.read().drafts.length, 1); assert.deepEqual(run.store.read().requests, []);
+  // InboxPilot closed while the second was being written.
+  await run.store.update(state => { state.requests = [{ id: 'x', alertId: two.id, recruiterEmail: '', status: 'writing', error: '', at: '' }]; });
+  await run.engine.requests.begin(); await run.engine.requests.working;
+  assert.equal(run.store.read().drafts.length, 2); assert.deepEqual(run.store.read().requests, []);
+  // A scan that writes the same application at the same time leaves one draft, not two.
+  const drafts = run.store.read().drafts.length;
+  await Promise.all([run.engine.draftForAlert(two.id), run.engine.draftForAlert(two.id)]);
+  assert.equal(run.store.read().drafts.length, drafts);
+});
+
+test('the same application asked for twice at the same moment becomes one draft', async () => {
+  const run = agent({ mode: 'manual', settings: { autoDraft: false } });
+  await run.engine.scan('p');
+  const id = run.store.read().alerts[0].id, [first, second] = await Promise.all([run.engine.draftForAlert(id), run.engine.draftForAlert(id)]);
+  assert.equal(first.id, second.id); assert.equal(run.store.read().drafts.length, 1); assert.equal(run.box.drafts.size, 1);
+});
+
+// ---------- The account you chose ----------
+test('with one account chosen, only its mail is fetched and only what came from it is shown or answered', async () => {
+  const mails = [
+    { id: 'm1', account: 'p', text: POST, from: 'hr@contoso.example', subject: 'Backend Intern at Contoso', company: 'Contoso', role: 'Backend Intern', recruiterEmail: 'hr@contoso.example' },
+    { id: 'm2', account: 'u', text: 'Fabrikam is hiring a Backend Intern. Python and Flask required. Send your resume to jobs@fabrikam.example.', from: 'jobs@fabrikam.example', subject: 'Backend Intern at Fabrikam', company: 'Fabrikam', role: 'Backend Intern', recruiterEmail: 'jobs@fabrikam.example' },
+  ];
+  const run = agent({ mode: 'manual', emails: mails }), fetched = [], { listMessages, message, messageSummary } = run.mail;
+  run.mail.listMessages = async (id, ...rest) => { fetched.push(id); return listMessages(id, ...rest); };
+  run.mail.message = async (id, ...rest) => { fetched.push(id); return message(id, ...rest); };
+  run.mail.messageSummary = async (id, ...rest) => { fetched.push(id); return messageSummary(id, ...rest); };
+  const accounts = () => [...new Set(fetched.splice(0))], seen = () => { const state = run.engine.publicState(); return [state.alerts, state.drafts, state.filtered, state.requests].map(list => list.length); };
+  const companies = () => { const state = run.engine.publicState(); return [state.alerts.map(item => item.company), state.drafts.map(item => item.company)]; };
+
+  await run.api('/api/accounts/choose', { account: 'p' });
+  await run.engine.scan('all'); assert.deepEqual(accounts(), ['p'], 'Scan now, and "all", read only the chosen account');
+  await assert.rejects(run.engine.scan('u'), { code: 'ACCOUNT_NOT_CHOSEN' });
+  await run.store.update(state => { for (const account of state.accounts) account.lastCheck = ''; });
+  run.pass(10); await run.engine.tick(); assert.deepEqual(accounts(), ['p'], 'so does the schedule');
+  assert.deepEqual(companies(), [['Contoso'], ['Contoso']]);
+
+  await run.api('/api/accounts/choose', { account: 'u' });
+  assert.deepEqual(seen(), [0, 0, 0, 0], 'nothing of the personal account is shown');
+  assert.deepEqual(run.engine.publicState().elsewhere, { waiting: 1, going: 0 });
+  await run.engine.scan('u'); assert.deepEqual(accounts(), ['u']);
+  assert.deepEqual(companies(), [['Fabrikam'], ['Fabrikam']]);
+  assert.equal(run.engine.publicState().drafts[0].accountId, 'p', 'it still goes out from the personal account');
+  assert.equal(run.engine.publicState().accounts.length, 2, 'both accounts stay listed, to choose from');
+
+  // Ask answers from the chosen account, and keeps each conversation with it.
+  const answer = async question => { const result = await run.engine.ask('', question); return JSON.stringify(result.answer); };
+  await run.store.update(state => { state.settings.model = ''; });
+  assert.match(await answer('jobs at Fabrikam'), /Fabrikam/); assert.doesNotMatch(await answer('jobs at Contoso'), /Backend Intern at Contoso/);
+  const held = run.engine.conversations().length; assert.equal(held, 2);
+  await run.api('/api/accounts/choose', { account: 'p' });
+  assert.equal(run.engine.conversations().length, 0);
+  assert.ok(run.engine.publicState().audit.every(entry => !/uni\.ac\.in|Fabrikam|fabrikam/.test(entry.message)), JSON.stringify(run.engine.publicState().audit));
+
+  await run.api('/api/accounts/choose', { account: 'all' });
+  assert.deepEqual(companies().map(list => list.sort()), [['Contoso', 'Fabrikam'], ['Contoso', 'Fabrikam']]);
+  assert.equal(run.engine.conversations().length, 2);
+  await assert.rejects(run.api('/api/accounts/choose', { account: 'x' }), { code: 'ACCOUNT_MISSING' });
+});
+
+test('an email in both accounts belongs to both, and choosing another account stops a scan of the first', async () => {
+  const state = initialState(); state.accounts = [{ id: 'p', email: 'alex@gmail.com' }, { id: 'u', email: 'alex@uni.ac.in' }];
+  state.alerts = [{ id: 'a', accountId: 'p', messageId: 'in-p', copies: [{ accountId: 'u', messageId: 'in-u' }] }]; state.settings.account = 'u';
+  const view = scoped(state); assert.deepEqual([view.alerts[0].accountId, view.alerts[0].messageId, view.alerts[0].copies], ['u', 'in-u', []]);
+  assert.equal(state.alerts[0].accountId, 'p', 'what is stored does not change');
+  state.accounts.shift(); state.settings.account = 'p'; assert.equal(scoped(state).accounts.length, 1, 'an account that is gone is not chosen any more');
+
+  const run = agent({ mode: 'manual', emails: ASKS, settings: { autoDraft: false } }), read = [], message = run.mail.message;
+  run.mail.message = async (id, mail) => { read.push(mail); return message(id, mail); };
+  const process = run.engine.processMessage.bind(run.engine);
+  run.engine.processMessage = async (...input) => { const shown = await process(...input); await run.engine.chooseAccount('u'); return shown; };
+  await assert.rejects(run.engine.scan('p'), { code: 'CANCELLED' });
+  assert.equal(run.engine.running, false); assert.equal(run.store.read().alerts.length, 1); assert.equal(run.engine.publicState().alerts.length, 0);
+  // What you asked to have written waits until its account is chosen again.
+  await run.store.update(data => { data.requests = [{ id: 'x', alertId: data.alerts[0].id, recruiterEmail: '', status: 'waiting', error: '', at: '' }]; });
+  await run.engine.requests.pump(); assert.equal(run.store.read().drafts.length, 0); assert.deepEqual(run.engine.publicState().requests, []);
+  await run.api('/api/accounts/choose', { account: 'p' }); await run.engine.requests.working; assert.equal(run.store.read().drafts.length, 1);
+});
+
+// ---------- The brief's priority groups ----------
+test('every email has one priority, decided by code, and the newest comes first', () => {
+  const now = START, day = 86400000, at = days => new Date(now + days * day).toISOString();
+  const level = (alert, drafts = []) => { const { level, why } = priorityOf({ category: 'general', importance: 'normal', from: 'a@contoso.example', ...alert }, { now, answers: answeredBy(drafts) }); return `${level}: ${why}`; };
+  const job = (fit, more = {}) => ({ category: 'job', match: { level: fit }, ...more });
+  assert.equal(level({ category: 'shortlist', matches: [{ confidence: 'exact-id' }] }), 'high: your details are in it');
+  assert.equal(level({}, [{ status: 'sent', to: 'hr@contoso.example' }]), 'high: from a company you applied to');
+  assert.equal(level({ from: 'someone@gmail.com' }, [{ status: 'sent', to: 'hr.contoso@gmail.com' }]), 'general: ', 'a shared mail service is no company');
+  assert.equal(level({ category: 'interview', event: { start: at(2), end: at(2.1) } }), 'high: interview');
+  assert.equal(level({ category: 'interview', event: { start: at(-2), end: at(-1.9) } }), 'low: its date has passed');
+  assert.equal(level({ category: 'test', calendarHint: 'batch' }), 'medium: test for the whole batch');
+  assert.equal(level({ category: 'test', change: { status: 'rescheduled', previousStart: at(1) }, event: { start: at(3), end: at(3.1) } }), 'high: moved to a new time');
+  assert.equal(level({ category: 'interview', event: { start: at(2), end: at(2.1), status: 'cancelled' } }), 'low: a later email cancelled it');
+  assert.deepEqual(['strong', 'partial', 'low'].map(fit => level(job(fit))), ['high: fits you well', 'medium: partly fits you', 'low: does not fit you well']);
+  assert.equal(level(job('strong', { eligibilityCheck: { status: 'not-eligible' } })), 'low: you do not meet its criteria');
+  assert.equal(level(job('partial', { deadline: { at: at(1.5) } })), 'high: deadline in 1 day');
+  assert.equal(level(job('strong', { deadline: { at: at(-1) } })), 'low: its deadline has passed');
+  assert.equal(level({ category: 'job', openings: [{ fit: 'some' }, { fit: 'strong' }, { fit: 'strong', eligibilityCheck: { status: 'not-eligible' } }] }), 'high: 1 opening fits you well');
+  assert.equal(level({ genuine: { verdict: 'likely-scam' }, category: 'job' }), 'low: looks like a scam');
+  assert.equal(level({ category: 'webinar' }), 'general: ');
+  assert.deepEqual(inOrder([{ id: 'old', receivedAt: at(-5) }, { id: 'done', receivedAt: at(-1), read: true }, { id: 'new', receivedAt: at(-2) }]).map(item => item.id), ['new', 'old', 'done']);
+});
+
 // ---------- Upgrading and names ----------
 test('settings of 0.6 become Manual, with the approved addresses kept as "only these"', () => {
   const state = initialState(); state.settings = { ...state.settings, autoSend: true, autoSendTailored: true, allowedRecruiters: ['hr@contoso.example'] };
@@ -385,6 +524,9 @@ test('settings of 0.6 become Manual, with the approved addresses kept as "only t
 
 test('a slogan is not a company and praise is not a role', () => {
   for (const slogan of ['🚀 We\'re Hiring', 'We are hiring', 'Join Our Team', 'Urgent Requirement', 'Hiring Alert', 'Exciting Opportunity', 'talented']) assert.equal(companyName(slogan), '', slogan);
+  for (const wrong of ['🚀 Hiring: AI Interns', 'Hiring Now', 'Flask or Django', 'Sounds good?']) assert.equal(companyName(wrong), '', wrong);
+  for (const wrong of ['Data Science? Start your career', 'motivated candidates passionate about design in', 'Write clean Java and have shipped', 'Work with REST APIs']) assert.equal(roleName(wrong), '', wrong);
+  for (const role of ['Build and Release Engineer', 'Analyst (Fresher)', 'Research and Development', 'Design and UX']) assert.equal(roleName(role), role);
   for (const name of ['Great Learning', 'The Souled Store', 'WeWork', 'Contoso Labs']) assert.equal(companyName(name), name);
   assert.equal(companyName('✨ Contoso Labs ✨'), 'Contoso Labs');
   assert.deepEqual(['talented', 'passionate individuals', 'talented Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee'].map(roleName), ['', '', 'Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee']);

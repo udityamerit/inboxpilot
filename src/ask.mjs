@@ -235,7 +235,7 @@ function drives(state, ask, { now, timeZone }) {
 
 function placement(state, ask, { now, timeZone }) {
   const range = ask.range || { from: midnight(now, timeZone), to: now + DAY, label: 'today' };
-  const mail = state.alerts.filter(alert => usable(alert) && received(alert, range) && senderRole(alert.from, state.accounts) === 'placement').sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt));
+  const mail = state.alerts.filter(alert => usable(alert) && received(alert, range) && senderRole(alert.from, state.everyAccount || state.accounts) === 'placement').sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt));
   const cards = mail.map(alert => ({ title: alert.subject, lines: [alert.summary || '', `Received ${format(alert.receivedAt, timeZone)}`].filter(Boolean), ...sourceOf(alert) }));
   return { text: cards.length ? `The placement office sent ${plural(cards.length, ['email', 'emails'])} ${range.label}.` : `Nothing from the placement office ${range.label}.${lastCheckText(state, timeZone)}`, cards };
 }
@@ -247,7 +247,7 @@ function replies(state, ask, { now, timeZone }) {
   const REPLY = /\b(?:your application|application (?:status|update)|thank(?:s| you) for (?:applying|your application)|next steps?|offer|shortlisted|interview|assessment|regret to inform|moving forward)\b/i;
   const rows = state.alerts.filter(alert => usable(alert) && received(alert, range) && ofCompany(ask.company, alert.company)).filter(alert => {
     const sender = address(alert.from) || '';
-    return applied.has(sender) || domains.has(sender.split('@')[1]) || (REPLY.test(alert.subject) && !/no-?reply|noreply/i.test(sender) && senderRole(alert.from, state.accounts) === 'other');
+    return applied.has(sender) || domains.has(sender.split('@')[1]) || (REPLY.test(alert.subject) && !/no-?reply|noreply/i.test(sender) && senderRole(alert.from, state.everyAccount || state.accounts) === 'other');
   }).sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt)).map(alert => ({ cells: [alert.company || (address(alert.from) || '').split('@')[1] || '', alert.subject, format(alert.receivedAt, timeZone)], ...sourceOf(alert) }));
   return { text: rows.length ? `${plural(rows.length, ['reply', 'replies'])} ${range.label} to your applications.` : `No replies to your applications ${range.label}.${lastCheckText(state, timeZone)}`, table: { columns: ['Company', 'Email', 'Received'], rows } };
 }

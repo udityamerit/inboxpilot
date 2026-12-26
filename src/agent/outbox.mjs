@@ -10,6 +10,7 @@ import { note } from '../activity.mjs';
 import { address, approvalHash, hash, mimeMessage } from '../mail.mjs';
 import { SEND_GAP, blockers, decide, named, sentToday } from './policy.mjs';
 import { canDraft, canSend, isPersonal, sendingAccount } from './routing.mjs';
+import { draftInboxes } from './scope.mjs';
 
 const OPEN = new Set(['review', 'outbox']);
 const MINUTE = 60000, HOUR = 60 * MINUTE;
@@ -107,7 +108,7 @@ export class Outbox {
       if (same) return;
       current.approval = null; current.editedInGmail = this.stamp();
       if (notes) { const own = draft.letterNotes || []; current.reviewNotes = [...notes, ...(current.reviewNotes || []).filter(item => !own.includes(item))]; current.letterNotes = notes; }
-      note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version.`, this.stamp());
+      note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version.`, this.stamp(), draftInboxes(data, current));
     });
     return same ? 'same' : 'changed';
   }
@@ -118,8 +119,8 @@ export class Outbox {
     await this.store.update(state => {
       const current = state.drafts.find(item => item.id === draft.id);
       if (!current) return;
-      if (sent) { Object.assign(current, { status: 'sent', sentId: sent.id, sentAt: this.stamp(), sentFrom: 'gmail', gmail: null, sendAt: '' }); note(state, 'sent', `You sent the application to ${draft.to} from Gmail.`, this.stamp()); }
-      else { this.remove(state, current); note(state, 'draft', `The application to ${draft.to || 'nobody yet'} was deleted in Gmail, so InboxPilot removed it too.`, this.stamp()); }
+      if (sent) { Object.assign(current, { status: 'sent', sentId: sent.id, sentAt: this.stamp(), sentFrom: 'gmail', gmail: null, sendAt: '' }); note(state, 'sent', `You sent the application to ${draft.to} from Gmail.`, this.stamp(), draftInboxes(state, draft)); }
+      else { this.remove(state, current); note(state, 'draft', `The application to ${draft.to || 'nobody yet'} was deleted in Gmail, so InboxPilot removed it too.`, this.stamp(), draftInboxes(state, draft)); }
     });
     return false;
   }
@@ -185,7 +186,7 @@ export class Outbox {
     const sendAt = waiting || Math.max(now + state.settings.undoMinutes * MINUTE, result.until, ...queue.map(item => +new Date(item.sendAt) + SEND_GAP));
     await this.change(id, (current, data) => {
       Object.assign(current, { gates: result.gates, held, status: held.length ? 'review' : 'outbox', sendAt: held.length ? '' : new Date(sendAt).toISOString() });
-      if (held.length) note(data, 'draft', `The application for ${named(current.role, current.company)} is held for you: ${held[0]}`, this.stamp());
+      if (held.length) note(data, 'draft', `The application for ${named(current.role, current.company)} is held for you: ${held[0]}`, this.stamp(), draftInboxes(data, current));
     });
     if (tell && held.length) await this.tell('An application waits for you', `${named(draft.role, draft.company)}. ${held[0]}`, { draftId: id });
     else if (tell && !waiting) await this.announce(id);
@@ -256,7 +257,7 @@ export class Outbox {
     }
   }
   async hold(id, held, gates) {
-    await this.change(id, (current, state) => { Object.assign(current, { status: 'review', sendAt: '', held, ...(gates ? { gates } : {}) }); note(state, 'draft', `The application for ${named(current.role, current.company)} was not sent and is held for you: ${held[0]}`, this.stamp()); });
+    await this.change(id, (current, state) => { Object.assign(current, { status: 'review', sendAt: '', held, ...(gates ? { gates } : {}) }); note(state, 'draft', `The application for ${named(current.role, current.company)} was not sent and is held for you: ${held[0]}`, this.stamp(), draftInboxes(state, current)); });
     const { draft } = this.find(id);
     if (draft) await this.tell('An application waits for you', `${named(draft.role, draft.company)}. ${held[0]}`, { draftId: id });
     return null;
@@ -311,7 +312,7 @@ export class Outbox {
   async finish(id, sentId, mode) {
     await this.change(id, (draft, state) => {
       Object.assign(draft, { status: 'sent', sentId, sentAt: this.stamp(), sendAt: '', held: [], error: '' });
-      note(state, 'sent', mode === 'rule' ? `InboxPilot sent your application for ${named(draft.role, draft.company)} to ${draft.to} from your personal Gmail.` : `The application you approved was sent to ${draft.to} from your personal Gmail.`, this.stamp());
+      note(state, 'sent', mode === 'rule' ? `InboxPilot sent your application for ${named(draft.role, draft.company)} to ${draft.to} from your personal Gmail.` : `The application you approved was sent to ${draft.to} from your personal Gmail.`, this.stamp(), draftInboxes(state, draft));
     });
     // Gmail gives most messages an id of its own when it sends them; it is kept so that an answer can be recognised.
     const { draft } = this.find(id);
@@ -365,7 +366,7 @@ export class Outbox {
         try { await this.mail.deleteDraft(draft.accountId, draft.gmail.id); }
         catch (error) { throw new AppError('DRAFT_DELETE', `This application will not be sent, but its draft could not be deleted from Gmail. ${error instanceof AppError ? error.message : 'Try Discard again in a few minutes.'}`, 502); }
       }
-      await this.store.update(state => { const current = state.drafts.find(item => item.id === id); if (current) this.remove(state, current); note(state, 'draft', `The application for ${named(draft.role, draft.company)} was ${draft.status === 'outbox' ? 'cancelled before it was sent' : 'discarded'}.`, this.stamp()); });
+      await this.store.update(state => { const current = state.drafts.find(item => item.id === id); if (current) this.remove(state, current); note(state, 'draft', `The application for ${named(draft.role, draft.company)} was ${draft.status === 'outbox' ? 'cancelled before it was sent' : 'discarded'}.`, this.stamp(), draftInboxes(state, draft)); });
       return { discarded: true };
     });
   }

@@ -13,10 +13,14 @@ function server(drops, { ranges = true, stall = false } = {}) {
   const fetchImpl = async (_url, { headers, signal }) => {
     const from = ranges ? Number(headers.Range?.match(/\d+/)?.[0] || 0) : 0, drop = drops.length ? drops.shift() : null; asked.push(headers.Range || '');
     if (drop === 'offline') throw new TypeError('fetch failed');
-    const body = new ReadableStream({ start(controller) {
-      controller.enqueue(FILE.subarray(from, drop === null ? undefined : from + drop));
-      if (drop === null) controller.close(); else if (stall) signal.addEventListener('abort', () => controller.error(signal.reason)); else setTimeout(() => controller.error(new TypeError('terminated')), 60);
-    } });
+    // The connection breaks once what it sent has been read, however busy the computer is.
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(FILE.subarray(from, drop === null ? undefined : from + drop));
+        if (drop === null) controller.close(); else if (stall) signal.addEventListener('abort', () => controller.error(signal.reason));
+      },
+      pull(controller) { if (drop !== null && !stall) controller.error(new TypeError('terminated')); },
+    });
     return new Response(body, { status: from ? 206 : 200 });
   };
   return { fetchImpl, asked };
@@ -31,7 +35,7 @@ test('a dropped connection carries on where it stopped', async t => {
 
 test('a connection that goes quiet counts as dropped', async t => {
   const file = await target(t), { fetchImpl, asked } = server([4000], { stall: true });
-  await downloadFile({ fetchImpl, url, file, size: FILE.length, waitMs: 1, stallMs: 60 });
+  await downloadFile({ fetchImpl, url, file, size: FILE.length, waitMs: 1, stallMs: 400 });
   assert.equal(asked[1], 'bytes=4000-'); assert.deepEqual(await readFile(file), FILE);
 });
 

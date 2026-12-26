@@ -100,6 +100,8 @@
   }
 
   window.askNow = () => send();
+  // Conversations belong to the account they were held under.
+  document.addEventListener('account-chosen', () => { if (!sending) load(); });
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!el('ask-view')) return;

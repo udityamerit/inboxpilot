@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 
 // Adds an entry to Activity, inside a store.update(). Activity shows the newest 500; the database store also writes every
 // new entry into the audit log (security/audit-log.mjs), where entries cannot be changed or removed unseen.
-export function note(state, type, message, at = new Date().toISOString()) {
-  state.audit.push({ id: randomUUID(), type, message: String(message), at });
+// `accounts` names whose mail the entry is about, so that it shows only while one of them is chosen (agent/scope.mjs).
+export function note(state, type, message, at = new Date().toISOString(), accounts = null) {
+  state.audit.push({ id: randomUUID(), type, message: String(message), at, ...(accounts ? { accounts: [...new Set(accounts)] } : {}) });
   state.audit = state.audit.slice(-500);
 }
 
@@ -15,6 +16,7 @@ const onOff = value => value ? 'on' : 'off';
 // What a settings change does, in words, for Activity. Only changes that decide what InboxPilot may do by itself are named.
 export function settingsChanges(before, after) {
   const changes = [];
+  if ((before.account || 'all') !== (after.account || 'all')) changes.push(after.account === 'all' ? 'mail from every connected account chosen' : 'mail from one account chosen');
   if (before.enabled !== after.enabled) changes.push(`scheduled scanning turned ${onOff(after.enabled)}`);
   const differs = key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null), word = value => value === 'automatic' ? 'Automatic' : value === 'manual' ? 'Manual' : 'the same as the main switch';
   if (before.applications !== after.applications) changes.push(`applications set to ${word(after.applications)}`);

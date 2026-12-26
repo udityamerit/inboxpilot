@@ -179,8 +179,8 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
       if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume'].includes(url.pathname)?12*1024**2:40000);
-        if((busy||automation.running)&&['/api/scan','/api/profile/extract','/api/drafts/create'].includes(url.pathname))throw busyError();
-        const usesModel=['/api/profile/extract','/api/drafts/create'].includes(url.pathname);if(usesModel){busy=true;automation.modelBusy=true;}
+        if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw busyError();
+        const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
         active++;
         try {
           const result=await automationApi(url.pathname,input,automation);
@@ -241,7 +241,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
   // A scan, a model task or a request that changes data is under way: locking waits for it.
-  server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy;
+  server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy || !!automation?.requests?.busy;
   // Unlocking attaches the scanner and the model router that use the data; locking takes them away again.
   server.attach = services => { ({ automation = null, voice = null } = services); if (services.provider) provider = services.provider; };
   server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();voice?.stop();}provider.stopOwnedRuntime?.();});

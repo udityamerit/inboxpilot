@@ -10,6 +10,7 @@ import { companyFromAddress, companyName, roleFromText, roleName } from './pipel
 import { earlierEvents, active, sameCompany } from './pipeline/link.mjs';
 import { ModelQueue, PRIORITY, queuedProvider } from './pipeline/model-queue.mjs';
 import { contentKey } from './pipeline/copies.mjs';
+import { answeredBy, inOrder, priorityOf } from './pipeline/priority.mjs';
 import { answerQuestion, modelSentence, pickLookup } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
@@ -21,6 +22,8 @@ import { ProfileService } from './profile/service.mjs';
 import { hubOf } from './profile/hub.mjs';
 import { eligibilityCriteria, checkEligibility, preferenceConflict } from './profile/match.mjs';
 import { quietUntil } from './agent/hours.mjs';
+import { Requests, requestsOf } from './agent/requests.mjs';
+import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
 import { anyAutomatic, emailChecks, markLinks, modeFor, ruleHash, sentToday, sourceOf } from './agent/policy.mjs';
 import { Outbox, sendingState } from './agent/outbox.mjs';
 import { askedSubject, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
@@ -388,27 +391,35 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+// Your own letters are mail of the account they were learned from: with another one chosen they are used, not shown.
+function styleFor(state) {
+  const style=state.style||{examples:[]},chosen=chosenAccount(state),email=state.accounts.find(account=>account.id===chosen)?.email;
+  return chosen===ALL||!style.examples?.length||!style.accountEmail||style.accountEmail===email?style:{examples:[],signature:style.signature,elsewhere:true};
+}
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
+  // The brief: each email with its priority group, in the order it is shown.
+  brief(state) { const answers=answeredBy(state.drafts),now=this.now();return inOrder(state.alerts).map(alert=>({...alert,priority:priorityOf(alert,{now,answers})})); }
   publicState() {
-    const state=this.store.read();
-    return { profile:state.profile,settings:state.settings,accounts:state.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:state.alerts,filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:state.style||{examples:[]},cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(state.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,overleaf:state.overleaf||null };
+    // Every list holds only what belongs to the account you chose; the accounts themselves are listed to choose from.
+    const whole=this.store.read(),state=scoped(whole);
+    return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,requests:requestsOf(state),overleaf:state.overleaf||null };
   }
-  async audit(type,message) { await this.store.update(state=>{state.audit.push({id:randomUUID(),type,message,at:new Date(this.now()).toISOString()});state.audit=state.audit.slice(-500);}); }
+  async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
     await this.store.update(state=>{upgradeSettings(state);upgradeNames(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
-  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); }
+  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); this.requests.begin().catch(()=>{}); }
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
   beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
   // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
   pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.outbox.sync();await this.outbox.deliver();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
-  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.refreshing; }
+  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.requests.stop(); await this.refreshing; }
   // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
   async tell(title,body,extra={}) {
     const settings=this.store.read().settings;if(!settings.notifications)return;
@@ -427,7 +438,7 @@ export class Automation {
   // up after sleep. An account part-way through a long scan carries on at the next beat.
   dueAccounts(state,clock) {
     const settings=state.settings,sync=settings.sync||'live',times=settings.times.filter(time=>time<=clock.time);
-    return state.accounts.filter(account=>account.enabled&&!(account.retryAfter>this.now())).map(account=>{
+    return state.accounts.filter(account=>account.enabled&&mayFetch(state,account.id)&&!(account.retryAfter>this.now())).map(account=>{
       const slots=sync==='times'?times.map(time=>`${account.id}|${clock.date}|${time}`):[];
       const since=this.now()-(+new Date(account.lastCheck||0)||0);
       const ready=!!account.scanCursor||(sync==='live'?since>=LIVE_EVERY:sync==='interval'?since>=(settings.intervalMinutes||30)*60000:slots.some(key=>!state.slots[key]));
@@ -458,19 +469,31 @@ export class Automation {
     if(!work.length) return;
     let results;
     try{results=await this.scanAccounts(work);}
-    catch(error){for(const item of work)await this.accountError(item.accountId,error);return;}
+    catch(error){if(error.code!=='CANCELLED')for(const item of work)await this.accountError(item.accountId,error);return;}
     const done=new Set(results.filter(result=>!result.error).map(result=>result.accountId));
     await this.store.update(data=>{for(const item of work)if(done.has(item.accountId))for(const key of item.slots)data.slots[key]=true;const cutoff=new Date(this.now()-7*86400000).toISOString().slice(0,10);for(const key of Object.keys(data.slots))if(key.split('|')[1]<cutoff)delete data.slots[key];});
   }
   async accountError(accountId,error) {
     await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+5*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
-    await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.');
+    await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.',accountId);
     // Without the personal account nothing can be sent, so Automatic waits for you too.
     const state=this.store.read();if(error.code==='AUTH_REVOKED'&&isPersonal(state.accounts.find(item=>item.id===accountId))&&anyAutomatic(state.settings))await this.outbox.selfPause('AUTH_REVOKED');
   }
-  // "Scan now": one account, or every connected account at once ('all').
+  // Changes whose mail is fetched and shown. A scan of an account you left stops at its next email.
+  async chooseAccount(accountId) {
+    const {accounts}=this.store.read();
+    if(accountId!==ALL&&!accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
+    await this.store.update(state=>{state.settings={...state.settings,account:accountId};});
+    if(this.running&&(this.scanning||[]).some(id=>!mayFetch(this.store.read(),id)))this.halted='account';
+    this.requests.pump();
+    return {account:accountId};
+  }
+  // "Scan now": the account you chose, or every connected account at once ('all').
   async scan(accountId) {
-    const accounts=this.store.read().accounts,all=!accountId||accountId==='all';
+    const state=this.store.read(),{accounts}=state,chosen=chosenAccount(state);
+    if(!accountId||accountId===ALL)accountId=chosen;
+    if(!mayFetch(state,accountId))throw new AppError('ACCOUNT_NOT_CHOSEN','InboxPilot fetches only from the account you chose. Choose this account, or All accounts, on Daily assistant first.');
+    const all=accountId===ALL;
     if(!all&&!accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','Connect a Gmail account first.');
     const ids=all?accounts.filter(account=>account.enabled!==false).map(account=>account.id):[accountId];
     if(!ids.length)throw new AppError('ACCOUNT_MISSING','Connect a Gmail account first.');
@@ -487,7 +510,7 @@ export class Automation {
   // Returns one result per account; an account that could not be reached carries `error` and the others go on.
   async scanAccounts(work) {
     if(this.running||this.modelBusy) throw new AppError('BUSY','Another model task is running. The scheduled scan will retry.',409);
-    this.running=true;
+    this.running=true;this.scanning=work.map(item=>item.accountId);
     try {
       const state=this.store.read();setJobPortals(state.settings.jobPortals);
       if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile before scanning.');
@@ -532,7 +555,7 @@ export class Automation {
       const letters=plans.reduce((sum,plan)=>sum+plan.drafting.length,0);
       if(letters) {
         this.progress={accountId:work.length===1?work[0].accountId:'all',phase:'drafting',done:0,total:letters};const written=[];
-        try{for(const plan of plans)for(const write of plan.drafting){this.halt();try{const draft=await write();if(draft){plan.drafted++;written.push(draft.id);}}catch(error){await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.');}this.progress.done++;}
+        try{for(const plan of plans)for(const write of plan.drafting){this.halt();try{const draft=await write();if(draft){plan.drafted++;written.push(draft.id);}}catch(error){await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.',plan.accountId);}this.progress.done++;}
         // The time to cancel starts when every letter is written, with one notice for all of them.
         }finally{for(const id of written)await this.outbox.exclusive(id,()=>this.outbox.settle(id,{tell:false})).catch(()=>{});await this.outbox.announceAll(written);}
       }
@@ -542,14 +565,14 @@ export class Automation {
           if(plan.live){current.historyId=plan.cursor;return;}
           current.scanCursor=more?{query:plan.query,pageToken:plan.page.nextPageToken,startedAt:plan.startedAt,historyId:plan.historyId}:null;
           if(!more){current.lastScan=new Date(plan.startedAt).toISOString();if(plan.historyId)current.historyId=plan.historyId;}});
-        await this.audit('scan',plan.live?`New mail: sorted ${plan.checked} and read ${plan.handled} in full.`:mode==='important'?`Sorted ${plan.checked} new messages and read ${plan.handled} important ones in full${more?'; another page is queued':''}.`:`Scanned ${plan.handled} new messages${more?'; another page is queued':''}.`);
+        await this.audit('scan',plan.live?`New mail: sorted ${plan.checked} and read ${plan.handled} in full.`:mode==='important'?`Sorted ${plan.checked} new messages and read ${plan.handled} important ones in full${more?'; another page is queued':''}.`:`Scanned ${plan.handled} new messages${more?'; another page is queued':''}.`,plan.accountId);
         results.push({accountId:plan.accountId,handled:plan.handled,more,mode,checked:plan.checked,skipped:plan.skipped,drafted:plan.drafted});
       }
       return work.map(item=>results.find(result=>result.accountId===item.accountId)).filter(Boolean);
-    } finally {this.running=false;this.progress=null;this.halted=false;}
+    } finally {this.running=false;this.scanning=null;this.progress=null;this.halted=false;}
   }
-  // Emergency stop ends a scan at its next step.
-  halt() { if(this.halted)throw new AppError('CANCELLED','InboxPilot stopped the scan because you chose Emergency stop.'); }
+  // Emergency stop, or choosing another account, ends a scan at its next step.
+  halt() { if(this.halted)throw new AppError('CANCELLED',this.halted==='account'?'InboxPilot stopped that scan because you chose another account.':'InboxPilot stopped the scan because you chose Emergency stop.'); }
   // Lists what one account has to read, and sorts it: rules first, then the model for what rules cannot decide.
   async collect({accountId,ids=null,cursor=null}) {
     const state=this.store.read(),account=state.accounts.find(item=>item.id===accountId);
@@ -866,8 +889,10 @@ export class Automation {
     const checks=manual||!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
     // In Manual mode only what speaks against the email itself is worth a warning.
     const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
-    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
-    await this.store.update(data=>{data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];});
+    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
+    // A scan may have written the same application meanwhile; the first one stays.
+    const twin=await this.store.update(data=>{const found=data.drafts.find(item=>item.jobKey===key);if(found)return found.id;data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];return '';});
+    if(twin)return this.store.read().drafts.find(item=>item.id===twin);
     await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
     return this.store.read().drafts.find(item=>item.id===draft.id)||draft;
   }
@@ -893,6 +918,8 @@ export class Automation {
     const resume=state.attachments.find(file=>file.id===draft.attachmentIds[0]);
     return letterFacts(await this.letterInput({alert:found.view,job:found.job,resume,state,all:true})).check({subject:draft.subject,body:draft.body});
   }
+  // Draft application: joins the line of letters to write, also while a scan runs.
+  requestDraft(alertId,recruiterEmail='') { return this.requests.add(alertId,recruiterEmail); }
   async draftForAlert(alertId,recruiterEmail='') {
     const alert=this.store.read().alerts.find(item=>item.id===alertId);if(!alert)throw new AppError('ALERT_MISSING','Email not found.');
     if(!this.store.read().profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');
@@ -982,7 +1009,8 @@ export class Automation {
   async ask(conversationId,question) {
     if(typeof question!=='string'||!question.trim()||question.length>500)throw new AppError('ASK_QUESTION','Type a question of up to 500 characters.');
     if(conversationId&&(typeof conversationId!=='string'||!/^[\w-]{1,64}$/.test(conversationId)))throw new AppError('ASK_CONVERSATION','That conversation is no longer here.');
-    const state=this.store.read(),context={now:this.now(),timeZone:state.settings.timezone};
+    // Answers come only from the account you chose, or from every account.
+    const state=scoped(this.store.read()),account=chosenAccount(state),context={now:this.now(),timeZone:state.settings.timezone};
     const earlier=(state.conversations||[]).find(item=>item.id===conversationId)?.messages.slice(-2)||[];
     if(earlier[1]?.topic)context.previous={topic:earlier[1].topic,company:earlier[1].company||'',text:earlier[0].text};
     let answer=answerQuestion(state,question.trim(),context);
@@ -1003,15 +1031,15 @@ export class Automation {
     const at=new Date(this.now()).toISOString();let id=conversationId;
     await this.store.update(data=>{
       data.conversations=pruneConversations(data.conversations||[],this.now());
-      let conversation=data.conversations.find(item=>item.id===id);
-      if(!conversation){conversation={id:id=randomUUID(),title:question.trim().slice(0,80),createdAt:at,updatedAt:at,messages:[]};data.conversations.push(conversation);}
+      let conversation=data.conversations.find(item=>item.id===id&&(item.account||ALL)===account);
+      if(!conversation){conversation={id:id=randomUUID(),title:question.trim().slice(0,80),account,createdAt:at,updatedAt:at,messages:[]};data.conversations.push(conversation);}
       conversation.messages.push({role:'user',text:question.trim(),at},{role:'assistant',at,...answer});
       conversation.messages=conversation.messages.slice(-100);conversation.updatedAt=at;
       data.conversations=data.conversations.slice(-50);
     });
     return {conversationId:id,answer,conversations:this.conversations()};
   }
-  conversations() { return pruneConversations(this.store.read().conversations||[],this.now()).slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)); }
+  conversations() { return pruneConversations(scoped(this.store.read()).conversations||[],this.now()).slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)); }
   async deleteConversation(id) {
     await this.store.update(data=>{data.conversations=(data.conversations||[]).filter(item=>item.id!==id);});
     return {conversations:this.conversations()};
@@ -1022,7 +1050,8 @@ export class Automation {
       const due=+new Date(alert.event.start)-state.settings.reminderMinutes*60000;
       if(this.now()>=due&&this.now()<=+new Date(alert.event.end)) {
         // A test or an interview about to start is worth a notice in quiet hours too.
-        await this.tell('Upcoming event','An interview, test or meeting is approaching. Open InboxPilot for details.',{always:true});
+        const shown=inboxesOf(alert).some(id=>mayFetch(state,id));
+        await this.tell('Upcoming event',shown?'An interview, test or meeting is approaching. Open InboxPilot for details.':'An interview, test or meeting from another of your accounts is approaching. Choose All accounts in InboxPilot to see it.',{always:true});
         await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alert.id);if(current)current.reminded=true;});
       }
     }
@@ -1074,6 +1103,7 @@ export class Automation {
     await this.store.update(state=>{
       state.sending={...sendingState(state),paused:true,pausedAt:at};
       state.settings={...state.settings,applications:'manual',sources:{recruiter:'same',placement:'same'}};
+      state.requests=requestsOf(state).filter(item=>item.status==='writing');
       Outbox.recall(state,'You chose Emergency stop, so it was not sent.');
       for(const account of state.accounts)Object.assign(account,{enabled:false,tokens:{},scanCursor:null,lastError:'Emergency stop signed InboxPilot out of this account. Connect it again when you are ready.'});
       note(state,'security','You chose Emergency stop. All sending is paused, applications are set to Manual, and InboxPilot was signed out of every Gmail account.',at);

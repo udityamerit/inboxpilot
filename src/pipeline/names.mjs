@@ -10,13 +10,20 @@ const DESCRIBING = /^(?:(?:a|an|the|some|our|few|several|multiple|highly|very|an
 const ONLY_DESCRIBING = /^(?:talented|passionate|motivated|self-?motivated|enthusiastic|skilled|dynamic|experienced|driven|creative|energetic|dedicated|hard-?working|bright|young|smart|curious|aspiring|exceptional|ambitious|proactive|fresh|brilliant|innovative|awesome)$/i;
 const PEOPLE = /^(?:individuals?|people|persons?|candidates?|students?|freshers?|graduates?|minds?|professionals?|talents?|members?|someone|folks?|team ?mates?|interns?(?= who)|applicants?|you|multiple (?:roles|positions)|various (?:roles|positions)|roles?|positions?|openings?|opportunit(?:y|ies)|hiring|jobs?|not (?:mentioned|specified|given)|n\/?a|none|unknown|null)(?:$|[\s,]+(?:who|with|to|for|and|having|that|from|in|like)\b)/i;
 
+// A sentence, a requirement or a cut-off phrase taken for a name: "Start your career", "Write solid Python and have worked",
+// "candidates passionate about research in". A title that ends in what the person would be ("Build and Release Engineer") stays.
+const SENTENCE = /\?|!|\b(?:start|build|launch|kick-?start|grow|shape|boost) your\b|\b(?:passionate|enthusiastic|curious|excited) about\b|\b(?:in|at|for|with|and|or|to|of|the|by)$|^(?:write|build|develop|design|create|deploy|work)\b.*\b(?:have|has|with|to|using)\b|^(?:have|has|must|should|you|your|ability|able|solid|strong|proven|hands-on|experienced? (?:in|with)|knowledge|understanding|familiar|proficien\w+|apply|send|share)\b.*\b(?:and|have|has|with|in|to|using|of)\b/i;
+const ENDS_AS_TITLE = /\b(?:intern(?:ship)?|trainee|engineer(?:ing)?|developer|analyst|scientist|designer|architect|consultant|associate|manager|administrator|tester|programmer|researcher|specialist|executive|lead|sde|sdet|automation)s?(?: *\([^)]*\))?$/i;
+
 export function companyName(value) {
   const name = tidy(value);
+  if (/^(?:we['’]?\s?(?:re|are) )?hiring\b|\?|\b(?:or|and have|and has)\b/i.test(name)) return '';
   return name.length >= 2 && /\p{L}/u.test(name) && !SLOGAN.test(name) && !ONLY_DESCRIBING.test(name) ? name : '';
 }
 // "talented Full Stack Developers" is a role with praise in front; "talented" or "passionate individuals" is none.
 export function roleName(value) {
   const plain = tidy(value), role = tidy(plain.replace(DESCRIBING, ''));
+  if (SENTENCE.test(role) && !ENDS_AS_TITLE.test(role)) return '';
   return role.length >= 2 && /\p{L}/u.test(role) && !ONLY_DESCRIBING.test(role) && !PEOPLE.test(role) && !/\b(?:we['’]?\s?re|we are) hiring\b/i.test(role) ? role : '';
 }
 
