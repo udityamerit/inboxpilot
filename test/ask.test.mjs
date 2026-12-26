@@ -49,20 +49,21 @@ test('events: in time order, a moved one once at its new time with the old struc
     alert('t1', { company: 'Acme', event: event('2026-12-09T04:30:00Z', { status: 'moved', movedTo: at('2026-12-11T08:30:00Z') }), supersededBy: 't2', calendarStatus: 'moved' }),
     alert('t2', { company: 'Acme', event: event('2026-12-11T08:30:00Z', { status: 'rescheduled', previousStart: at('2026-12-09T04:30:00Z') }), calendarStatus: 'added' }),
     alert('i1', { company: 'Zeta', event: event('2026-12-08T05:30:00Z', { kind: 'interview', title: 'Interview: Zeta' }) }),
+    alert('n1', { company: 'Nova', notListed: true, event: event('2026-12-07T05:30:00Z', { kind: 'interview', title: 'Interview: Nova' }) }),
     alert('c1', { company: 'Orbit', event: event('2026-12-10T05:30:00Z', { status: 'cancelled', title: 'Test: Orbit' }) }),
     alert('x1', { company: 'Fake', genuine: { verdict: 'doubtful' }, event: event('2026-12-08T06:30:00Z') }),
     alert('old', { company: 'Past', event: event('2026-11-20T04:30:00Z') }),
   ]);
   const answer = answerQuestion(state, 'What is on in the next 7 days?', context);
-  assert.deepEqual(answer.table.rows.map(row => row.alertId), ['i1', 'c1', 't2']);
-  assert.equal(answer.table.rows[2].was, 'Wed 9 Dec, 10:00');
-  assert.equal(answer.table.rows[1].struck, true);
-  assert.match(answer.text, /^3 events in the next 7 days\. The next is Interview: Zeta on Tue 8 Dec, 11:00\.$/);
+  assert.deepEqual(answer.table.rows.map(row => row.alertId), ['n1', 'i1', 'c1', 't2']);
+  assert.equal(answer.table.rows[3].was, 'Wed 9 Dec, 10:00');
+  assert.equal(answer.table.rows[2].struck, true);
+  assert.match(answer.text, /^4 events in the next 7 days\. The next is Interview: Zeta on Tue 8 Dec, 11:00\.$/);
   const tests = answerQuestion(state, 'Acme tests', context);
   assert.deepEqual(tests.table.rows.map(row => row.alertId), ['t2']);
-  const none = answerQuestion(state, 'interviews tomorrow', context);
+  const none = answerQuestion(state, 'talks tomorrow', context);
   assert.equal(none.table.rows.length, 0);
-  assert.match(none.text, /^No interviews found tomorrow\. Last check: Sun 6 Dec, 07:28\.$/);
+  assert.match(none.text, /^No talks found tomorrow\. Last check: Sun 6 Dec, 07:28\.$/);
 });
 
 test('deadlines, shortlists, drives and placement mail are tables or cards from stored results', () => {

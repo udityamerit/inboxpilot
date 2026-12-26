@@ -108,14 +108,14 @@ function events(state, ask, { now, timeZone }) {
       // A moved event is shown once, at its new time, with the old time struck through.
       if (alert.event.status === 'moved' && state.alerts.some(other => other.id === alert.supersededBy)) continue;
       const status = alert.event.status === 'cancelled' ? 'Cancelled' : alert.event.status === 'moved' ? `Moved to ${format(alert.event.movedTo, timeZone)}` : alert.notListed ? 'For the students listed; you are not' : alert.calendarStatus === 'added' ? 'On your calendar' : 'Not on your calendar';
-      rows.push({ at: start, cells: [format(start, timeZone), alert.event.title || alert.subject, alert.company || '', status], was: alert.event.previousStart ? format(alert.event.previousStart, timeZone) : '', struck: ['cancelled', 'moved'].includes(alert.event.status), ...sourceOf(alert) });
+      rows.push({ at: start, notYours: !!alert.notListed, cells: [format(start, timeZone), alert.event.title || alert.subject, alert.company || '', status], was: alert.event.previousStart ? format(alert.event.previousStart, timeZone) : '', struck: ['cancelled', 'moved'].includes(alert.event.status), ...sourceOf(alert) });
     } else if (alert.timeOptions?.length) {
       const options = alert.timeOptions.filter(option => +new Date(option.start) >= range.from && +new Date(option.start) < range.to);
       if (options.length) rows.push({ at: +new Date(options[0].start), cells: [options.map(option => format(option.start, timeZone)).join(' or '), alert.subject, alert.company || '', 'Several times given: check which is yours'], ...sourceOf(alert) });
     }
   }
   rows.sort((a, b) => a.at - b.at);
-  const upcoming = rows.filter(row => !row.struck && row.at >= now);
+  const upcoming = rows.filter(row => !row.struck && !row.notYours && row.at >= now);
   const about = ask.company ? ` for ${ask.company}` : '';
   const text = rows.length ? `${plural(rows.length, names)}${about} ${range.label}.${upcoming[0] ? ` The next is ${upcoming[0].cells[1]} on ${upcoming[0].cells[0]}.` : ''}` : `No ${names[1]}${about} found ${range.label}.${lastCheckText(state, timeZone)}`;
   return { text, table: { columns: ['When', 'What', 'Company', 'Status'], rows } };

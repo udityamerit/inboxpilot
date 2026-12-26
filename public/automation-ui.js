@@ -101,10 +101,10 @@ function renderAlerts() {
 }
 // A change email that could refer to more than one earlier event: you choose which, or none.
 function linkQuestion(alert) {
-  const box=make('div',undefined,'link-question'),verb=alert.linkQuestion.status==='cancelled'?'cancels':'moves';
+  const box=make('div',undefined,'link-question'),verb=alert.linkQuestion.status==='cancelled'?'cancel':'move';
   box.append(make('p',`Which event does this email ${verb}? InboxPilot found more than one from this company.`,'review-warning'));
   const choices=make('div',undefined,'actions');
-  for(const option of alert.linkQuestion.candidates)choices.append(action(`${option.title}, ${dateText(option.start)}`,async()=>{await api('/api/alerts/link',{id:alert.id,target:option.alertId});notify(verb==='moves'?'The event and its calendar entry now show the new time.':'The event is marked cancelled.');}));
+  for(const option of alert.linkQuestion.candidates)choices.append(action(`${option.title}, ${dateText(option.start)}`,async()=>{await api('/api/alerts/link',{id:alert.id,target:option.alertId});notify(verb==='move'?'The event and its calendar entry now show the new time.':'The event is marked cancelled.');}));
   choices.append(action('None of these',async()=>{await api('/api/alerts/link',{id:alert.id,target:''});notify('Kept as a separate event.');},'secondary'));
   box.append(choices);return box;
 }
