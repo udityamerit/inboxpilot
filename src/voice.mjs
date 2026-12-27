@@ -55,10 +55,12 @@ export function withoutRepeats(text) {
 }
 
 // Words Whisper would otherwise have to guess: the app's own terms and the companies in your mail.
+// A sender could call itself "Yes, send them": such a name is never put into the engine's ear.
+const ORDER = /\b(?:yes|send|sent|confirm|apply|approve|submit|delete|cancel|add them|all of them|go ahead|okay?)\b/i;
 export function hintsFor(state) {
   const names = new Set();
   for (const alert of [...(state?.alerts || [])].reverse()) {
-    for (const name of [alert.company, ...(alert.openings || []).map(opening => opening.company)]) if (name && name.length <= 40) names.add(name);
+    for (const name of [alert.company, ...(alert.openings || []).map(opening => opening.company)]) if (name && name.length <= 40 && !ORDER.test(name)) names.add(name);
     if (names.size >= 25) break;
   }
   return ['shortlist', 'placement office', 'pre-placement talk', 'assessment', 'CGPA', 'internship', ...[...names].slice(0, 25)].join(', ').slice(0, 600) + '.';
@@ -79,7 +81,7 @@ export class VoiceService {
   }
 
   // ---------- Settings and state ----------
-  settings() { const saved = this.store.read().voice || {}; return { provider: saved.provider === 'groq' ? 'groq' : 'local', groqConsent: saved.groqConsent === true, autoAsk: saved.autoAsk === true }; }
+  settings() { const saved = this.store.read().voice || {}; return { provider: saved.provider === 'groq' ? 'groq' : 'local', groqConsent: saved.groqConsent === true, runSpoken: saved.runSpoken !== false, readAloud: saved.readAloud !== false }; }
   hasEngine() { return existsSync(join(this.engineFolder, ENGINE)) && existsSync(join(this.engineFolder, SILENCE_MODEL)); }
   async hasModel() { return (await stat(this.modelPath).catch(() => null))?.size === this.model.bytes; }
   groqKey() { return !!this.cloud?.key('groq'); }
@@ -95,7 +97,7 @@ export class VoiceService {
   async saveSettings(input) {
     const next = this.settings();
     if ('provider' in input) { if (!['local', 'groq'].includes(input.provider)) throw new AppError('VOICE_SETTINGS', 'Choose where your speech is turned into text.'); next.provider = input.provider; }
-    for (const key of ['groqConsent', 'autoAsk']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('VOICE_SETTINGS', 'That voice setting could not be saved. Try again.'); next[key] = input[key]; }
+    for (const key of ['groqConsent', 'runSpoken', 'readAloud']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('VOICE_SETTINGS', 'That voice setting could not be saved. Try again.'); next[key] = input[key]; }
     if (next.provider === 'groq' && !this.groqKey()) throw new AppError('VOICE_SETTINGS', 'Add your free Groq key under Free cloud AI models first, then choose Groq here.');
     if (next.provider === 'groq' && !next.groqConsent) throw new AppError('VOICE_SETTINGS', 'Tick the box that lets InboxPilot send your recordings to Groq.');
     // Going back to this PC also takes back the permission to send recordings.

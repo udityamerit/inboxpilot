@@ -18,7 +18,7 @@ const SYNC_EVERY = 2 * MINUTE;       // how often Gmail Drafts are compared whil
 const LATE = 5 * MINUTE;             // later than this, the app was closed or asleep: you get a new undo window
 const STALE = 24 * HOUR;             // older than this, an application is yours to look at again
 const BOUNCES = 2;                   // this many automatic applications sent back within a week, and sending stops
-const UNUSUAL = 10;                  // more automatic sends than this in one hour are not normal
+const UNUSUAL = 10;                  // more sends without your own yes than this in one hour are not normal
 export const DECLINED_DAYS = 90;
 const PAUSE_REASONS = {
   AUTH_REVOKED: 'Google ended InboxPilot’s access to your personal Gmail. Connect it again, then resume.',
@@ -28,6 +28,10 @@ const PAUSE_REASONS = {
   UNUSUAL: `More than ${UNUSUAL} applications went out within an hour, which is unusual. Check your Sent mail, then resume.`,
 };
 export const sendingState = state => ({ paused: false, pausedAt: '', auto: null, notices: [], ...(state.sending || {}) });
+const CHANGED = 'It changed after you agreed to send it. Read it again first.';
+// What you agree to on a list: the address, the subject, the letter, the resume and the account it goes out from. Gmail's own
+// id for the stored draft is not part of it, since Gmail gives the same draft a new one now and then. '' never agrees.
+export const listHash = (draft, attachments) => { try { return approvalHash({ ...draft, gmail: null }, attachments); } catch { return ''; } };
 const plain = text => String(text || '').replace(/\s+/g, ' ').trim();
 const minutes = count => count === 1 ? '1 minute' : `${count} minutes`;
 
@@ -108,7 +112,7 @@ export class Outbox {
     await this.change(id, (current, data) => {
       Object.assign(current, { to, others, strangeFiles, subject, body: text, attachmentIds, gmail: { id: found.id, messageId: found.messageId, threadId: found.threadId, at: this.stamp() } });
       if (same) return;
-      current.approval = null; current.editedInGmail = this.stamp();
+      current.approval = null; current.editedInGmail = this.stamp(); current.yours = true;
       if (notes) { const own = draft.letterNotes || []; current.reviewNotes = [...notes, ...(current.reviewNotes || []).filter(item => !own.includes(item))]; current.letterNotes = notes; }
       note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version.`, this.stamp(), draftInboxes(data, current));
     });
@@ -171,14 +175,15 @@ export class Outbox {
   }
 
   // ---------- Review or outbox ----------
-  // An application written for Automatic mode goes to the outbox when every check passes, else to you with the reasons.
-  // With `tell` false the caller reports several applications at once (announceAll).
+  // An application written for Automatic mode, or one on a list you confirmed, goes to the outbox when every check passes,
+  // else to you with the reasons. With `tell` false the caller reports several applications at once (announceAll).
   async settle(id, { keepTime = false, tell = true } = {}) {
     const { state, draft } = this.find(id);
-    if (!draft || !OPEN.has(draft.status) || draft.mode !== 'automatic' || (keepTime && draft.status === 'review')) return null;
+    if (!draft || !OPEN.has(draft.status) || !['automatic', 'command'].includes(draft.mode) || (keepTime && draft.status === 'review')) return null;
     const now = this.now(), written = await this.written(draft, state).catch(() => null);
     const result = decide(draft, state, { now, written: written || 0 });
     if (written === null) result.held.push('InboxPilot could not look in your Sent mail for an earlier application.');
+    if (!this.agreed(draft, state)) result.held.unshift(CHANGED);
     const waiting = keepTime && draft.sendAt ? +new Date(draft.sendAt) : 0;
     let held = result.held;
     // The daily limit counts what is waiting to go out today as well.
@@ -187,12 +192,39 @@ export class Outbox {
     if (!held.length && !waiting && queue.length >= today) held = [`${queue.length === 1 ? 'One application is' : `${queue.length} applications are`} waiting to go out, which reaches your daily limit.`];
     const sendAt = waiting || Math.max(now + state.settings.undoMinutes * MINUTE, result.until, ...queue.map(item => +new Date(item.sendAt) + SEND_GAP));
     await this.change(id, (current, data) => {
-      Object.assign(current, { gates: result.gates, held, status: held.length ? 'review' : 'outbox', sendAt: held.length ? '' : new Date(sendAt).toISOString() });
+      Object.assign(current, { gates: result.gates, held, status: held.length ? 'review' : 'outbox', sendAt: held.length ? '' : new Date(sendAt).toISOString(), ...(held.length ? this.released(current) : {}) });
       if (held.length) note(data, 'draft', `The application for ${named(current.role, current.company)} is held for you: ${held[0]}`, this.stamp(), draftInboxes(data, current));
     });
     if (tell && held.length) await this.tell('An application waits for you', `${named(draft.role, draft.company)}. ${held[0]}`, { draftId: id });
     else if (tell && !waiting) await this.announce(id);
     return { held, sendAt };
+  }
+  // ---------- Applications a command sends ----------
+  // An application on a list you confirmed goes out exactly as it stood on that list. Its fingerprint is kept with it: a
+  // change of the address, the letter or the resume after that brings it back to you.
+  agreed(draft, state) { return draft.mode !== 'command' || (!!draft.agreed?.hash && draft.agreed.hash === listHash(draft, state.attachments)); }
+  released(draft) { return draft.mode === 'command' ? { mode: 'manual', agreed: null } : {}; }
+  // Puts one item of a confirmed list into the outbox. `hash` is its fingerprint on the list. Returns { held, sendAt }.
+  agree(id, { hash: expected, command, routine = '' }) {
+    return this.exclusive(id, async () => {
+      const before = this.find(id).draft;
+      if (!before || before.status !== 'review') return { held: ['It no longer waits for you.'], sendAt: 0 };
+      if (before.gmail?.id) {
+        const outcome = await this.pull(id);
+        if (outcome === 'gone') return { held: ['It is no longer in your Gmail Drafts.'], sendAt: 0 };
+      } else if (!(await this.place(id))) return { held: [this.find(id).draft?.gmailError || 'Its draft could not be written to Gmail.'], sendAt: 0 };
+      const { state, draft } = this.find(id);
+      if (!expected || listHash(draft, state.attachments) !== expected) return { held: [CHANGED], sendAt: 0 };
+      await this.change(id, current => { Object.assign(current, { mode: 'command', agreed: { hash: expected, command, routine, at: this.stamp() } }); });
+      const settled = await this.settle(id, { tell: false });
+      return settled || { held: ['It no longer waits for you.'], sendAt: 0 };
+    });
+  }
+  // Takes back what a command or a routine has not sent yet.
+  async release(match, why) {
+    let count = 0;
+    await this.store.update(state => { for (const draft of state.drafts) if (draft.status === 'outbox' && draft.mode === 'command' && match(draft.agreed || {})) { count++; Object.assign(draft, { status: 'review', sendAt: '', held: [why], mode: 'manual', agreed: null }); } });
+    return count;
   }
   async announce(id) {
     const { draft } = this.find(id);
@@ -228,7 +260,7 @@ export class Outbox {
     const warning = this.security(sending.accepted || []);
     if (warning) { await this.selfPause(warning.code, warning.reason); return null; }
     const since = Math.max(this.now() - HOUR, +new Date(sending.resumedAt || 0) || 0);
-    if (state.drafts.filter(draft => draft.approval?.mode === 'rule' && ['sent', 'uncertain'].includes(draft.status) && +new Date(draft.approval.at) > since).length >= UNUSUAL) { await this.selfPause('UNUSUAL'); return null; }
+    if (state.drafts.filter(draft => draft.approval?.mode === 'rule' && (!draft.agreed || draft.agreed.routine) && ['sent', 'uncertain'].includes(draft.status) && +new Date(draft.approval.at) > since).length >= UNUSUAL) { await this.selfPause('UNUSUAL'); return null; }
     const due = state.drafts.filter(draft => draft.status === 'outbox' && +new Date(draft.sendAt) <= this.now()).sort((a, b) => a.sendAt.localeCompare(b.sendAt))[0];
     return this.exclusive(due.id, () => this.deliverOne(due.id));
   }
@@ -249,6 +281,7 @@ export class Outbox {
       if (draft?.status !== 'outbox') return null;
       written = await this.written(draft, state);
     } catch (error) { if (error.code === 'AUTH_REVOKED') await this.selfPause('AUTH_REVOKED'); return null; }
+    if (!this.agreed(draft, state)) return this.hold(id, [CHANGED]);
     const result = decide(draft, state, { now: this.now(), written });
     if (result.held.length) return this.hold(id, result.held, result.gates);
     if (result.until > this.now()) { await this.change(id, current => { current.sendAt = new Date(result.until).toISOString(); current.gates = result.gates; }); return null; }
@@ -259,7 +292,7 @@ export class Outbox {
     }
   }
   async hold(id, held, gates) {
-    await this.change(id, (current, state) => { Object.assign(current, { status: 'review', sendAt: '', held, ...(gates ? { gates } : {}) }); note(state, 'draft', `The application for ${named(current.role, current.company)} was not sent and is held for you: ${held[0]}`, this.stamp(), draftInboxes(state, current)); });
+    await this.change(id, (current, state) => { Object.assign(current, { status: 'review', sendAt: '', held, ...(gates ? { gates } : {}), ...this.released(current) }); note(state, 'draft', `The application for ${named(current.role, current.company)} was not sent and is held for you: ${held[0]}`, this.stamp(), draftInboxes(state, current)); });
     const { draft } = this.find(id);
     if (draft) await this.tell('An application waits for you', `${named(draft.role, draft.company)}. ${held[0]}`, { draftId: id });
     return null;
@@ -294,6 +327,7 @@ export class Outbox {
       const stop = blockers(draft, state);
       if (stop.length) throw new AppError(/resume/.test(stop[0]) ? 'RESUME_REQUIRED' : 'DRAFT', stop[0]);
       const actual = approvalHash(draft, state.attachments);
+      if (mode === 'rule' && !this.agreed(draft, state)) throw new AppError('DRAFT_CHANGED', CHANGED);
       if (mode === 'review' && actual !== expected) throw new AppError('DRAFT_CHANGED', 'The draft or attachments changed. Review them again.');
       // Building the message checks every resume against the fingerprint it was approved with.
       const raw = mimeMessage(draft, account.email, state.attachments);
@@ -363,7 +397,7 @@ export class Outbox {
       const { draft } = this.find(id);
       if (!draft) throw new AppError('DRAFT_MISSING', 'Draft not found.');
       if (!OPEN.has(draft.status)) throw new AppError('DRAFT_STATE', 'Only unsent drafts can be discarded.');
-      await this.change(id, current => { Object.assign(current, { status: 'review', sendAt: '', mode: 'manual', held: [] }); });
+      await this.change(id, current => { Object.assign(current, { status: 'review', sendAt: '', mode: 'manual', held: [], agreed: null, yours: true }); });
       if (draft.gmail?.id) {
         try { await this.mail.deleteDraft(draft.accountId, draft.gmail.id); }
         catch (error) { throw new AppError('DRAFT_DELETE', `This application will not be sent, but its draft could not be deleted from Gmail. ${error instanceof AppError ? error.message : 'Try Discard again in a few minutes.'}`, 502); }
@@ -377,13 +411,13 @@ export class Outbox {
     return this.exclusive(id, async () => {
       const { draft } = this.find(id);
       if (draft?.status !== 'outbox') throw new AppError('DRAFT_STATE', 'This application is no longer waiting to go out.');
-      await this.change(id, current => { Object.assign(current, { status: 'review', sendAt: '', mode: 'manual', held: [] }); });
+      await this.change(id, current => { Object.assign(current, { status: 'review', sendAt: '', mode: 'manual', held: [], agreed: null, yours: true }); });
       return { kept: true };
     });
   }
   // Everything that waits comes back to you, when Automatic is switched off.
   static recall(state, why) {
-    for (const draft of state.drafts) if (draft.status === 'outbox') Object.assign(draft, { status: 'review', sendAt: '', held: [why] });
+    for (const draft of state.drafts) if (draft.status === 'outbox') Object.assign(draft, { status: 'review', sendAt: '', held: [why], ...(draft.mode === 'command' ? { mode: 'manual', agreed: null } : {}) });
   }
 
   async pause() {

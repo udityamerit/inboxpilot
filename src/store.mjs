@@ -5,11 +5,13 @@ import { spawn } from 'node:child_process';
 import { AppError } from './errors.mjs';
 
 export const initialState = () => ({
-  version: 2, oauth: {}, cloud: {}, voice: { provider: 'local', groqConsent: false, autoAsk: false }, style: { examples: [], signature: '', learnedAt: '' }, accounts: [], attachments: [], alerts: [], drafts: [], suggestions: [], filtered: [], conversations: [], profileSources: [], knowledge: [], processed: {}, slots: {}, audit: [],
+  version: 2, oauth: {}, cloud: {}, voice: { provider: 'local', groqConsent: false, runSpoken: true, readAloud: true }, style: { examples: [], signature: '', learnedAt: '' }, accounts: [], attachments: [], alerts: [], drafts: [], suggestions: [], filtered: [], conversations: [], profileSources: [], knowledge: [], processed: {}, slots: {}, audit: [],
   // Pausing (by you, or by InboxPilot itself) and notices kept for after quiet hours; jobs you turned down, by key.
   sending: { paused: false, pausedAt: '', auto: null, notices: [] }, declined: {},
   // Applications you asked for that are still to be written (agent/requests.mjs).
   requests: [],
+  // What you asked InboxPilot to do, step by step (agent/commands.mjs), and the commands you saved to run by themselves.
+  commands: [], routines: [],
   profile: { name: '', email: '', identity: '', persona: 'student', skills: '', projects: '', interests: '', confirmed: false },
   settings: { enabled: false, sync: 'live', intervalMinutes: 30, jobPortals: [], times: ['07:00', '09:00', '12:00'], timezone: 'Asia/Calcutta', query: 'in:inbox', account: 'all', scanMode: 'important', lookbackDays: 7, model: '', calendar: false, notifications: true, reminderMinutes: 30, name: '', resumeFacts: '', resumeId: '', autoDraft: true, applications: 'manual', sources: { recruiter: 'same', placement: 'same' }, undoMinutes: 10, dailyCap: 15, quietHours: { on: true, from: '23:00', to: '07:00' }, onlyTo: [], blocked: [], automaticCloud: false, signature: '', template: 'Hello,\n\nI am interested in the {role} opportunity at {company}. Please find my resume attached for your review.\n\nThank you,\n{name}' },
 });

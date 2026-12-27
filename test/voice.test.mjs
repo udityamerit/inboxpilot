@@ -120,7 +120,7 @@ test('Groq hears a recording only after you add a key and agree, and going back 
 });
 
 test('when Groq fails, your PC reads the recording instead', async t => {
-  const state = initialState(); state.voice = { provider: 'groq', groqConsent: true, autoAsk: false };
+  const state = initialState(); state.voice = { provider: 'groq', groqConsent: true, runSpoken: true };
   const { voice } = await voiceWith(t, { state, cloud: { key: () => 'x', transcribe: async () => { throw new Error('down'); } } });
   const result = await voice.transcribe(second);
   assert.equal(result.engine, 'local'); assert.equal(result.text, 'Which jobs suit me?'); assert.match(result.note, /done on your PC/);

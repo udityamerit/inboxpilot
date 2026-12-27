@@ -2,7 +2,7 @@
 // shortlists, drives and openings, placement-office mail, replies to your applications), the time it covers ("this week",
 // "tomorrow", "in the next 3 days") in your time zone, and any company it names. Code then builds the table or cards from
 // what InboxPilot has already read, each row linked to its email, so no test, shortlist or opening is ever invented.
-// A question the word patterns cannot place goes to the model, which only picks one of the read-only lookups in ASK_TOOLS;
+// A question the word patterns cannot place goes to the model, which only picks from the list of actions (agent/actions.mjs);
 // code runs it. A question none of them fits becomes a search of your brief, and the model may then write a sentence or
 // two about the emails found, and only about those.
 import { toUtc } from './pipeline/dates.mjs';
@@ -52,26 +52,16 @@ export function questionRange(text, { now, timeZone }) {
 // What a question is about. The first match wins, so "the Acme test deadline" is about deadlines.
 const TOPICS = [
   ['shortlists', /\b(?:clear(?:ed)?|qualif(?:y|ied)|get through|got through|make it|made it) (?:to |in |through |into )?(?:the |my |any |this |that )?(?:[\w&.-]+ ){0,3}(?:rounds?|tests?|assessments?|interviews?|lists?|drives?)\b|\b(?:shortlist(?:ed|s)?|selected|selection lists?|final selects?|my name|am i (?:in|on)|names? me|named me|listed me|lists? (?:with|naming) me)\b/],
-  ['deadlines', /\b(?:deadlines?|due|last (?:dates?|days?) (?:to|for|of)|last dates?|apply by|register by|closing|closes|close (?:today|tomorrow|soon|this)|expir\w*|(?:have|need|supposed) to (?:submit|fill|finish|complete|register|apply)|(?:must|should) i (?:submit|fill|finish|complete|register))\b/],
+  ['deadlines', /\b(?:deadlines?|due|last (?:dates?|days?) (?:to|for|of)|last dates?|apply by|register by|closing|closes|close (?:today|tomorrow|soon|this)|(?:registrations?|applications?|forms?|links?|portals?) (?:close|end)|expir\w*|(?:have|need|supposed) to (?:submit|fill|finish|complete|register|apply)|(?:must|should) i (?:submit|fill|finish|complete|register))\b/],
   ['replies', /\b(?:repl(?:y|ied|ies)|respond(?:ed)?|he(?:ar|ard) (?:back|from)|(?:get|got|gotten|getting) back|(?:write|wrote|written|writing) back|answered|response)\b/],
   ['placement', /\b(?:placement (?:office|cell|team)|cdc|from (?:the )?placement|(?:university|college|campus) (?:e?mails?|send|sent|office)|(?:from|by) (?:my |the )?(?:university|college|campus))\b/],
-  ['events', /\b(?:tests?|assessments?|exams?|interviews?|ppts?|pre-?placement talks?|talks?|rounds?|events?|schedule[ds]?|calendar|agenda|meetings?|what(?:'s| is) on)\b/],
+  ['events', /\b(?:tests?|assessments?|exams?|interviews?|ppts?|pre-?placement talks?|talks?|rounds?|events?|schedule[ds]?|calendar|agenda|meetings?|what(?:'s| is) on(?! my plate))\b/],
   ['drives', /\b(?:drives?|openings?|jobs?|opportunit(?:y|ies)|hiring|recruiting|internships?|roles?|positions?|vacanc\w*|apply|eligible|compan(?:y|ies) (?:are |is |that |which )?(?:com(?:e|ing)|came|visit\w*))\b/],
   ['latest', /\b(?:what(?:'s| is|s) new|anything new|new (?:e?mails?|messages?)|latest|summar(?:y|i[sz]e)|catch me up|important (?:e?mails?|messages?)|(?:did|have) i miss(?:ed)?|recent(?:ly)?|(?:any|my) (?:updates?|activity)|(?:check|open|read|show)(?: me)? (?:my |the )?(?:inbox|e?mails?|messages?)$|(?:happened|happening|going on) (?:in|with) my (?:inbox|e?mails?|mailbox))\b/],
-  ['agenda', /\b(?:what (?:do|have) i (?:have|got)|(?:do i have|is there|have i got) (?:any ?thing|something)|any ?thing (?:on|for|planned|i (?:have|need) to)|what(?:'s| is|s) (?:happening|coming up|next|planned|there)|coming up|my (?:day|week|plans?)|am i (?:free|busy)|(?:free|busy) (?:on|today|tomorrow|this|next)|what (?:should|must|do) i (?:need to )?do|to ?do)\b/],
+  ['agenda', /\b(?:do i (?:have|need) to (?:do|send|submit|finish|prepare)|what (?:do|have) i (?:have|got)|(?:do i have|is there|have i got) (?:any ?thing|something)|any ?thing (?:on|for|planned|i (?:have|need) to)|on my plate|what(?:'s| is|s) (?:happening|coming up|next|planned|there)|coming up|my (?:day|week|plans?)|am i (?:free|busy)|(?:free|busy) (?:on|today|tomorrow|this|next)|what (?:should|must|do) i (?:need to )?do|to ?do)\b/],
 ];
 // The lookups a question can use. They only read what InboxPilot has already stored; none sends or changes anything.
-export const ASK_TOOLS = {
-  events: 'tests, assessments, interviews, talks, rounds: when they are',
-  deadlines: 'last dates to apply, register, fill or submit something',
-  agenda: 'everything planned on a day or in the coming days, whether the person is free, what to do first',
-  shortlists: 'results: whether the person was selected, shortlisted, rejected or cleared a round',
-  drives: 'jobs, internships, campus drives, companies that are hiring, what suits the person, eligibility',
-  placement: 'what the placement office, college or university sent',
-  replies: 'whether recruiters or companies answered applications the person sent',
-  latest: 'a summary of the newest or most important emails',
-  search: 'anything else, such as finding an email about a certain subject, person or document',
-};
+const LOOKUPS = new Set(['events', 'deadlines', 'agenda', 'shortlists', 'drives', 'placement', 'replies', 'latest', 'search']);
 const KIND_WORDS = [['interview', /\binterviews?\b/], ['test', /\b(?:tests?|assessments?|exams?|coding (?:round|challenge))\b/], ['talk', /\b(?:ppts?|pre-?placement talks?|talks?|webinars?)\b/], ['round', /\b(?:rounds?|selection process|group discussions?)\b/]];
 const STOP = new Set('the a an and or of to in on at for from with by is are was were be been my me i you your what which who when where how do did does any have has had there this that these those about tell show list give all new latest please can could would should will anything something everything there um uh just now'.split(' '));
 const DAY_WORDS = /^(?:today|tonight|tomorrow|morning|afternoon|evening|night|week|weekend|month|next|coming|day|days|hours?|after|sunday|monday|tuesday|wednesday|thursday|friday|saturday|planned|scheduled|\d+)$/;
@@ -93,7 +83,7 @@ export function readQuestion(text, context, alerts = []) {
   const q = String(text || '').toLowerCase().replace(/[\u2018\u2019]/g, "'");
   const ask = { topic: context.topic || TOPICS.find(([, pattern]) => pattern.test(q))?.[0] || 'search', range: questionRange(q, context), kinds: [], company: namedCompany(q, alerts), text: q };
   const { previous } = context, kinds = KIND_WORDS.filter(([, pattern]) => pattern.test(q)).map(([kind]) => kind);
-  if (!context.topic && ask.topic === 'search' && ASK_TOOLS[previous?.topic] && previous.topic !== 'search' && (ask.range || ask.company) && q.split(/\s+/).length <= 8 && /^(?:and|also|then|ok(?:ay)?|what about|how about|what of|on|in|for|only|next|tomorrow|today|this)\b/.test(q)) {
+  if (!context.topic && ask.topic === 'search' && LOOKUPS.has(previous?.topic) && previous.topic !== 'search' && (ask.range || ask.company) && q.split(/\s+/).length <= 8 && /^(?:and|also|then|ok(?:ay)?|what about|how about|what of|on|in|for|only|next|tomorrow|today|this)\b/.test(q)) {
     const before = String(previous.text || '').toLowerCase();
     ask.topic = previous.topic; ask.followsUp = true;
     ask.range ||= questionRange(before, context); ask.company ||= previous.company || '';
@@ -102,14 +92,6 @@ export function readQuestion(text, context, alerts = []) {
   // "Anything tomorrow?" names a day and nothing else: that is the day's plan.
   if (!context.topic && ask.topic === 'search' && ask.range && !ask.range.past && !ask.company && !q.split(/[^a-z0-9]+/).some(word => word.length > 2 && !STOP.has(word) && !DAY_WORDS.test(word))) ask.topic = 'agenda';
   return ask;
-}
-
-// The model picks the lookup for a question the patterns above cannot place. It sees the question and the list of
-// lookups, never your mail, and whatever it answers can only be one of them.
-const PICK_PROMPT = `You choose which lookup answers a question a student or job seeker asks about their own email. The question may be spoken, so ignore filler words and small mistakes. Lookups:\n${Object.entries(ASK_TOOLS).map(([name, about]) => `- ${name}: ${about}`).join('\n')}\nReturn JSON with lookup.`;
-export async function pickLookup(provider, model, question) {
-  const result = await provider.generate({ model, schema: { type: 'object', properties: { lookup: { type: 'string', enum: Object.keys(ASK_TOOLS) } }, required: ['lookup'] }, numCtx: 8192, numPredict: 30, timeoutMs: 30_000, messages: [{ role: 'system', content: PICK_PROMPT }, { role: 'user', content: JSON.stringify({ question: String(question).slice(0, 500) }) }] });
-  try { const { lookup } = JSON.parse(result.text); return Object.hasOwn(ASK_TOOLS, lookup) ? lookup : 'search'; } catch { return 'search'; }
 }
 
 const format = (at, timeZone, withTime = true) => new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', ...(withTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) }).format(new Date(at));
@@ -221,7 +203,7 @@ function drives(state, ask, { now, timeZone }) {
       if (!ofCompany(ask.company, post.company, alert.company)) continue;
       const can = post.eligibilityCheck?.status || alert.eligibilityCheck?.status || '', score = Number.isFinite(post.match?.score) ? post.match.score : null;
       if (onlyEligible && can === 'not-eligible') { left++; continue; }
-      rows.push({ at: +new Date(alert.receivedAt), score: score ?? { strong: 80, some: 50, weak: 20 }[post.fit] ?? 0, strong: post.fit === 'strong', can, cells: [post.company || alert.company || '', post.role || '', `${post.fit ? `${post.fit[0].toUpperCase()}${post.fit.slice(1)}` : 'Not judged'}${score === null ? '' : ` (${score})`}`, { eligible: 'Yes', 'not-eligible': 'No' }[can] || 'Not known', post.deadline?.at ? format(post.deadline.at, timeZone, post.deadline.timeGiven !== false) : ''], ...sourceOf(alert) });
+      rows.push({ recruiter: post.recruiterEmail && alert.openings?.length ? post.recruiterEmail : '', at: +new Date(alert.receivedAt), score: score ?? { strong: 80, some: 50, weak: 20 }[post.fit] ?? 0, strong: post.fit === 'strong', can, cells: [post.company || alert.company || '', post.role || '', `${post.fit ? `${post.fit[0].toUpperCase()}${post.fit.slice(1)}` : 'Not judged'}${score === null ? '' : ` (${score})`}`, { eligible: 'Yes', 'not-eligible': 'No' }[can] || 'Not known', post.deadline?.at ? format(post.deadline.at, timeZone, post.deadline.timeGiven !== false) : ''], ...sourceOf(alert) });
     }
   }
   rows.sort((a, b) => (best ? b.score - a.score : 0) || b.at - a.at);

@@ -1,0 +1,185 @@
+{
+ "apply to all matching jobs, but leave out fabrikam.": [
+  "find_jobs",
+  "write_drafts",
+  "send_applications"
+ ],
+ "apply to all the jobs that fit, but skip fabrikam.": [
+  "find_jobs",
+  "write_drafts",
+  "send_applications"
+ ],
+ "book a cab for my interview": [
+  "not_possible"
+ ],
+ "call the recruiter at contoso": [
+  "not_possible"
+ ],
+ "can i remove contoso from the list of apps that get sent?": [
+  "not_possible"
+ ],
+ "change it": [
+  "not_possible"
+ ],
+ "change the letter": [
+  "change_letter"
+ ],
+ "change the undo time to zero": [
+  "not_possible"
+ ],
+ "contoso and tailspin.": [
+  "open_page",
+  "find_jobs"
+ ],
+ "do i have to send anything today": [
+  "latest",
+  "applications"
+ ],
+ "go for the top one": [
+  "applications"
+ ],
+ "how do i log out of my university gmail account? can you help me with that?": [
+  "not_possible"
+ ],
+ "how do i only keep northwind and tailspin on the list?": [
+  "not_possible"
+ ],
+ "i changed my mind, can you just forget about the list and don't send it?": [
+  "cancel_application"
+ ],
+ "i'm having second thoughts, can you just not send the list? i don't want to go through with it anymore.": [
+  "stop_command"
+ ],
+ "is there a way to send applications automatically without being prompted each time?": [
+  "not_possible"
+ ],
+ "let me remove all but the first two from the list.": [
+  "not_possible"
+ ],
+ "log me out of my university gmail account?": [
+  "not_possible"
+ ],
+ "make sure nothing from the list gets sent.": [
+  "pause_sending"
+ ],
+ "make sure nothing on the list is sent.": [
+  "pause_sending"
+ ],
+ "mark my resume as approved": [
+  "not_possible"
+ ],
+ "no applications get sent out for the moment?": [
+  "pause_sending"
+ ],
+ "nope, leave them": [
+  "stop_command"
+ ],
+ "nothing on the list should be sent, right?": [
+  "replies"
+ ],
+ "only draft the first one": [
+  "find_jobs",
+  "write_drafts"
+ ],
+ "order a pizza": [
+  "not_possible"
+ ],
+ "play some music": [
+  "not_possible"
+ ],
+ "prepare an application letter for northwind traders and keep it unsent?": [
+  "find_jobs",
+  "write_drafts"
+ ],
+ "quick, check the inbox for new emails!": [
+  "scan"
+ ],
+ "send all the waiting applications, but leave out the one for fabrikam?": [
+  "send_applications",
+  "cancel_application"
+ ],
+ "send applications to everyone hiring for ai, but skip tailspin": [
+  "find_jobs",
+  "write_drafts",
+  "send_applications"
+ ],
+ "set all mails to reviewed": [
+  "mark_reviewed"
+ ],
+ "set it up": [
+  "not_possible"
+ ],
+ "sign up on the bluepeak website for me": [
+  "not_possible"
+ ],
+ "stop the tailspin app from going live?": [
+  "not_possible"
+ ],
+ "stop the tailspin app, it's about to go out!": [
+  "stop_command"
+ ],
+ "take the tailspin application back before it gets sent?": [
+  "cancel_application"
+ ],
+ "take the tailspin application back, before it's sent?": [
+  "cancel_application"
+ ],
+ "tell me if you're available on friday?": [
+  "agenda"
+ ],
+ "tell me what i gotta submit before saturday?": [
+  "deadlines"
+ ],
+ "that thing from before": [
+  "unclear"
+ ],
+ "translate this to hindi": [
+  "not_possible"
+ ],
+ "use my personal email for work stuff only?": [
+  "choose_account"
+ ],
+ "use my personal email for work, is that okay?": [
+  "choose_account"
+ ],
+ "what does the email yes, send them all say": [
+  "email",
+  "send_applications"
+ ],
+ "what is the weather in delhi": [
+  "not_possible"
+ ],
+ "what skills do about me?": [
+  "profile"
+ ],
+ "what's the email that wide world sent? can you show me that?": [
+  "email"
+ ],
+ "with replying to the recruiter's email?": [
+  "replies"
+ ],
+ "write a poem about rain": [
+  "not_possible"
+ ],
+ "write an application letter for northwind traders and just save it for now?": [
+  "find_jobs",
+  "write_drafts"
+ ],
+ "write some job application letters for data science jobs and then let me take a look at them before you send them out?": [
+  "find_jobs",
+  "write_drafts",
+  "applications"
+ ],
+ "write some letters for the data science jobs and then let me review them before sending them out?": [
+  "find_jobs",
+  "write_drafts",
+  "mark_reviewed"
+ ],
+ "write something": [
+  "unclear"
+ ],
+ "write to contoso but hold off sending": [
+  "write_drafts",
+  "pause_sending"
+ ]
+}

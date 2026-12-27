@@ -193,6 +193,17 @@ export function letterFacts({ profile, resumeText = '', job, alert, style = {}, 
   return { examples, sign, resume, resumeLinks, jobText, check: letter => checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim }) };
 }
 
+// The model's answer as a letter: { letter, body, signed(text) }, without its own closing; `signed` ends a text with yours.
+function readLetter(text, sign) {
+  let letter; try { letter = JSON.parse(text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
+  if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
+  let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+  // Always end with the person's own signature, exactly once.
+  const closingAt = body.search(CLOSING);
+  if (closingAt >= 0) body = body.slice(0, closingAt).trim();
+  return { letter, body, signed: value => `${value}\n\n${sign}`.slice(0, 12000) };
+}
+
 export async function writeApplication({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', signal, evidence = [], neverClaim = [] }) {
   const { examples, sign, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
   const messages = [
@@ -207,13 +218,7 @@ export async function writeApplication({ provider, model, profile, resumeText = 
   ];
   const ask = async list => {
     const result = await provider.generate({ model, schema, signal, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
-    let letter; try { letter = JSON.parse(result.text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
-    if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
-    let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
-    // Always end with the person's own signature, exactly once.
-    const closingAt = body.search(CLOSING);
-    if (closingAt >= 0) body = body.slice(0, closingAt).trim();
-    const signed = text => `${text}\n\n${sign}`.slice(0, 12000);
+    const { letter, body, signed } = readLetter(result.text, sign);
     // A plain, consistent subject line: "Application for <Role> - <Name>".
     const modelSubject = letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim();
     const subject = (/^Application for .+ - .+/i.test(modelSubject) ? modelSubject : `Application for ${alert.role || 'the opportunity'} - ${profile.name}`).slice(0, 300);
@@ -232,4 +237,30 @@ export async function writeApplication({ provider, model, profile, resumeText = 
     } catch { /* The first letter stands, with its points shown. */ }
   }
   return { subject: best.subject, body: best.body, notes: best.notes, model: best.model, firstNotes: first.firstNotes };
+}
+
+// A letter changed the way you asked ("make it shorter", "mention my Tracker project"). It is held to the same checks as any
+// other letter; returns { body, notes, model }. The subject stays as it was.
+export async function reviseLetter({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [], letter, how }) {
+  const { sign, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
+  const closingAt = letter.body.search(CLOSING), current = (closingAt >= 0 ? letter.body.slice(0, closingAt) : letter.body).trim(), length = (current.match(/\S+/g) || []).length;
+  const shorter = /\b(?:short\w*|brief\w*|concise|trim|cut|tight\w*|crisp)\b/i.test(how), target = shorter ? Math.max(135, Math.round(length * 0.65)) : 0;
+  const messages = [
+    { role: 'system', content: instructions(profile.name) },
+    { role: 'user', content: JSON.stringify({ candidate: { name: profile.name, verifiedSkills: profile.skills, projectsAndExperience: profile.projects }, resume, resumeLinks, signature: sign, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40), jobEmail: jobText, jobKind: jobKind(jobText) }) },
+    { role: 'assistant', content: JSON.stringify({ subject: letter.subject, body: current }) },
+    { role: 'user', content: `${profile.name} asks you to change this letter: ${JSON.stringify(String(how).slice(0, 500))}\nMake that change and keep everything else as it was.${target ? ` Write about ${target} words, and never fewer than 125.` : ''} Every rule above still applies: no pay, duration, place, availability or dates, and no questions. Return the same JSON with subject and body.` },
+  ];
+  const ask = async list => {
+    const result = await provider.generate({ model, schema, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
+    const { body, signed } = readLetter(result.text, sign), whole = signed(body), notes = check({ subject: letter.subject, body: whole });
+    const clean = signed(withoutLogistics(body)), left = clean === whole ? notes : check({ subject: letter.subject, body: clean });
+    return { ...(left.length < notes.length ? { body: clean, notes: left } : { body: whole, notes }), all: notes, model: result.model, raw: result.text };
+  };
+  const first = await ask(messages);
+  if (!first.notes.length) return first;
+  try {
+    const second = await ask([...messages, { role: 'assistant', content: String(first.raw).slice(0, 6000) }, { role: 'user', content: `This letter did not pass these checks:\n${first.all.map(item => `- ${item}`).join('\n')}\nWrite the complete letter again with every point corrected. Return the same JSON with subject and body.` }]);
+    return second.notes.length < first.notes.length ? second : first;
+  } catch { return first; }
 }

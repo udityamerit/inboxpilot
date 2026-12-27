@@ -4,6 +4,7 @@
 // The first five depend on the email and are judged once, when the application is prepared (emailChecks). The other six
 // depend on the moment and are judged when it is prepared and again right before it is sent (decide). Quiet hours and
 // the time between two sends only delay an application; every other check holds it for you.
+import { AppError } from '../errors.mjs';
 import { address, hash } from '../mail.mjs';
 import { isCloudModel } from '../cloud.mjs';
 import { isFreeMail, scamSigns } from '../pipeline/genuine.mjs';
@@ -41,6 +42,17 @@ export function modeFor(settings, source) {
   return own === 'manual' || own === 'automatic' ? own : settings.applications === 'automatic' ? 'automatic' : 'manual';
 }
 export const anyAutomatic = settings => ['recruiter', 'placement'].some(source => modeFor(settings, source) === 'automatic');
+
+// What has to be in place before anything may be sent without asking you, by Automatic or by a routine. Every application
+// still has to pass all eleven checks.
+export function readyToSend(state, settings, before = 'you switch to Automatic') {
+  const fail = message => { throw new AppError('AUTOMATIC_SETUP', message); };
+  if (!state.profile.confirmed || state.profile.reviewPending) fail(`Confirm your profile before ${before}.`);
+  if (!settings.model) fail(`Choose a model for scanning before ${before}.`);
+  if (!state.attachments.some(file => file.approved)) fail(`Approve a resume before ${before}.`);
+  if (!state.accounts.some(account => canDraft(account) && account.enabled !== false)) fail(`Connect your personal Gmail and allow drafts and sending before ${before}.`);
+  if (isCloudModel(settings.model) && !settings.automaticCloud) fail('You use an online model. Allow automatic sending with an online model under Application rules, or choose a model on this computer.');
+}
 
 // What an automatic send rests on: your profile, your signature and your own rules about who may be written to. Changing
 // any of them sends every application that is still waiting back to you.

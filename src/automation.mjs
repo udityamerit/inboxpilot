@@ -13,7 +13,6 @@ import { contentKey } from './pipeline/copies.mjs';
 import { answeredBy, inOrder, priorityOf } from './pipeline/priority.mjs';
 import { bounceOf, bounceSummary } from './pipeline/bounce.mjs';
 import { ownResume, sortNotes, tidyMatches } from './pipeline/evidence.mjs';
-import { answerQuestion, modelSentence, pickLookup } from './ask.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { queueRevoke } from './background.mjs';
@@ -24,9 +23,11 @@ import { ProfileService } from './profile/service.mjs';
 import { hubOf } from './profile/hub.mjs';
 import { eligibilityCriteria, checkEligibility, preferenceConflict } from './profile/match.mjs';
 import { quietUntil } from './agent/hours.mjs';
+import { Commands, OPEN as OPEN_COMMANDS, commandsOf } from './agent/commands.mjs';
 import { Requests, requestsOf } from './agent/requests.mjs';
+import { Routines, routinesOf } from './agent/routines.mjs';
 import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
-import { anyAutomatic, emailChecks, markLinks, modeFor, ruleHash, sentToday, sourceOf } from './agent/policy.mjs';
+import { anyAutomatic, decide, emailChecks, markLinks, modeFor, readyToSend, ruleHash, sentToday, sourceOf } from './agent/policy.mjs';
 import { Outbox, sendingState } from './agent/outbox.mjs';
 import { askedSubject, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
 
@@ -414,7 +415,17 @@ export function groundOpenings(openings, parts, when) {
   return { openings: kept, stray };
 }
 // The job an application answers: one opening's own post, named by its role and company instead of the email's subject.
+// What the sending checks read about one post: `sourceFor(recruiterEmail)`.
+function checkSources(alert, fullText, recruiters, removed) {
+  if (!alert.openings) return () => ({ job: markLinks(fullText), around: '', removed });
+  const marked = splitOpenings(fullText, recruiters, { marked: true });
+  const around = marked.reduce((text, part) => text.replace(part.text, ''), markLinks(fullText)) + '\n' + introduction(marked[0], alert.openings);
+  return email => ({ job: marked.find(part => part.email === email)?.text || '', around, removed });
+}
 const openingJob = (message, part, opening) => ({ ...message, originalSubject: message.subject, subject: [opening.role || 'Opening', opening.company].filter(Boolean).join(' at '), text: part?.text || message.text });
+
+// One draft per job: the account that sends it, the address and the job's own names, or its email where it gives none.
+const jobKeyOf = (account, { recipient, company, role, messageId }) => hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company && role ? '' : messageId}`);
 
 // The addresses you applied to: an answer from one of them is a reply to your application.
 const appliedAddresses = state => new Set(state.drafts.filter(draft => ['sent', 'uncertain'].includes(draft.status) && draft.to).map(draft => draft.to.toLowerCase()));
@@ -441,6 +452,8 @@ const pruneConversations = (list, now) => list.filter(item => +new Date(item.upd
 // The description of a calendar entry: where it came from, the words it was read from, and the email's links.
 const calendarText = (alert, lead = 'Created by InboxPilot from') => [`${lead} ${alert.subject}. Verify against the original email.`, alert.event.quote ? `The email says: ${alert.event.quote}` : '', alert.event.endAssumed ? 'The email gives no end time, so one hour is shown.' : '', ...(alert.links || [])].filter(Boolean).join('\n');
 
+const ASSISTANT_TEXT = 'This email contains text written to an AI assistant. InboxPilot ignored it.';
+
 // Runs fn over items with at most `limit` running at once, keeping the order of the results.
 async function mapLimit(items, limit, fn) {
   const results = new Array(items.length); let next = 0;
@@ -456,7 +469,7 @@ function styleFor(state) {
 }
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); this.commands=new Commands(this); this.routines=new Routines({store,commands:this.commands,outbox:this.outbox,now,ready:state=>readyToSend(state,state.settings,'a routine may send for you')}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   // The brief: each email with its priority group, in the order it is shown.
@@ -464,7 +477,7 @@ export class Automation {
   publicState() {
     // Every list holds only what belongs to the account you chose; the accounts themselves are listed to choose from.
     const whole=this.store.read(),state=scoped(whole);
-    return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,requests:requestsOf(state),overleaf:state.overleaf||null };
+    return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,requests:requestsOf(state),routines:this.routines.list(whole),overleaf:state.overleaf||null };
   }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
@@ -472,12 +485,12 @@ export class Automation {
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
-  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); this.requests.begin().catch(()=>{}); }
+  start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); this.requests.begin().catch(()=>{}); this.commands.begin().catch(()=>{}); }
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
   beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
   // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
-  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.outbox.sync();await this.outbox.deliver();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
-  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.requests.stop(); await this.refreshing; }
+  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.requests.stop(); await this.commands.stop(); await this.refreshing; }
   // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
   async tell(title,body,extra={}) {
     const settings=this.store.read().settings;if(!settings.notifications)return;
@@ -543,7 +556,7 @@ export class Automation {
     if(accountId!==ALL&&!accounts.some(account=>account.id===accountId))throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
     await this.store.update(state=>{state.settings={...state.settings,account:accountId};});
     if(this.running&&(this.scanning||[]).some(id=>!mayFetch(this.store.read(),id)))this.halted='account';
-    this.requests.pump();
+    this.requests.pump();this.commands.pump();
     return {account:accountId};
   }
   // "Scan now": the account you chose, or every connected account at once ('all').
@@ -842,7 +855,7 @@ export class Automation {
       alert.attachmentNotes.push('This email lists the students it is for, and your ID is not among them. Check the original if you expected to be.');
     }
     alert.matches=tidyMatches(alert,state.attachments);
-    if(instructionsRemoved)alert.attachmentNotes.push('This email contains text written to an AI assistant. InboxPilot ignored it.');
+    if(instructionsRemoved)alert.attachmentNotes.push(ASSISTANT_TEXT);
     // A doubtful call is shown with its reasons, as general mail of normal importance, and never added to your calendar.
     if(genuine.verdict==='doubtful'||genuine.verdict==='scam') {
       alert.genuine={verdict:genuine.verdict==='scam'?'likely-scam':'doubtful',reasons:genuine.reasons};
@@ -880,11 +893,9 @@ export class Automation {
     if(left.some(item=>item.why))await this.store.update(data=>{const current=data.alerts.find(item=>item.id===id);if(current)current.attachmentNotes=[...current.attachmentNotes,...left.filter(item=>item.why).map(({view,why})=>`No application was drafted for ${[view.role,view.company].filter(Boolean).join(' at ')||'this job'}: ${why}`)];});
     // What the sending checks read: each post's own words and, for a list, what is written around the posts. A rule in the
     // introduction ("do not write to the companies") stands in the first post's text, and holds for every post.
-    const marked=left.some(item=>!item.why)&&alert.openings?splitOpenings(fullText,recruiters,{marked:true}):[];
-    const around=marked.reduce((text,part)=>text.replace(part.text,''),alert.openings?markLinks(fullText):'')+'\n'+introduction(marked[0],alert.openings);
+    const sourceFor=left.some(item=>!item.why)?checkSources(alert,fullText,recruiters,instructionsRemoved):null;
     for(const {view,job} of left.filter(item=>!item.why)) {
-      const source=alert.openings?{job:marked.find(part=>part.email===view.recruiterEmail)?.text||'',around}:{job:markLinks(fullText),around:''};
-      const write=()=>this.prepareDraft(view,job,{source:{...source,removed:instructionsRemoved},settle:!drafting});
+      const write=()=>this.prepareDraft(view,job,{source:sourceFor(view.recruiterEmail),settle:!drafting});
       if(drafting)drafting.push(write);else await write();
     }
     if(!existing&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.tell('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
@@ -932,7 +943,8 @@ export class Automation {
   }
   // Writes one application. `source` is what the sending checks read (see processMessage); without it, or by hand, the draft
   // always waits for you. With `settle` it goes straight to the outbox or to your review; a scan does that at its end.
-  async prepareDraft(alert,message,{manual=false,source=null,settle=true}={}) {
+  // A command passes `manual` with a source, so that its checks are known, and `declined` when you did not name the job.
+  async prepareDraft(alert,message,{manual=false,source=null,settle=true,declined=manual,priority=manual?PRIORITY.ask:PRIORITY.letter}={}) {
     const state=this.store.read(),settings=state.settings,profile=state.profile;
     const recipient=address(alert.recruiterEmail);
     if(!recipient&&!manual)return null;
@@ -944,24 +956,23 @@ export class Automation {
     // Applications go out from your personal Gmail, whichever inbox the job reached.
     const sender=sendingAccount(state.accounts,alert.accountId);
     // One draft per job, whichever inbox the job reached: the key names the account that sends it.
-    const jobKey=account=>hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company&&role?'':message.id}`);
-    const key=jobKey(sender?.id||alert.accountId),earlier=jobKey(alert.accountId);
+    const key=jobKeyOf(sender?.id||alert.accountId,{recipient,company,role,messageId:message.id}),earlier=jobKeyOf(alert.accountId,{recipient,company,role,messageId:message.id});
     // Also when the email was read again and its names are read differently now: one email, one address, one application.
     const same=draft=>!draft.misread&&(draft.jobKey===key||draft.jobKey===earlier||!!recipient&&draft.alertId===alert.id&&[draft.to,draft.checkedTo].includes(recipient));
     const existing=state.drafts.find(same);if(existing)return existing;
     // A job you turned down is not drafted again by itself; you can still ask for it.
-    if(!manual&&state.declined?.[key])return null;
+    if(!declined&&state.declined?.[key])return null;
     const kind=jobKind(`${role}\n${message.text}`),origin=sourceOf(message.from,state.accounts),mode=manual||!source?'manual':modeFor(settings,origin);
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
     let letter=null,failure='';
     // A letter tailored to this job description, in the person's own style, grounded in their resume.
-    try{letter=await writeApplication({provider:this.modelFor(manual?PRIORITY.ask:PRIORITY.letter),model:settings.model,...await this.letterInput({alert,job:message,resume,state})});}
+    try{letter=await writeApplication({provider:this.modelFor(priority),model:settings.model,...await this.letterInput({alert,job:message,resume,state})});}
     catch(error){failure=error instanceof AppError?error.message:'The model could not write a tailored letter.';}
     const reviewNotes=[...(letter?letter.notes:[]),...(failure?[`A tailored letter could not be written (${failure}) so this draft uses your approved template.`]:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend(sender)?[sender?`Connect ${sender.email} again and allow drafts and sending to send this application.`:'Connect your personal Gmail and allow drafts and sending to send this application. InboxPilot never sends from a university or work account.']:[])];
     // The subject the post asks for, else the letter's own; an answer to the person who wrote joins their conversation.
     const asked=askedSubject(message.text),wanted=(asked||letter?.subject||`Application for ${role||'the advertised role'} - ${profile.name}`).replace(/[\r\n]/g,' ').slice(0,300);
     const place=conversation({message,recipient,account:sender,accountId:alert.accountId,subject:wanted}),joins=asked&&place.subject!==asked?{...place,threadId:'',subject:asked}:place;
-    const checks=manual||!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
+    const checks=!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
     // In Manual mode only what speaks against the email itself is worth a warning.
     const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
     const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
@@ -971,6 +982,11 @@ export class Automation {
     await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
     return this.store.read().drafts.find(item=>item.id===draft.id)||draft;
   }
+  // Did you turn this job down in the last 90 days?
+  turnedDown(alert,{recruiterEmail,company,role},state) {
+    const recipient=address(recruiterEmail),sender=sendingAccount(state.accounts,alert.accountId);
+    return !!recipient&&!!state.declined?.[jobKeyOf(sender?.id||alert.accountId,{recipient,company:company||'',role:role||'',messageId:alert.messageId})];
+  }
   // Everything a letter is written from, and checked against.
   async letterInput({alert,job,resume,state,all=false}) {
     const {profile,settings}=state;
@@ -978,12 +994,38 @@ export class Automation {
     const evidence=all?this.profiles.ownWork(state):await this.profiles.evidence(`${alert.role||''} ${alert.company||''}\n${job.text}`,state).catch(()=>[]);
     return {profile,resumeText:resume?.text||'',job,alert,style:state.style,signature:settings.signature,evidence,neverClaim:hubOf(profile).neverClaim};
   }
-  // The job a draft answers, read again from its email.
-  async jobOf(alert,recruiterEmail) {
-    const message=await this.mail.message(alert.accountId,alert.messageId),opening=(alert.openings||[]).find(item=>item.recruiterEmail===recruiterEmail);
-    if(!opening)return {view:alert,job:message};
-    const part=splitOpenings(message.text,alert.openings.map(item=>item.recruiterEmail)).find(item=>item.email===recruiterEmail);
-    return {view:{...alert,...opening},job:openingJob(message,part,opening)};
+  // The job a draft answers, read again from its email, with what the sending checks read about it.
+  async jobOf(alert,recruiterEmail,read=null) {
+    const raw=read||await this.mail.message(alert.accountId,alert.messageId),cleaned=withoutAssistantText(raw.text),message={...raw,text:cleaned.text};
+    // The scan also found such text in the email's attachments, which are not read again here.
+    const removed=cleaned.removed||((alert.attachmentNotes||[]).some(note=>note===ASSISTANT_TEXT)?1:0),addresses=(alert.openings||[]).map(item=>item.recruiterEmail);
+    const opening=(alert.openings||[]).find(item=>item.recruiterEmail===recruiterEmail),source=checkSources(alert,message.text,addresses,removed)(recruiterEmail);
+    if(!opening)return {view:alert,job:message,source,raw};
+    const part=splitOpenings(message.text,addresses).find(item=>item.email===recruiterEmail);
+    return {view:{...alert,...opening},job:openingJob(message,part,opening),source,raw};
+  }
+  // The first five checks for one job, as they stand now.
+  judge({view,job,source},{recipient=address(view.recruiterEmail)||'',company=view.company,role=view.role}={},state=this.store.read()) {
+    return emailChecks({...source,message:job,recipient,company:String(company||''),role:String(role||''),kind:jobKind(`${role||''}\n${job.text}`),eligibility:view.eligibilityCheck||null,fit:view.match||null,profile:state.profile,accounts:state.accounts,alerts:state.alerts,alertId:view.id});
+  }
+  // Brings an application up to date before it stands on a list: what Gmail holds now, its email and letter judged again.
+  // Returns { draft, held, passed }, or null when it is gone.
+  async judgeDraft(id) {
+    return this.outbox.exclusive(id,async()=>{
+      const find=()=>this.store.read().drafts.find(item=>item.id===id);
+      if(find()?.gmail?.id&&await this.outbox.pull(id)==='gone')return null;
+      const draft=find();if(!draft||draft.status!=='review')return null;
+      const before=this.store.read(),alert=before.alerts.find(item=>item.id===draft.alertId);
+      if(alert) {
+        const found=await this.jobOf(alert,draft.checkedTo),checks=this.judge(found,{recipient:draft.checkedTo,company:draft.company,role:draft.role},before),current=ruleHash(before.settings,before.profile);
+        const notes=draft.tailored&&draft.ruleHash!==current?await this.recheckLetter(draft):null,match=found.view.match;
+        await this.outbox.change(id,item=>{Object.assign(item,{checks,ruleHash:current,...(match?{fit:{score:match.score,text:match.text}}:{})});if(notes){item.reviewNotes=[...notes,...(item.reviewNotes||[]).filter(note=>!(draft.letterNotes||[]).includes(note))];item.letterNotes=notes;}});
+      }
+      const state=this.store.read(),ready=find();if(!ready)return null;
+      const written=await this.outbox.written(ready,state).catch(()=>null),result=decide(ready,state,{now:this.now(),written:written||0});
+      if(written===null)result.held.push('InboxPilot could not look in your Sent mail for an earlier application.');
+      return {draft:ready,held:result.held,passed:!result.held.length};
+    });
   }
   // A letter you changed, here or in Gmail, is held to the same checks as one the model wrote.
   async recheckLetter(draft) {
@@ -1080,39 +1122,32 @@ export class Automation {
     if(result!=='calendar-moved'&&state.settings.calendar&&active(current)&&!current.genuine&&+new Date(current.event.start)>this.now())await this.addCalendar(alertId);
     return this.store.read().alerts.find(item=>item.id===alertId);
   }
-  // Ask: answers a question from what InboxPilot has read, in a conversation kept encrypted on this PC for 30 days.
-  async ask(conversationId,question) {
+  // Ask: answers a question from what InboxPilot has read, or does what you asked for, step by step (agent/commands.mjs), in
+  // a conversation kept encrypted on this PC for 30 days. `seen` is the seal of the list on your screen.
+  async ask(conversationId,question,{spoken=false,seen=''}={}) {
     if(typeof question!=='string'||!question.trim()||question.length>500)throw new AppError('ASK_QUESTION','Type a question of up to 500 characters.');
     if(conversationId&&(typeof conversationId!=='string'||!/^[\w-]{1,64}$/.test(conversationId)))throw new AppError('ASK_CONVERSATION','That conversation is no longer here.');
     // Answers come only from the account you chose, or from every account.
-    const state=scoped(this.store.read()),account=chosenAccount(state),context={now:this.now(),timeZone:state.settings.timezone};
-    const earlier=(state.conversations||[]).find(item=>item.id===conversationId)?.messages.slice(-2)||[];
-    if(earlier[1]?.topic)context.previous={topic:earlier[1].topic,company:earlier[1].company||'',text:earlier[0].text};
-    let answer=answerQuestion(state,question.trim(),context);
-    // A question no pattern places: the model picks the lookup, code answers. A lookup that finds nothing does not hide
-    // emails the search found.
-    if(answer.topic==='search'&&state.settings.model) {
-      try {
-        const topic=await pickLookup(this.modelFor(PRIORITY.ask),state.settings.model,question.trim());
-        if(topic!=='search'){const picked=answerQuestion(state,question.trim(),{...context,topic});if(picked.table?.rows.length||picked.cards?.length||!answer.cards?.length)answer=picked;}
-      } catch{/* The search stands. */}
-    }
-    // The model writes a sentence only about the emails code found, for a search or a summary.
-    if(answer.found?.length&&state.settings.model) {
-      try{const sentence=await modelSentence(this.modelFor(PRIORITY.ask),state.settings.model,question,answer.found,context.timeZone);if(sentence)answer.text=sentence;}
-      catch{/* The code-written sentence stands. */}
-    }
-    delete answer.found;
-    const at=new Date(this.now()).toISOString();let id=conversationId;
+    const text=question.trim(),found=(scoped(this.store.read()).conversations||[]).find(item=>item.id===conversationId),messages=found?.messages||[];
+    let id=found?.id||randomUUID(),result,replies=[];
+    try{result=await this.commands.say(text,{conversationId:id,messages,spoken:spoken===true,seen:typeof seen==='string'?seen:''});}
+    catch(error){if(!(error instanceof AppError))throw error;result={reply:{topic:'said',text:error.message}};}
+    if(result.looks)for(const {action,args} of result.looks)replies.push(await this.commands.look(action,args,{text,previous:result.previous,by:result.by}));
+    else replies=[result.reply];
+    if(result.prefix&&result.looks)replies[0].text=`${result.prefix} ${replies[0].text}`;
+    // A command that chose another account goes on in a conversation of that account.
+    if(result.moved)id=randomUUID();
+    const at=new Date(this.now()).toISOString(),account=chosenAccount(this.store.read());
     await this.store.update(data=>{
       data.conversations=pruneConversations(data.conversations||[],this.now());
       let conversation=data.conversations.find(item=>item.id===id&&(item.account||ALL)===account);
-      if(!conversation){conversation={id:id=randomUUID(),title:question.trim().slice(0,80),account,createdAt:at,updatedAt:at,messages:[]};data.conversations.push(conversation);}
-      conversation.messages.push({role:'user',text:question.trim(),at},{role:'assistant',at,...answer});
+      if(!conversation){conversation={id,title:text.slice(0,80),account,createdAt:at,updatedAt:at,messages:[]};data.conversations.push(conversation);}
+      conversation.messages.push({role:'user',text,at,...(spoken===true?{spoken:true}:{})},...replies.map(reply=>({role:'assistant',at,...reply})));
       conversation.messages=conversation.messages.slice(-100);conversation.updatedAt=at;
+      const command=result.commandId&&commandsOf(data).find(item=>item.id===result.commandId);if(command)command.conversationId=id;
       data.conversations=data.conversations.slice(-50);
     });
-    return {conversationId:id,answer,conversations:this.conversations()};
+    return {conversationId:id,answer:replies.at(-1),conversations:this.conversations(),commands:this.commands.list().commands,...(result.moved?{moved:true}:{})};
   }
   conversations() { return pruneConversations(scoped(this.store.read()).conversations||[],this.now()).slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)); }
   async deleteConversation(id) {
@@ -1156,7 +1191,7 @@ export class Automation {
       }
       await this.outbox.change(input.id,draft=>{
         const to=address(input.to);if(to!==draft.to){draft.threadId='';draft.messageId='';}
-        Object.assign(draft,{to,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,others:[],strangeFiles:[],approval:null});
+        Object.assign(draft,{to,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,others:[],strangeFiles:[],approval:null,yours:true});
         draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));
       });
       // The points listed for the letter are those of the text as it reads now.
@@ -1180,6 +1215,8 @@ export class Automation {
       state.settings={...state.settings,applications:'manual',sources:{recruiter:'same',placement:'same'}};
       state.requests=requestsOf(state).filter(item=>item.status==='writing');
       Outbox.recall(state,'You chose Emergency stop, so it was not sent.');
+      for(const command of commandsOf(state))if(OPEN_COMMANDS.has(command.status))Object.assign(command,{status:'stopped',report:'You chose Emergency stop, so this command ended.'});
+      for(const routine of routinesOf(state))routine.on=false;
       for(const account of state.accounts)Object.assign(account,{enabled:false,tokens:{},scanCursor:null,lastError:'Emergency stop signed InboxPilot out of this account. Connect it again when you are ready.'});
       note(state,'security','You chose Emergency stop. All sending is paused, applications are set to Manual, and InboxPilot was signed out of every Gmail account.',at);
     });

@@ -34,6 +34,7 @@ const staticFiles = new Map([
   ['/automation.css', ['automation.css', 'text/css; charset=utf-8']],
   ['/ask-ui.js', ['ask-ui.js', 'text/javascript; charset=utf-8']],
   ['/profile-ui.js', ['profile-ui.js', 'text/javascript; charset=utf-8']],
+  ['/commands-ui.js', ['commands-ui.js', 'text/javascript; charset=utf-8']],
   ['/voice-ui.js', ['voice-ui.js', 'text/javascript; charset=utf-8']],
   ['/voice-capture.js', ['voice-capture.js', 'text/javascript; charset=utf-8']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
@@ -177,7 +178,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         return json(200, await updates.requestInstall());
       }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
-      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|commands|routines|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume'].includes(url.pathname)?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw busyError();
         const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
@@ -241,7 +242,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
   // A scan, a model task or a request that changes data is under way: locking waits for it.
-  server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy || !!automation?.requests?.busy;
+  server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy || !!automation?.requests?.busy || !!automation?.commands?.busy;
   // Unlocking attaches the scanner and the model router that use the data; locking takes them away again.
   server.attach = services => { ({ automation = null, voice = null } = services); if (services.provider) provider = services.provider; };
   server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();voice?.stop();}provider.stopOwnedRuntime?.();});

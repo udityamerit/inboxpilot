@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { questionRange, readQuestion, answerQuestion, modelSentence, pickLookup, ASK_TOOLS } from '../src/ask.mjs';
+import { questionRange, readQuestion, answerQuestion, modelSentence } from '../src/ask.mjs';
+import { ACTIONS } from '../src/agent/actions.mjs';
+import { pickActions } from '../src/agent/understand.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { Automation } from '../src/automation.mjs';
 import { createApp } from '../src/server.mjs';
@@ -195,17 +197,17 @@ test('the newest emails, important ones first, and a summary only when asked', (
 test('the model only picks a lookup, sees no mail, and its choice never hides what the search found', async () => {
   const state = stateWith([alert('t1', { company: 'Acme', event: event('2026-12-08T08:30:00Z') }), alert('h1', { subject: 'Hostel fee receipt', summary: 'The hostel fee is paid.' })]);
   state.settings.model = 'custom:local';
-  const asked = []; let lookup = 'agenda';
-  const provider = { generate: async request => { asked.push(request); return { text: JSON.stringify(request.schema.properties.lookup ? { lookup } : { answer: '' }) }; } };
+  const asked = []; let picked = 'agenda';
+  const provider = { generate: async request => { asked.push(request); return { text: JSON.stringify(request.schema.properties.actions ? { actions: [picked] } : { answer: '' }) }; } };
   const engine = new Automation({ store: new MemoryStore(state), google: {}, mail: {}, provider, now: () => now });
   const planned = await engine.ask('', 'What ought I prepare for?');
   assert.equal(planned.answer.topic, 'agenda'); assert.deepEqual(planned.answer.table.rows.map(row => row.alertId), ['t1']);
   assert.equal(asked.length, 1); assert.doesNotMatch(JSON.stringify(asked[0].messages), /Acme|Hostel fee receipt/);
-  assert.deepEqual(asked[0].schema.properties.lookup.enum, Object.keys(ASK_TOOLS));
-  lookup = 'replies';
+  assert.deepEqual(asked[0].schema.properties.actions.items.enum, [...Object.keys(ACTIONS), 'not_possible', 'unclear']);
+  picked = 'replies';
   assert.deepEqual((await engine.ask('', 'hostel fee?')).answer.cards.map(card => card.alertId), ['h1'], 'the search stands');
   asked.length = 0; await engine.ask('', 'tests this week'); assert.equal(asked.length, 0, 'a question code can place needs no model');
   const followed = await engine.ask(planned.conversationId, 'and next week?');
   assert.deepEqual([followed.answer.topic, followed.answer.table.rows.length], ['agenda', 1]);
-  assert.equal(await pickLookup({ generate: async () => ({ text: '{"lookup":"send_mail"}' }) }, 'm', 'q'), 'search', 'nothing outside the list');
+  assert.deepEqual(await pickActions({ generate: async () => ({ text: '{"actions":["send_mail","constructor"]}' }) }, 'm', 'q'), [], 'nothing outside the list');
 });

@@ -2,7 +2,7 @@ import { AppError } from './errors.mjs';
 import { importResume, latexResume } from './documents.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
 import { validateSettings } from './automation.mjs';
-import { anyAutomatic, modeFor } from './agent/policy.mjs';
+import { anyAutomatic, modeFor, readyToSend } from './agent/policy.mjs';
 import { requestsOf } from './agent/requests.mjs';
 import { canDraft } from './agent/routing.mjs';
 import { setStartup } from './windows.mjs';
@@ -23,15 +23,6 @@ export function orderSkills(skills,jobSkills=[]) {
   return skills.map((skill,index)=>({skill,index,rank:score(skill)})).sort((a,b)=>b.rank-a.rank||a.index-b.index).map(item=>item.skill);
 }
 
-// What Automatic needs before it can be switched on. Every application still has to pass all eleven checks.
-function readyForAutomatic(state,settings) {
-  const fail=message=>{throw new AppError('AUTOMATIC_SETUP',message);};
-  if(!state.profile.confirmed||state.profile.reviewPending)fail('Confirm your profile before you switch to Automatic.');
-  if(!settings.model)fail('Choose a model for scanning before you switch to Automatic.');
-  if(!state.attachments.some(file=>file.approved))fail('Approve a resume before you switch to Automatic.');
-  if(!state.accounts.some(account=>canDraft(account)&&account.enabled!==false))fail('Connect your personal Gmail and allow drafts and sending before you switch to Automatic.');
-  if(isCloudModel(settings.model)&&!settings.automaticCloud)fail('You use an online model. Allow automatic sending with an online model under Application rules, or choose a model on this computer.');
-}
 // A resume of your library, as a file to read.
 function resumeFile(store,id){const file=store.read().attachments.find(item=>item.id===id);if(!file)throw new AppError('FILE_MISSING','That resume is no longer in your library.');return {name:file.name,data:file.data};}
 export async function automationApi(path,input,engine) {
@@ -73,6 +64,8 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/accounts/remove') {
     if(engine.running)throw new AppError('BUSY','Wait for the current scan to finish before disconnecting.');
     const account=store.read().accounts.find(item=>item.id===input.id);if(!account)throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
+    // What works for this account stops first, and its commands and routines go with it.
+    await engine.commands?.forget(account.id);
     // Google cancels InboxPilot's access first; the account is removed here either way.
     const revoked=await engine.google.revoke(account.tokens?.refresh_token);
     await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);if(state.settings.account===input.id)state.settings.account='all';state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);state.requests=requestsOf(state).filter(item=>item.status==='writing'||state.alerts.some(alert=>alert.id===item.alertId));for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});
@@ -108,8 +101,8 @@ export async function automationApi(path,input,engine) {
     if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
     const settings=validateSettings(input,store.read().settings);
     if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
-    if(anyAutomatic(settings)&&!anyAutomatic(store.read().settings))readyForAutomatic(store.read(),settings);
-    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;for(const draft of state.drafts)if(draft.status==='outbox'&&modeFor(settings,draft.source)!=='automatic')Object.assign(draft,{status:'review',sendAt:'',held:['You switched applications to Manual before it was sent.']});if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
+    if(anyAutomatic(settings)&&!anyAutomatic(store.read().settings))readyToSend(store.read(),settings);
+    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;for(const draft of state.drafts)if(draft.status==='outbox'&&draft.mode!=='command'&&modeFor(settings,draft.source)!=='automatic')Object.assign(draft,{status:'review',sendAt:'',held:['You switched applications to Manual before it was sent.']});if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
   }
   if(path==='/api/startup'){const result=await setStartup(input.enabled===true);await store.update(state=>note(state,'settings',`Start with Windows turned ${input.enabled===true?'on':'off'}.`));return result;}
   if(path==='/api/scan')return engine.scan(input.accountId);
@@ -183,7 +176,19 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/sending/resume')return engine.outbox.resume();
   if(path==='/api/sending/stop')return engine.emergencyStop();
   if(path==='/api/calendar/add')return engine.addCalendar(input.id);
-  if(path==='/api/ask')return engine.ask(input.conversationId||'',input.question);
+  // `spoken` came by voice; `seen` is the fingerprint of the list on the screen, so that a yes can only mean that one.
+  if(path==='/api/ask')return engine.ask(input.conversationId||'',input.question,{spoken:input.spoken===true,seen:String(input.seen||'').slice(0,64)});
+  const {commands,routines}=engine,id=String(input.id||'').slice(0,64);
+  if(path==='/api/commands/state')return commands.list();
+  if(path==='/api/commands/confirm')return {text:await commands.confirm(id,String(input.seal||'').slice(0,64)),...commands.list()};
+  if(path==='/api/commands/narrow'){await commands.narrow(id,Array.isArray(input.keep)?input.keep.map(String).slice(0,50):[]);return commands.list();}
+  if(path==='/api/commands/decline'){await commands.decline(id);return commands.list();}
+  if(path==='/api/commands/stop'){await commands.stopOne(id);return commands.list();}
+  if(path==='/api/commands/undo')return {...await commands.undo(id),...commands.list()};
+  if(path==='/api/routines/save')return routines.save({...input,commandId:String(input.commandId||'')});
+  if(path==='/api/routines/change')return routines.change({...input,id});
+  if(path==='/api/routines/turn')return routines.turn(id,input.on===true);
+  if(path==='/api/routines/remove')return routines.remove(id);
   if(path==='/api/ask/list')return {conversations:engine.conversations()};
   if(path==='/api/ask/delete')return engine.deleteConversation(String(input.id||''));
   // Which earlier event a change email moves or cancels, when several could match: an event's id, or '' for none of them.
