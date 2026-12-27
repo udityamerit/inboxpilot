@@ -14,10 +14,10 @@ and prepares the next step: a reminder, a calendar event or an application ready
 <br>
 
 [![Website](https://img.shields.io/badge/website-udityamerit.github.io%2Finboxpilot-173F50?style=flat-square)](https://udityamerit.github.io/inboxpilot/)
-[![Version](https://img.shields.io/badge/version-0.3.5-173F50?style=flat-square&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
+[![Version](https://img.shields.io/github/v/release/udityamerit/inboxpilot-releases?style=flat-square&label=version&color=2C8C83&labelColor=173F50&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzE3M0Y1MCIvPjxwYXRoIGQ9Ik0xNCAyOXYxN2E0IDQgMCAwIDAgNCA0aDI4YTQgNCAwIDAgMCA0LTR2LTlNMTQgMzZoMTFsNCA2aDhsNC02aDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Im0yNiAyNCAyNC0xMS0xMCAyNC01LTEwWiIgZmlsbD0iI0I4RTREQyIvPjxwYXRoIGQ9Im0zNSAyNyAxNS0xNC0xMCAyNFoiIGZpbGw9IiMyQzhDODMiLz48L3N2Zz4%3D)](CHANGELOG.md)
 [![Signed updates](https://img.shields.io/badge/updates-signed-2C8C83?style=flat-square)](SECURITY.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D)](#quick-start)
-[![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2022-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/node.js-%E2%89%A5%2024-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Privacy](https://img.shields.io/badge/privacy-local--first-2C8C83?style=flat-square)](#privacy-and-security)
 [![License](https://img.shields.io/badge/license-Apache%202.0-D22128?style=flat-square&logo=apache&logoColor=white)](LICENSE)
 
@@ -213,7 +213,6 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
   11. It is outside your quiet hours (23:00 to 07:00 unless you change them).
 - An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app, and **Cancel** in a Windows notification.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
-
 - **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
 - Automatic sending pauses itself when Google ends the access, a send is not confirmed, the resume or draft no longer matches what was approved, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
 
@@ -273,7 +272,7 @@ Requires Windows and Node.js 24 or later.
 | `npm run check` | Syntax check of the entry points |
 | `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
 | `npm run test:live` | Checks the manual workspace against a running app. Set `MODEL` to choose a model. |
-| `npm run eval -- --mock` | Scores the scan against 151 synthetic emails with a stand-in model. With `--model` and a separate Ollama server, scores a real model. See [eval/README.md](eval/README.md). |
+| `npm run eval -- --mock` | Scores the scan against 151 synthetic emails with a stand-in model. With `--model` and a separate Ollama server, scores a real model. `--set eval/sets/v3.json` tests automatic sending with 53 more. See [eval/README.md](eval/README.md). |
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
 
@@ -291,26 +290,34 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | --- | --- |
 | `src/server.mjs` | Entry point. Loopback HTTP server, API routes, security headers and static UI. |
 | `src/automation-api.mjs` | API routes for accounts, schedules, drafts, rules and cloud API keys. |
-| `src/automation.mjs` | Scheduled Gmail scans, classification, reminders, drafts and sending rules. |
-| `src/agent/` | Applications: which account sends, the eleven checks, the outbox and its drafts in Gmail, the queue, quiet hours, and the chosen account. |
+| `src/automation.mjs` | Live sync and scheduled scans, classification, reminders, drafts and sending rules. |
 | `src/pipeline/` | Reading emails in code: sender rules, dates, scams, copies, changes, delivery notices, priority groups and the lines a card shows. |
+| `src/ask.mjs` | **Ask**: understands the question, looks up what InboxPilot has read and builds the answer. |
+| `src/voice.mjs` | Speech to text on this PC with whisper.cpp, or with Groq if you choose it. |
+| `src/profile/` | The profile hub: imports and their review, the knowledge base, target roles, eligibility and fit. |
+| `src/profile-extract.mjs` | Extracts profile facts from an uploaded resume. |
+| `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored letters. |
+| `src/agent/` | Applications: which account sends, the eleven checks, the outbox and its drafts in Gmail, the queue, quiet hours, and the chosen account. Commands: the fixed list of actions, what your words mean, running the steps, and routines. |
 | `src/workflows.mjs` | Workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
 | `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
 | `src/cloud.mjs` | Free cloud providers and fallback. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
-| `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored letters. |
-| `src/profile-extract.mjs` | Extracts profile facts from an uploaded resume. |
-| `src/google.mjs` | Google OAuth (PKCE), Gmail and Calendar calls. |
+| `src/google.mjs`, `src/oauth-clients.mjs` | Google sign-in (OAuth with PKCE), which Google app each account uses, and Calendar. `src/background.mjs` retries cancelling Google's access after you disconnect. |
+| `src/mail/` | Every read of Gmail and every send, behind one gateway. |
 | `src/mail.mjs` | Email parsing, MIME building, calendar-event and link extraction. |
 | `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing in a bounded subprocess. |
-| `src/store.mjs` | Encrypted local storage (AES-GCM, key protected by DPAPI). |
+| `src/db/`, `src/store.mjs` | The encrypted SQLite database, its key vault and the job queue; the starting settings and Windows' data protection. |
+| `src/activity.mjs` | Writes the activity list. |
+| `src/security/` | The session secret, the allow list for connections, the lock, the audit log, log masking and the check of release signatures. |
+| `src/updates.mjs`, `src/download.mjs` | Finds, downloads, checks and installs updates. |
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
 | `src/instance.mjs` | Finds the service already running for a data folder (`service.json`), so a second start reuses it. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |
-| `public/` | Page layout, styles, workspace UI (`app.js`) and automation UI (`automation-ui.js`). |
+| `public/` | Page layout, styles and scripts: the workspace (`app.js`), accounts and applications (`automation-ui.js`), Ask (`ask-ui.js`), commands and routines (`commands-ui.js`), voice (`voice-ui.js`) and profile (`profile-ui.js`). |
 | `test/` | Unit tests, one file per module. |
+| `eval/` | Synthetic emails and commands, and the programs that score InboxPilot against them. |
 | `scripts/` | Smoke tests, the Windows packaging script, the desktop app (`desktop/`) and the installer (`installer/`). |
-| `site/` | The download page, published to GitHub Pages by `.github/workflows/pages.yml`. It reads the latest release when it loads, so releases need no page update. |
-| `docs/` | Brand guidelines, design notes and the architecture roadmap. |
+| `site/` | The download page, published to GitHub Pages by `.github/workflows/pages.yml`. It reads the latest release when it loads, so its version number needs no page update. |
+| `docs/` | Brand guidelines, design notes, the roadmap and a report for each finished phase. |
 
 </details>
 
@@ -327,7 +334,7 @@ The InboxPilot logo, icon and colors are described in [`docs/brand.md`](docs/bra
 
 ## Author
 
-InboxPilot is built by **Uditya Narayan Tiwari**, an AI/ML engineer (B.Tech CSE, AI & ML, VIT Bhopal) who works on generative AI and retrieval-augmented generation (RAG) and co-authored [RAGWire](https://github.com/laxmimerit/RAGWire) and [SQL Notebook Studio](https://github.com/laxmimerit/sql-notebook-studio).
+InboxPilot is built by **Uditya Narayan Tiwari**, an AI/ML engineer (B.Tech CSE, AI & ML) who works on generative AI and retrieval-augmented generation (RAG) and co-authored [RAGWire](https://github.com/laxmimerit/RAGWire) and [SQL Notebook Studio](https://github.com/laxmimerit/sql-notebook-studio).
 
 [Portfolio](https://udityanarayantiwari.netlify.app/) · [GitHub](https://github.com/udityamerit) · [LinkedIn](https://www.linkedin.com/in/uditya-narayan-tiwari-562332289/) · [Medium](https://udityanarayan.medium.com/)
 
