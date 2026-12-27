@@ -1,7 +1,7 @@
 // The agent that applies: the eleven checks, routing, quiet hours, the outbox and what stops it (plan sections 6 and 7.3).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Automation, recruiterAddresses, upgradeNames, upgradeReading, upgradeSettings, validateSettings, upgradeCards } from '../src/automation.mjs';
+import { Automation, listAnalysis, recruiterAddresses, upgradeNames, upgradeReading, upgradeSettings, validateSettings, upgradeCards } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { AppError } from '../src/errors.mjs';
 import { quietUntil } from '../src/agent/hours.mjs';
@@ -619,6 +619,11 @@ test('emails an earlier version misread are read again once, and their unsent ap
   const fresh = await run.engine.prepareDraft(again, message);
   assert.notEqual(fresh.id, 'd-title'); assert.ok(!run.store.read().drafts.some(item => item.id === 'd-title'));
   assert.equal((await run.engine.prepareDraft({ ...again, role: 'Backend Developer Intern' }, message)).id, fresh.id, 'other words for the same job make no second application');
+});
+
+test('a list never shows an empty name', () => {
+  const { summary } = listAnalysis([{ role: '', company: '' }, { role: 'Backend Intern', company: 'Contoso', fit: 'strong' }, { role: '', company: 'Fabrikam' }]);
+  assert.equal(summary, 'This email lists 3 openings with an address to apply to: an opening without a clear title, Backend Intern at Contoso and Fabrikam. One fits your profile.');
 });
 
 test('a slogan is not a company and praise is not a role', () => {

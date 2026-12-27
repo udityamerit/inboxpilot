@@ -394,7 +394,8 @@ export async function labelOpenings(provider, model, parts, profile) {
 // The summary of a list of openings, written by code from its posts: what it offers and how many fit you.
 const OPENINGS_SHOWN = 4;
 export function listAnalysis(openings) {
-  const names = openings.slice(0, OPENINGS_SHOWN).map(item => [item.role, item.company].filter(Boolean).join(' at '));
+  // A post may name neither until its email is read again.
+  const names = openings.slice(0, OPENINGS_SHOWN).map(item => [item.role, item.company].filter(Boolean).join(' at ') || 'an opening without a clear title');
   const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')}${openings.length > OPENINGS_SHOWN ? ', ' : ' and '}${names.at(-1)}${openings.length > OPENINGS_SHOWN ? ' and more' : ''}` : names[0];
   const strong = openings.filter(item => item.fit === 'strong').length, some = openings.filter(item => item.fit === 'some').length;
   const fit = strong ? `${strong === 1 ? 'One fits' : `${strong} fit`} your profile${some ? `, and ${some} partly` : ''}.` : some ? `${some === 1 ? 'One fits' : `${some} fit`} your profile partly.` : 'None of them fits your profile.';

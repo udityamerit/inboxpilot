@@ -2,6 +2,12 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A list of openings no longer shows an empty name between an update and the next scan.
+
 ## [0.7.1] - 2026-12-27
 
 Job titles, companies and addresses are read more strictly.
