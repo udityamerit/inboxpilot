@@ -209,6 +209,8 @@ Five emails of these two kinds were added to the set. The results above are from
 
 These readings came from earlier versions and were stored. When 0.7.1 first starts it removes unsent applications that nobody would receive, marks letters with a wrong title, and has those emails read again at the next scan. This was tried first on an offline copy of the data.
 
+Both evaluation sets were run again with qwen3:8b on the 0.7.1 code. Every result in section 7 is the same.
+
 ## 9. What you need to do
 
 1. **Connect your personal Gmail again, once.** Under **Accounts & schedules**, tick **Keep application drafts in this Gmail and send them**, then choose **Connect again**.
