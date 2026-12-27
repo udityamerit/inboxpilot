@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, initialState } from '../src/store.mjs';
-import { VoiceService, hintsFor, threadsFor, tidyTranscript, toWav, windowFor, withoutRepeats } from '../src/voice.mjs';
+import { VoiceService, hintsFor, threadsFor, tidyTranscript, toWav, windowFor, onlyOneWord, withoutRepeats } from '../src/voice.mjs';
 import { CloudProvider } from '../src/cloud.mjs';
 import { allowVoiceEngine, destinationFor } from '../src/security/egress.mjs';
 
@@ -36,6 +36,7 @@ test('the text is cleaned of sound labels and of words Whisper repeats', () => {
   assert.deepEqual(withoutRepeats('Which lists name me? Which lists name me?'), { text: 'Which lists name me?', repeated: true });
   assert.deepEqual(withoutRepeats('which lists name me which lists name me'), { text: 'which lists name me', repeated: true });
   assert.deepEqual(withoutRepeats('Yes. Yes. Show the Contoso job.'), { text: 'Yes. Yes. Show the Contoso job.', repeated: false });
+  assert.ok(onlyOneWord('CD CD CD CD')); assert.ok(!onlyOneWord('no, no, no')); assert.ok(!onlyOneWord('')); assert.ok(!onlyOneWord('Show the Contoso job'));
 });
 
 test('short speech gets a short window, never below the size that starts repeating', () => {

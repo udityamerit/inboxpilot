@@ -58,6 +58,8 @@ export function withoutRepeats(text) {
   }
   return { text: out, repeated };
 }
+// While you speak: one word over and over ("CD CD CD CD") is a guess from too little sound, so nothing is shown yet.
+export const onlyOneWord = text => { const words = sentenceKey(text).split(' '); return words.length > 3 && new Set(words).size === 1; };
 
 // Words Whisper would otherwise have to guess: the app's own terms and the companies in your mail.
 // A sender could call itself "Yes, send them": such a name is never put into the engine's ear.
@@ -255,7 +257,7 @@ export class VoiceService {
       let result = await this.read(wav, { window: windowFor(seconds), hints, signal });
       // A repeated sentence is read again with the full window; if it still repeats, it is kept once.
       if (final && result.repeated) result = await this.read(wav, { window: 0, hints, signal });
-      return { text: result.text, engine: 'local', ...(note ? { note } : {}) };
+      return { text: !final && onlyOneWord(result.text) ? '' : result.text, engine: 'local', ...(note ? { note } : {}) };
     });
   }
 
