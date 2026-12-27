@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { EventEmitter } from 'node:events';
-import { OllamaProvider, classifyModel, chooseModel, endProcessTree, findOllama, validDownloadName } from '../src/ollama.mjs';
+import { OllamaProvider, classifyModel, chooseModel, endProcessTree, findOllama, validDownloadName, whereItRuns } from '../src/ollama.mjs';
 
 const GiB = 1024 ** 3;
 const memory = { total: 16 * GiB, free: 10 * GiB };
@@ -57,7 +57,9 @@ const fakeChild = (pid = 4242) => Object.assign(new EventEmitter(), { pid, exitC
 test('starts Ollama outside the app folder and ends it together with its model runners', async () => {
   const routes = {}, child = fakeChild(), ended = [];
   let started;
+  const politely = [];
   const provider = providerFor(routes, {
+    giveWay: target => politely.push(target),
     spawnImpl: (file, args, options) => { started = { file, args, options }; Object.assign(routes, { '/api/version': { version: 'test' }, '/api/tags': { models: [] } }); return child; },
     endTree: target => ended.push(target),
   });
@@ -65,6 +67,8 @@ test('starts Ollama outside the app folder and ends it together with its model r
   assert.deepEqual(started.args, ['serve']);
   assert.equal(started.options.cwd, os.homedir());
   assert.equal(started.options.env.OLLAMA_HOST, '127.0.0.1:11434');
+  assert.equal(started.options.env.OLLAMA_IGPU_ENABLE, process.env.OLLAMA_IGPU_ENABLE || '1', 'built-in graphics chips are used too');
+  assert.deepEqual(politely, [child], 'other programs go first');
   provider.stopOwnedRuntime();
   assert.deepEqual(ended, [child]);
   provider.stopOwnedRuntime();
@@ -145,4 +149,27 @@ test('a scan does not re-check every installed model before each call, but re-ch
   fail = true; await assert.rejects(provider.generate({ model: llama.name, messages: [], schema: {} }), { code: 'GENERATION_FAILED' });
   fail = false; await provider.generate({ model: llama.name, messages: [], schema: {} });
   assert.equal(tags, 2, 'checked again after the failure');
+});
+test('says where a loaded model runs', async () => {
+  const at = size_vram => whereItRuns({ models: [{ name: 'llama3.2:3b', size: 100, size_vram }] }, 'llama3.2:3b');
+  assert.deepEqual([at(100), at(60), at(0), whereItRuns({ models: [] }, 'llama3.2:3b'), whereItRuns(null, 'llama3.2:3b')], ['graphics', 'both', 'processor', '', '']);
+  const state = await providerFor({ '/api/version': { version: 'test' }, '/api/tags': { models: [llama] }, '/api/ps': { models: [{ name: 'llama3.2:3b', size: 100, size_vram: 100 }] } }).inspect();
+  assert.equal(state.runsOn, 'graphics');
+});
+test('a built-in graphics chip that cannot run the model is left out, once, and only in an Ollama InboxPilot started', async () => {
+  const running = { '/api/version': { version: 'test' }, '/api/tags': { models: [llama] }, '/api/show': { capabilities: ['completion'], details: { family: 'llama' } } };
+  const routes = {}, starts = [];
+  let works = env => env.OLLAMA_IGPU_ENABLE === '0';
+  const provider = providerFor(routes, {
+    giveWay: () => {}, endTree: child => { delete routes['/api/version']; child.emit('exit', 1); },
+    spawnImpl: (file, args, { env }) => { starts.push(env.OLLAMA_IGPU_ENABLE); Object.assign(routes, running, { '/api/chat': () => works(env) ? response({ message: { content: 'Hello' }, done: true }) : new Response('', { status: 500 }) }); return fakeChild(); },
+  });
+  await provider.start();
+  const ask = { model: 'llama3.2:3b', messages: [{ role: 'user', content: 'Hi' }] };
+  await provider.generate(ask);
+  assert.equal(starts.length, 2); assert.equal(starts[1], '0');
+  works = () => false;
+  await assert.rejects(provider.generate(ask), { code: 'OLLAMA_ERROR' }); assert.equal(starts.length, 2, 'not again');
+  const other = providerFor({ ...running, '/api/chat': () => new Response('', { status: 500 }) }, { spawnImpl: () => assert.fail('the person’s own Ollama is left alone') });
+  await assert.rejects(other.generate(ask), { code: 'OLLAMA_ERROR' });
 });

@@ -19,6 +19,8 @@ Tell InboxPilot what to do, by typing or speaking.
 
 ### Changed
 
+- **Speech uses your graphics chip** (Intel, AMD or NVIDIA). A command is read in about half a second and your processor stays free for other programs. Without a graphics chip, speech uses only part of the processor, lets your other programs go first and shows your words when you stop speaking. You can turn the graphics chip off under **Model & setup**.
+- **When InboxPilot starts Ollama,** Ollama may also use a graphics chip built into the processor, and it lets your other programs go first. **Model & setup** says where your model runs.
 - When a command is not clear, or a name could mean two companies, InboxPilot asks one short question instead of guessing.
 - "What is on my schedule tomorrow?" now also lists deadlines.
 

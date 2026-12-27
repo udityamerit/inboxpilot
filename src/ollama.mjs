@@ -16,6 +16,9 @@ export function endProcessTree(child, { platform = process.platform, run = spawn
   }
   child.kill();
 }
+// Lets the person's other programs go first: heavy work on the processor then never makes the PC slow for them. The
+// programs it starts (Ollama's model runners) keep this lower priority on Windows.
+export function letOthersGoFirst(child) { try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* It runs at the usual priority. */ } }
 export function validDownloadName(name) {
   return typeof name === 'string' && name.length <= 150 && /^(?:[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(name) && !/(?:[:\-]cloud)(?:$|[:\-])/i.test(name);
 }
@@ -63,18 +66,28 @@ export async function findOllama({ env = process.env, platform = process.platfor
   return null;
 }
 
+// Whether Ollama runs a model on the graphics chip, the processor or both; '' while it is not loaded.
+export function whereItRuns(loaded, name) {
+  const model = Array.isArray(loaded?.models) && name ? loaded.models.find(item => (item.name || item.model) === name) : null;
+  if (!model || !(model.size > 0)) return '';
+  return !model.size_vram ? 'processor' : model.size_vram >= model.size * 0.98 ? 'graphics' : 'both';
+}
+
 // Embedding models, best first: nomic-embed-text is the default (plan 4.6), qwen3-embedding reads more languages.
 const EMBEDDING_ORDER = [/^nomic-embed-text(?::|$)/i, /^qwen3-embedding/i, /^mxbai-embed-large/i, /^bge-m3/i, /^snowflake-arctic-embed/i, /^all-minilm/i, /embed/i];
 
 /** Provider contract: inspect(), generate({model,messages,schema,signal}), download().
  * A future Bedrock provider must implement this contract; no implicit cloud fallback. */
 export class OllamaProvider {
-  constructor({ fetchImpl = fetch, memory = () => ({ total: os.totalmem(), free: os.freemem() }), find = findOllama, spawnImpl = spawn, endTree = endProcessTree } = {}) {
+  constructor({ fetchImpl = fetch, memory = () => ({ total: os.totalmem(), free: os.freemem() }), find = findOllama, spawnImpl = spawn, endTree = endProcessTree, giveWay = letOthersGoFirst } = {}) {
     this.fetch = fetchImpl;
     this.memory = memory;
     this.find = find;
     this.spawn = spawnImpl;
     this.endTree = endTree;
+    this.giveWay = giveWay;
+    // Whether an Ollama started here may use a graphics chip that is built into the processor.
+    this.builtInGraphics = true;
     this.base = 'http://127.0.0.1:11434';
     this.starting = null;
     this.child = null;
@@ -104,8 +117,9 @@ export class OllamaProvider {
     const executable = await this.find();
     const hardware = { totalGiB: +(memory.total / GIB).toFixed(1), freeGiB: +(memory.free / GIB).toFixed(1) };
     try {
-      const [version, tags] = await Promise.all([
+      const [version, tags, loaded] = await Promise.all([
         this.request('/api/version').then(r => r.json()), this.request('/api/tags').then(r => r.json()),
+        this.request('/api/ps').then(r => r.json()).catch(() => null),
       ]);
       if (!Array.isArray(tags.models)) throw new AppError('INVALID_RUNTIME', 'Ollama did not list your models. Update Ollama, then select Check again.', 502);
       const enriched = await Promise.all(tags.models.map(async model => {
@@ -117,7 +131,7 @@ export class OllamaProvider {
       }));
       const models = enriched.map(model => classifyModel(model, memory));
       const selected = chooseModel(models, preferred);
-      return { state: selected ? 'ready' : preferred ? 'model_unavailable' : 'model_missing', installed: true, running: true, version: version.version, models, selected: selected?.name || null, hardware };
+      return { state: selected ? 'ready' : preferred ? 'model_unavailable' : 'model_missing', installed: true, running: true, version: version.version, models, selected: selected?.name || null, hardware, runsOn: whereItRuns(loaded, selected?.name) };
     } catch (error) {
       return { state: executable ? 'stopped' : 'not_installed', installed: !!executable, running: false, models: [], selected: null, hardware, error: error.message };
     }
@@ -139,9 +153,12 @@ export class OllamaProvider {
     // own folder, they would keep it in use and Windows could not replace it during an update.
     const child = this.spawn(executable, ['serve'], {
       cwd: os.homedir(), windowsHide: true, stdio: 'ignore',
-      env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_NO_CLOUD: '1' },
+      // Ollama uses graphics cards by itself, but leaves most built-in graphics chips alone unless told otherwise. A choice
+      // the person made in Windows is kept.
+      env: { OLLAMA_IGPU_ENABLE: '1', ...process.env, ...(this.builtInGraphics ? {} : { OLLAMA_IGPU_ENABLE: '0' }), OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_NO_CLOUD: '1' },
     });
     this.child = child;
+    this.giveWay(child);
     let failed = false;
     child.on('error', () => { failed = true; });
     child.on('exit', () => { failed = true; if (this.child === child) this.child = null; });
@@ -180,7 +197,16 @@ export class OllamaProvider {
   async generate({ model, messages, schema, signal, numCtx = 4096, numPredict = 700, timeoutMs = 180_000 }) {
     const selected = await this.validateModel(model);
     try { return await this.chat({ model, messages, schema, signal, numCtx, numPredict, timeoutMs, selected }); }
-    catch (error) { this.validated?.delete(model); throw error; }
+    catch (error) {
+      this.validated?.delete(model);
+      // A graphics chip or its driver that cannot run the model must not stop InboxPilot: an Ollama it started itself is
+      // started once more without the built-in graphics chip.
+      if (error.code !== 'OLLAMA_ERROR' || !this.child || !this.builtInGraphics || signal?.aborted) throw error;
+      this.builtInGraphics = false;
+      const ended = new Promise(resolve => { this.child.once('exit', resolve); setTimeout(resolve, 3000).unref?.(); });
+      this.stopOwnedRuntime(); await ended; await this.start();
+      return this.chat({ model, messages, schema, signal, numCtx, numPredict, timeoutMs, selected });
+    }
   }
 
   async chat({ model, messages, schema, signal, numCtx, numPredict, timeoutMs, selected }) {

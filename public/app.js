@@ -189,6 +189,8 @@ function updateControls() {
   $('email-count').textContent = `${$('email').value.length.toLocaleString()} / 6,500`;
   $('model-caption').textContent = selected ? `Using ${describeModel(selected).text}${describeModel(selected).cloud ? ' (free cloud)' : ''}` : 'Set up a local model or a free cloud model to begin';
 }
+// Where the active model ran last; nothing is said while it is not loaded.
+const RUNS_ON = { graphics: ' Your model runs on the graphics chip.', both: ' Your model runs partly on the processor; a smaller model may fit on the graphics chip.', processor: ' Your model runs on the processor, which takes longer.' };
 function renderStatus() {
   const groups = modelGroups(preferred), choices = groups.flatMap(group => group.options.map(([, name]) => name));
   selected = choices.includes(preferred) ? preferred : status.selected || status.cloud?.[0]?.models[0]?.name || '';
@@ -202,7 +204,7 @@ function renderStatus() {
   $('runtime-detail').textContent = status.running ? `Ollama ${status.version} is running on this computer.` : status.installed ? 'Ollama is installed, but is not responding.' : 'Ollama was not found. Install it using the official installer, then select Check again.';
   $('start-runtime').hidden = !status.installed || status.running;
   $('install-runtime').hidden = status.installed;
-  $('memory-detail').textContent = `${status.hardware.totalGiB} GB system memory · ${status.hardware.freeGiB} GB currently available. Suitability is estimated; test your model before using it.`;
+  $('memory-detail').textContent = `${status.hardware.totalGiB} GB system memory · ${status.hardware.freeGiB} GB currently available. Suitability is estimated; test your model before using it.${RUNS_ON[status.runsOn] || ''}`;
   fillGroups($('model-select'), groups, selected ? '' : choices.length ? 'Choose a model (check memory warning)' : 'No model found: install a local model or add a free cloud API key', selected);
   const chosen = status.models.find(model => model.eligible && model.name === selected);
   $('selection-detail').textContent = chosenModel.cloud

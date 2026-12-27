@@ -160,6 +160,7 @@
           <div class="button-row"><button id="voice-download" type="button" hidden>Download for this PC</button><button id="voice-cancel" class="secondary" type="button" hidden>Stop download</button><button id="voice-remove" class="secondary" type="button" hidden>Remove from this PC</button></div>
           <fieldset class="voice-places"><legend>Turn speech into text with</legend>
             <label class="check-label"><input id="voice-place-local" name="voice-place" type="radio">This PC (recommended). Private, and works without internet.</label>
+            <label id="voice-graphics-row" class="check-label voice-consent" hidden><input id="voice-graphics" type="checkbox">Use the graphics chip if this PC has one. It is faster and keeps the processor free for your other programs.</label>
             <label class="check-label"><input id="voice-place-groq" name="voice-place" type="radio"><span>Groq, a free online service. <span id="voice-groq-hint"></span></span></label>
             <label id="voice-groq-consent-row" class="check-label voice-consent"><input id="voice-groq-consent" type="checkbox">Send my recordings to Groq to be turned into text</label>
           </fieldset>

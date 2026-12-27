@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore, initialState } from '../src/store.mjs';
-import { VoiceService, hintsFor, tidyTranscript, toWav, windowFor, withoutRepeats } from '../src/voice.mjs';
+import { VoiceService, hintsFor, threadsFor, tidyTranscript, toWav, windowFor, withoutRepeats } from '../src/voice.mjs';
 import { CloudProvider } from '../src/cloud.mjs';
 import { allowVoiceEngine, destinationFor } from '../src/security/egress.mjs';
 
@@ -16,18 +16,19 @@ const model = { file: 'model.bin', bytes: MODEL.length, sha256: createHash('sha2
 const second = Buffer.alloc(32_000);
 
 // A stand-in engine: it answers after a moment, with the texts given.
-async function voiceWith(t, { texts = ['Which jobs suit me?'], installed = true, engine = true, cloud = null, state = initialState(), fetchImpl, idleMs = 60_000, dies = false } = {}) {
+async function voiceWith(t, { texts = ['Which jobs suit me?'], installed = true, engine = true, cloud = null, state = initialState(), fetchImpl, idleMs = 60_000, dies = false, graphics = '' } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'voice-')), engineFolder = join(home, 'engine'), modelFolder = join(home, 'model');
   await mkdir(engineFolder); await mkdir(modelFolder);
   if (engine) for (const file of ['whisper-server.exe', 'ggml-silero-v6.2.0.bin']) await writeFile(join(engineFolder, file), 'x');
+  if (graphics) await writeFile(join(engineFolder, 'ggml-vulkan.dll'), 'x');
   if (installed) await writeFile(join(modelFolder, model.file), MODEL);
-  const started = [], asked = [], answers = [...texts];
-  const spawnImpl = (file, args) => { const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 1 }); started.push({ file, args, child }); if (dies) setImmediate(() => child.emit('exit', 1)); return child; };
+  const started = [], asked = [], politely = [], answers = [...texts];
+  const spawnImpl = (file, args) => { const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), pid: 1 }); started.push({ file, args, child }); if (dies) setImmediate(() => child.emit('exit', 1)); if (graphics === 'found' && !args.includes('-ng')) setImmediate(() => child.stderr.write('whisper_backend_init_gpu: found GPU device 0: Vulkan0\n')); return child; };
   let checks = 0;
-  const voice = new VoiceService({ store: new MemoryStore(state), cloud, engineFolder, modelFolder, model, idleMs, spawnImpl, endTree: child => child.emit('exit', 0), answersAt: async () => !dies && ++checks > 1,
+  const voice = new VoiceService({ store: new MemoryStore(state), cloud, engineFolder, modelFolder, model, idleMs, spawnImpl, endTree: child => child.emit('exit', 0), giveWay: child => politely.push(child), answersAt: async () => !dies && ++checks > 1,
     fetchImpl: fetchImpl || (async (url, options) => { asked.push({ url: String(url), form: options.body }); return Response.json({ text: answers.length > 1 ? answers.shift() : answers[0] }); }) });
   t.after(async () => { await voice.stop(); await rm(home, { recursive: true, force: true }); });
-  return { voice, started, asked, modelFolder };
+  return { voice, started, asked, politely, modelFolder };
 }
 
 test('the text is cleaned of sound labels and of words Whisper repeats', () => {
@@ -68,6 +69,46 @@ test('a repeated sentence is read again with the full window; too little or too 
   assert.equal((await voice.transcribe(Buffer.alloc(2000))).text, '', 'a tap on the button is not a question');
   await assert.rejects(voice.transcribe(Buffer.alloc(70 * 32_000)), /up to 60 seconds/);
   assert.equal(started.length, 1);
+});
+
+test('speech uses the graphics chip, which is made ready before the first words', async t => {
+  const { voice, started, asked, politely } = await voiceWith(t, { graphics: 'found' });
+  assert.deepEqual(await voice.prepare(), { ready: true, live: true });
+  assert.equal(started[0].args.includes('-ng'), false); assert.equal(politely.length, 0);
+  assert.equal(asked[0].form.get('vad'), 'false', 'a second of silence gets the chip ready');
+  assert.equal((await voice.transcribe(second, { final: false })).text, 'Which jobs suit me?', 'the words appear while you speak');
+  assert.equal(asked[1].form.get('vad'), null); assert.equal((await voice.publicState()).runsOn, 'graphics');
+});
+
+test('without a graphics chip, speech leaves the processor to your other programs', async t => {
+  assert.deepEqual([2, 4, 8, 12, 32].map(threadsFor), [2, 2, 6, 6, 6]);
+  for (const graphics of ['', 'none']) {
+    const { voice, asked, politely } = await voiceWith(t, { graphics });
+    assert.deepEqual(await voice.prepare(), { ready: true, live: false });
+    assert.equal(politely.length, 1, 'other programs go first');
+    assert.equal((await voice.transcribe(second, { final: false })).text, ''); assert.equal(asked.length, 0, 'nothing is read while you speak');
+    assert.equal((await voice.transcribe(second)).text, 'Which jobs suit me?'); assert.equal((await voice.publicState()).runsOn, 'processor');
+  }
+});
+
+test('a graphics chip that fails, at the start or later, is replaced by the processor', async t => {
+  for (const good of [0, 1]) {
+    let calls = 0;
+    const { voice, started } = await voiceWith(t, { graphics: 'found', fetchImpl: async () => { if (calls++ === good) throw new TypeError('gone'); return Response.json({ text: 'Show my jobs.' }); } });
+    assert.equal((await voice.transcribe(second)).text, 'Show my jobs.');
+    assert.deepEqual(started.map(item => item.args.includes('-ng')), [false, true]);
+    await voice.stopEngine(); await voice.transcribe(second);
+    assert.equal(started.at(-1).args.includes('-ng'), true, 'it is not tried again and again');
+  }
+});
+
+test('the graphics chip can be turned off, and on again', async t => {
+  const { voice, started } = await voiceWith(t, { graphics: 'found' });
+  assert.equal((await voice.publicState()).canUseGraphics, true);
+  await voice.saveSettings({ graphics: false }); await voice.transcribe(second);
+  await voice.saveSettings({ graphics: true }); await voice.transcribe(second);
+  assert.deepEqual(started.map(item => item.args.includes('-ng')), [true, false]);
+  await assert.rejects(voice.saveSettings({ graphics: 'yes' }), { code: 'VOICE_SETTINGS' });
 });
 
 test('the engine stops by itself when voice is not used, and starts again when it is', async t => {

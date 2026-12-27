@@ -21,7 +21,7 @@
     const job = state.download, busy = !!job?.active;
     el('voice-status').textContent = state.engine === 'groq' ? 'Ready. Groq turns your speech into text; your recordings are sent there.'
       : !state.supported ? 'Voice on this PC is not part of this copy of InboxPilot. You can use Groq instead.'
-      : state.installed ? 'Ready. Your speech is turned into text on this PC. Recordings are never saved or sent anywhere.'
+      : state.installed ? `Ready. Your speech is turned into text on this PC${state.runsOn === 'graphics' ? ', by its graphics chip' : state.runsOn === 'processor' ? ', by its processor' : ''}. Recordings are never saved or sent anywhere.`
       : busy ? '' : `Not set up yet. InboxPilot downloads its voice model once (${megabytes(state.bytes)}). After that, voice works without internet and your recordings never leave this PC.`;
     el('voice-download').hidden = state.installed || busy || !state.supported;
     el('voice-remove').hidden = !state.installed;
@@ -41,6 +41,7 @@
     el('voice-place-local').disabled = !state.supported; el('voice-place-groq').disabled = !state.groqKey;
     el('voice-groq-hint').textContent = state.groqKey ? 'Faster on a slow PC, but it needs internet, sends your recordings to Groq, and has a daily limit.' : 'To use it, add your free Groq key under Free cloud AI models above.';
     el('voice-groq-consent-row').hidden = !state.groqKey; el('voice-groq-consent').checked = state.groqConsent;
+    el('voice-graphics-row').hidden = !state.canUseGraphics || state.provider !== 'local'; el('voice-graphics').checked = state.graphics;
     el('voice-auto').checked = state.runSpoken; el('voice-read').checked = state.readAloud; el('voice-read-row').hidden = !voiceForReading();
     clearTimeout(poll);
     if (busy) { wasDownloading = true; poll = setTimeout(load, 700); }
@@ -99,7 +100,7 @@
     const current = session = { before: input().value, pieces: [], from: 0, done: [], latest: '', heard: false, floor: 0.004, lastSpeech: 0, readTo: 0, seconds: 0, live: state.live, reading: null, ended: false };
     setMode('starting', 'Starting your microphone…');
     // The engine loads while the microphone starts, so your first words do not wait for it.
-    const ready = api('/api/voice/prepare', {}).catch(error => { current.problem = error; });
+    const ready = api('/api/voice/prepare', {}).then(engine => { current.live = current.live && engine.live !== false; }).catch(error => { current.problem = error; });
     try {
       // The recorder is ready before the microphone opens, so the first word is not lost.
       current.context = new AudioContext({ sampleRate: RATE });
@@ -249,6 +250,7 @@
     };
     el('voice-place-groq').onchange = chooseGroq;
     el('voice-groq-consent').onchange = () => el('voice-groq-consent').checked ? chooseGroq() : state?.provider === 'groq' ? save({ provider: 'local' }) : undefined;
+    el('voice-graphics').onchange = event => save({ graphics: event.target.checked });
     el('voice-auto').onchange = event => save({ runSpoken: event.target.checked });
     el('voice-read').onchange = event => { if (!event.target.checked) quiet(); save({ readAloud: event.target.checked }); };
     setMode('idle');

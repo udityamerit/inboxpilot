@@ -20,6 +20,12 @@ $webView2Sha256 = '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06
 # itself is downloaded by the app when voice is set up.
 $whisperBuild = 'b5907'
 $whisperSha256 = 'ECCA07B277D943E9B9F4712856A144B857271A6B333104E511E1988E80DB582B'
+# The engine's part for graphics chips (Intel, AMD and NVIDIA, through Vulkan). whisper.cpp publishes no Windows build of
+# it, so it comes from the llama.cpp release whose engine source (ggml/src and ggml/include) is the same, file for file, as
+# in the whisper.cpp build above. Both numbers change together.
+$graphicsBuild = 'b12359'
+$graphicsSha256 = 'E8D18C6E4210CCA87E7307C2EA78363AC8D158E4E1397358EC96AB70B53A0D5E'
+$graphicsFile = 'ggml-vulkan.dll'
 $silenceModel = 'ggml-silero-v6.2.0.bin'
 $silenceRevision = '9ffd54a1e1ee413ddf265af9913beaf518d1639b'
 $silenceSha256 = '2AA269B785EEB53A82983A20501DDF7C1D9C48E33AB63A41391AC6C9F7FB6987'
@@ -77,8 +83,10 @@ if ($nodeArch -eq 'x64') {
     New-Item -ItemType Directory -Path $VoiceCache -Force | Out-Null
     $whisperArchive = Join-Path $VoiceCache "whisper-$whisperBuild-x64.zip"
     $silenceFile = Join-Path $VoiceCache $silenceModel
+    $graphicsArchive = Join-Path $VoiceCache "llama-$graphicsBuild-bin-win-vulkan-x64.zip"
     foreach ($item in @(
         @{ Path = $whisperArchive; Sha256 = $whisperSha256; Url = "https://github.com/ggml-org/whisper.cpp/releases/download/$whisperBuild/whisper-bin-x64.zip" },
+        @{ Path = $graphicsArchive; Sha256 = $graphicsSha256; Url = "https://github.com/ggml-org/llama.cpp/releases/download/$graphicsBuild/llama-$graphicsBuild-bin-win-vulkan-x64.zip" },
         @{ Path = $silenceFile; Sha256 = $silenceSha256; Url = "https://huggingface.co/ggml-org/whisper-vad/resolve/$silenceRevision/$silenceModel" })) {
         if (-not (Test-Path -LiteralPath $item.Path)) { Invoke-WebRequest -UseBasicParsing -Uri $item.Url -OutFile $item.Path }
         $actual = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash
@@ -90,6 +98,16 @@ if ($nodeArch -eq 'x64') {
     $voiceFiles = @(Get-ChildItem -LiteralPath (Join-Path $whisperDirectory 'Release') -File | Where-Object { $_.Name -eq 'whisper-server.exe' -or $_.Name -eq 'whisper.dll' -or $_.Name -match '^ggml(-base|-cpu-[a-z0-9]+)?\.dll$' } | ForEach-Object FullName)
     if ($voiceFiles.Count -lt 5) { throw 'The voice engine archive does not hold the expected files.' }
     $voiceFiles += $silenceFile
+    # From this archive only the graphics part is taken.
+    $graphicsPart = Join-Path $buildDirectory $graphicsFile
+    $graphicsZip = [IO.Compression.ZipFile]::OpenRead($graphicsArchive)
+    try {
+        $entry = @($graphicsZip.Entries | Where-Object { $_.Name -eq $graphicsFile })
+        if ($entry.Count -ne 1) { throw 'The graphics archive does not hold the expected file.' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], $graphicsPart)
+    }
+    finally { $graphicsZip.Dispose() }
+    $voiceFiles += $graphicsPart
     # The Visual C++ runtime the engine needs, for PCs that do not have it: Microsoft's redistributable files from the
     # Visual Studio on the build computer.
     $runtimeNames = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll')

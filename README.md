@@ -241,8 +241,9 @@ These controls do not protect against malware running as your Windows user. Dele
 
 - Scans run only while Windows is awake and the local service is running (the window or the tray). Missed same-day slots are combined into one catch-up scan on resume.
 - **Ask** answers from what InboxPilot has read; it does not search the rest of your mailbox. Unlimited historical import is not supported.
-- Voice in **Ask** understands English. On a PC without a fast processor the text can take a few seconds, and a noisy room lowers accuracy. Check the text before you ask. Before anything is sent, a list is shown and has to be confirmed clearly.
+- Voice in **Ask** understands English. It uses your graphics chip (Intel, AMD or NVIDIA) when there is one. Without one, the text takes several seconds and appears when you stop speaking. A noisy room lowers accuracy. Check the text before you ask. Before anything is sent, a list is shown and has to be confirmed clearly.
 - A command works on job emails with an address to write to. Jobs that want a form or a website are listed with their link. One command sends at most 10 applications. A letter takes a minute or two on a local model, so a longer command runs in the background.
+- **Model & setup** says whether your model runs on the graphics chip or the processor. If it says processor on a PC with built-in graphics, quit Ollama from its icon near the clock and choose **Start Ollama** in InboxPilot, which lets Ollama use that chip.
 - Importance and OCR matches are estimates. Open the source email before acting on anything consequential. Name-only and OCR matches are marked as possible, not verified.
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
 - Dates are read from the email's own words and its sent date. Several possible times, recurring invitations and changes that could mean more than one event are shown for you to choose.

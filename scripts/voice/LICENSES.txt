@@ -1,6 +1,6 @@
 Voice in InboxPilot uses these open-source works.
 
-==== whisper.cpp and ggml ====
+==== whisper.cpp, and ggml with its graphics part from llama.cpp ====
 MIT License
 
 Copyright (c) 2023-2026 The ggml authors
