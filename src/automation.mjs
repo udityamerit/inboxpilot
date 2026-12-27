@@ -23,7 +23,7 @@ import { ProfileService } from './profile/service.mjs';
 import { hubOf } from './profile/hub.mjs';
 import { eligibilityCriteria, checkEligibility, preferenceConflict } from './profile/match.mjs';
 import { quietUntil } from './agent/hours.mjs';
-import { Commands, OPEN as OPEN_COMMANDS, commandsOf } from './agent/commands.mjs';
+import { Commands, OPEN as OPEN_COMMANDS, commandsOf, followed } from './agent/commands.mjs';
 import { Requests, requestsOf } from './agent/requests.mjs';
 import { Routines, routinesOf } from './agent/routines.mjs';
 import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
@@ -1215,7 +1215,8 @@ export class Automation {
       state.settings={...state.settings,applications:'manual',sources:{recruiter:'same',placement:'same'}};
       state.requests=requestsOf(state).filter(item=>item.status==='writing');
       Outbox.recall(state,'You chose Emergency stop, so it was not sent.');
-      for(const command of commandsOf(state))if(OPEN_COMMANDS.has(command.status))Object.assign(command,{status:'stopped',report:'You chose Emergency stop, so this command ended.'});
+      const drafts=new Map(state.drafts.map(draft=>[draft.id,draft]));
+      for(const command of commandsOf(state))if(OPEN_COMMANDS.has(command.status))Object.assign(command,{status:'stopped',report:'You chose Emergency stop, so this command ended.',...(command.list.some(item=>item.outcome)&&command.what==='send'?{list:followed(command.list,drafts)}:{})});
       for(const routine of routinesOf(state))routine.on=false;
       for(const account of state.accounts)Object.assign(account,{enabled:false,tokens:{},scanCursor:null,lastError:'Emergency stop signed InboxPilot out of this account. Connect it again when you are ready.'});
       note(state,'security','You chose Emergency stop. All sending is paused, applications are set to Manual, and InboxPilot was signed out of every Gmail account.',at);

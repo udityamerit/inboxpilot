@@ -4,6 +4,28 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+Tell InboxPilot what to do, by typing or speaking.
+
+### Added
+
+- **Commands in Ask.** Say what you want, such as "apply to the jobs that fit me" or "write drafts for the best three", and InboxPilot turns it into steps: find the jobs, compare them with your profile, write the letters, check each one. You see every step as it happens, and you can leave the page while it works.
+- **One list to confirm.** Before anything is sent you see each company, job, address and resume. Read a letter, take one off the list, then press **Send all** or say "yes, send them". A plain "yes" is never enough. At most 10 applications go out for one command, at least 3 minutes apart, with the same eleven checks, daily limit and time to cancel as before.
+- **More you can say:** make a letter shorter or change it, use another resume, add interviews and tests to your calendar, check for new mail, switch account, cancel an application, pause sending, mark emails as reviewed, open a page.
+- **Stop and Undo.** Say or press **Stop** and nothing more is started; applications that have not gone out come back to you. Drafts, letter changes and a change of account can be undone.
+- **By voice.** Speak a command and it runs when you stop speaking. InboxPilot reads its answers and lists aloud with a voice on your PC. You can turn off both under **Model & setup**.
+- **Routines.** Save a command that worked as a routine: it runs on the days and at the time you choose, for new jobs only, with its own lowest fit and number a day. You set it up and switch it off on the screen, under **Accounts & schedules**.
+
+### Changed
+
+- When a command is not clear, or a name could mean two companies, InboxPilot asks one short question instead of guessing.
+- "What is on my schedule tomorrow?" now also lists deadlines.
+
+### Not possible by a command
+
+- Connecting accounts, keys, limits, automatic sending, approving a resume, confirming your profile, switching off a check and deleting stay in your hands. InboxPilot says so and opens the right page.
+
 ### Fixed
 
 - A list of openings no longer shows an empty name between an update and the next scan.

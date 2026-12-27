@@ -5,8 +5,8 @@
   const node = (tag, text, className) => { const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item; };
   const button = (label, fn, style = 'secondary') => { const item = node('button', label, style); item.type = 'button'; item.onclick = async () => { item.disabled = true; try { await fn(); } catch (error) { notify(friendlyError(error), true); await poll(); } finally { item.disabled = false; } }; return item; };
   const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-  const when = value => new Date(value).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const clock = value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const when = value => new Date(value).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const clock = value => new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const STATES = { waiting: 'Waiting', working: 'Working', done: 'Done', 'needs-you': 'Needs you', failed: 'Did not work', left: 'Not done' };
   const ACTIVE = ['waiting', 'working'], GOING = [...ACTIVE, 'sending'], DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
   let commands = [], cards = new Map(), timer = 0, asking = false;
@@ -145,10 +145,11 @@
   function renderRunning() {
     const box = el('ask-running'), going = commands.find(item => [...GOING, 'confirm'].includes(item.status) && !cards.get(item.id)?.isConnected);
     box.hidden = !going; if (!going) { box.replaceChildren(); box.dataset.mark = ''; return; }
-    const mark = `${going.id}${going.status}`; if (box.dataset.mark === mark) return; box.dataset.mark = mark;
+    // Its conversation can arrive later than the command itself, just after the page opens.
+    const known = !!going.conversationId && !!window.askOpen?.(going.conversationId, true), mark = `${going.id}${going.status}${known}`; if (box.dataset.mark === mark) return; box.dataset.mark = mark;
     const text = going.status === 'confirm' ? 'A list waits for your OK' : going.status === 'sending' ? 'On its way' : 'Still working on';
     box.replaceChildren(node('span', `${text}: ${going.routine ? `your routine “${going.routine.name}”` : `“${going.text}”`}`));
-    if (going.conversationId && window.askOpen?.(going.conversationId, true)) box.append(button('Show', async () => window.askOpen(going.conversationId)));
+    if (known) box.append(button('Show', async () => window.askOpen(going.conversationId)));
     if (going.status !== 'confirm') box.append(button('Stop', () => act('/api/commands/stop', { id: going.id })));
   }
 

@@ -253,6 +253,7 @@ export class Commands {
   async do_find(command, index) {
     const state = scoped(this.store.read()), { args } = command.steps[index], { jobs, closed, label } = findJobs(state, args, this.now()), kept = jobs.slice(0, COMPARE);
     const past = closed ? ` The last date of ${plural(closed, 'other')} has passed.` : '';
+    if (!kept.length && command.routine) return { text: 'No new job found', end: 'No new job arrived since the last run.' };
     if (!kept.length) return { text: 'No open job found', end: `${args.companies ? `Your mail has no open job from ${and(args.companies)}${args.about ? ` for ${args.about.join(' ')}` : ''}.` : `InboxPilot found no open job${args.about ? ` for ${args.about.join(' ')}` : ''}${label ? ` ${label}` : ''}.`}${past}` };
     await this.change(command.id, item => { item.jobs = kept.map(({ key, alertId, recruiterEmail, company, role, score, subject, deadline }) => ({ key, alertId, recruiterEmail, company, role, score, subject, deadline: deadline?.at || '', verdict: '', why: '', link: '' })); });
     return { text: `${plural(jobs.length, 'job')} found${label ? ` ${label}` : ''}${jobs.length > COMPARE ? `, the best ${COMPARE} are compared` : ''}` };
@@ -532,6 +533,8 @@ export class Commands {
     await this.change(id, item => { item.status = 'stopped'; });
     if (command.steps.some(item => item.id === 'send' && item.state === 'working')) await this.runs.get(id)?.catch(() => {});
     const back = await this.outbox.release(agreed => agreed.command === id, why), after = this.get(id), sent = after.list.filter(item => this.store.read().drafts.some(draft => draft.id === item.id && ['sent', 'sending'].includes(draft.status))).length, drafts = after.jobs.filter(job => job.draftId).length;
+    // Each item says what became of it: sent before the stop, or back with you.
+    if (after.what === 'send' && after.list.some(item => item.outcome)) await this.change(id, (item, state) => { item.list = followed(item.list, new Map(state.drafts.map(draft => [draft.id, draft]))); });
     await this.finish(id, 'stopped', `Stopped.${sent ? ` ${plural(sent, 'application')} went out before.` : ' Nothing was sent.'}${back ? ` ${plural(back, 'application')} came back to you.` : drafts && !sent ? ` ${plural(drafts, 'draft')} ${drafts === 1 ? 'waits' : 'wait'} for you under Applications.` : ''}`);
     return this.get(id);
   }
@@ -578,7 +581,10 @@ export class Commands {
   }
   async undoLast(conversationId, messages) {
     const state = this.store.read(), ids = new Set(messages.map(item => item.commandId).filter(Boolean)), found = commandsOf(state).filter(item => item.account === chosenAccount(state) && (item.conversationId === conversationId || ids.has(item.id)) && this.canUndo(item)).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-    if (!found) return { topic: 'said', text: 'There is nothing to undo here. What was sent cannot be taken back.' };
+    if (!found) {
+      const added = commandsOf(state).some(item => item.what === 'calendar' && item.status === 'done' && ids.has(item.id) && item.list.some(event => event.outcome === 'added'));
+      return { topic: 'said', text: added ? 'Events on your calendar are removed in Google Calendar, not here.' : 'There is nothing to undo here. What was sent cannot be taken back.' };
+    }
     return { topic: 'said', ...await this.undo(found.id) };
   }
   // Every few seconds: reports the applications of confirmed lists as they go out, and closes lists nobody confirmed.
@@ -588,7 +594,7 @@ export class Commands {
     for (const command of commandsOf(state)) {
       if (command.status === 'confirm' && this.now() - +new Date(command.updatedAt) > LIST_HOURS * 60 * MINUTE) await this.finish(command.id, 'lapsed', command.what === 'calendar' ? 'You did not confirm the list within a day. Nothing was added.' : 'You did not confirm the list within a day. Nothing was sent; the drafts wait under Applications.');
       if (command.status !== 'sending') continue;
-      const list = command.list.map(item => { const draft = drafts.get(item.id); return { ...item, outcome: !draft ? 'gone' : draft.status === 'sent' ? 'sent' : draft.status === 'uncertain' ? 'uncertain' : ['outbox', 'sending'].includes(draft.status) ? 'going' : 'held', why: draft?.status === 'review' ? draft.held?.[0] || item.why || 'You kept it back.' : draft?.status === 'uncertain' ? 'Gmail did not confirm it. Check your Sent mail.' : !draft ? 'You removed it.' : '' }; });
+      const list = followed(command.list, drafts);
       const count = outcome => list.filter(item => item.outcome === outcome).length, index = command.steps.findIndex(item => item.id === 'send'), left = count('going');
       const result = `${count('sent')} of ${list.length} sent${left ? `, ${left} on ${left === 1 ? 'its' : 'their'} way` : ''}`;
       if (command.steps[index].result !== result && (count('sent') || !left) || list.some((item, at) => item.outcome !== command.list[at].outcome)) await this.change(command.id, item => { item.list = list; item.steps[index].result = count('sent') || !left ? result : item.steps[index].result; item.steps[index].state = left ? 'working' : 'done'; });
@@ -602,6 +608,15 @@ export class Commands {
 }
 const NOT_LOOKED = new Set(['command', 'question', 'refused', 'said']);
 const lower = text => { const value = String(text || ''); return /^[A-Z][a-z]/.test(value) && !/^(?:InboxPilot|Gmail|[A-Z]\w+ (?:has|is|was) a)/.test(value) ? value[0].toLowerCase() + value.slice(1) : value; };
+// What became of the applications on a confirmed list, from the drafts as they stand now.
+export const followed = (list, drafts) => list.map(item => {
+  const draft = drafts.get(item.id);
+  if (!draft) return { ...item, outcome: 'gone', why: 'You removed it.' };
+  if (draft.status === 'sent') return { ...item, outcome: 'sent', why: '' };
+  if (draft.status === 'uncertain') return { ...item, outcome: 'uncertain', why: 'Gmail did not confirm it. Check your Sent mail.' };
+  if (['outbox', 'sending'].includes(draft.status)) return { ...item, outcome: 'going', why: '' };
+  return { ...item, outcome: 'held', why: draft.status === 'review' ? draft.held?.[0] || item.why || 'You kept it back.' : '' };
+});
 const eventHash = alert => hash({ title: alert.event?.title || alert.subject, start: alert.event?.start, end: alert.event?.end });
 export const sealOf = list => hash(list.map(item => [item.id, item.hash])).slice(0, 32);
 // Which items an answer shows, so that "the second one" can mean one of them.

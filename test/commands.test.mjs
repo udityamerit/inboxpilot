@@ -168,7 +168,9 @@ test('stop ends the command at its next step, and brings back what has not gone 
   run = await world({ provider }); await run.say(EXAMPLE);
   assert.equal(last(run).status, 'stopped'); assert.equal(letters, 2, 'no letter after the stop'); assert.match(last(run).report, /^Stopped\. Nothing was sent/);
   const second = await world(); await second.say(EXAMPLE); await second.say('yes, send them'); await second.pass(11); assert.equal(second.mailbox.sent.length, 1);
-  assert.match((await second.say('stop')).answer.text, /1 application went out before\. 4 applications came back/); await second.pass(60); assert.equal(second.mailbox.sent.length, 1);
+  assert.match((await second.say('stop')).answer.text, /1 application went out before\. 4 applications came back/);
+  assert.deepEqual(last(second).list.map(item => item.outcome).sort(), ['held', 'held', 'held', 'held', 'sent'], 'the list says what became of each');
+  await second.pass(60); assert.equal(second.mailbox.sent.length, 1);
 });
 test('a command goes on after a restart, and never sends twice', async () => {
   const run = await world(); await run.say('find jobs that match my profile');

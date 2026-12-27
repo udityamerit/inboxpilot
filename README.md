@@ -39,7 +39,7 @@ Read what InboxPilot does and how it keeps your mail private, then download it f
 
 Important messages such as interview invitations, test links, shortlists and job openings get lost among newsletters and job-board alerts. InboxPilot follows your Gmail as mail arrives, matches every message against a profile you confirmed and surfaces only what needs you. Analysis runs on a local model through [Ollama](https://ollama.com/) by default, so your mail does not leave your computer unless you choose a cloud model.
 
-You decide how much happens on its own: calendar events and emails need permissions you grant, and every application waits for your approval unless you switch to **Automatic**, which sends only what passes eleven checks.
+You decide how much happens on its own: calendar events and emails need permissions you grant, and every application waits for your approval unless you switch to **Automatic** or save a routine that sends. Both send only what passes eleven checks.
 
 ## Features
 
@@ -48,6 +48,8 @@ You decide how much happens on its own: calendar events and emails need permissi
 | **Smart triage** | Rules read the sender first: replies to your applications, interview and test calls, and placement-office rounds are always read; job portals and promotions are filtered. The model sorts the rest against your confirmed profile. |
 | **Live sync** | Follows new mail in every connected account within about two minutes, through Gmail's history, and reads each email once even when it reaches two inboxes. |
 | **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Type or speak: the microphone turns your words into text in the question box, on your own PC. Answers are tables built from what InboxPilot has read, each row linked to its email. |
+| **Commands** | Say or type what you want done, such as "apply to the jobs that fit me". InboxPilot turns it into steps you can watch and stop: find the jobs, compare them with your profile, write the letters, check each one. Then you confirm one list, and only that list is sent. When something is not clear it asks. |
+| **Routines** | Save a command as a routine that runs at the days and time you choose, for new jobs only, with its own lowest fit and number a day. |
 | **Dates and changes** | Code reads dates and times in the email's own words, keeps deadlines apart from events, and links a postponement or cancellation to the earlier event instead of adding another. |
 | **Filtered, with reasons** | What a scan leaves out is listed with its reason. Likely scams (a fee, card details, a chat-app interview) are held back there until you choose **Read it anyway**. |
 | **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
@@ -239,7 +241,8 @@ These controls do not protect against malware running as your Windows user. Dele
 
 - Scans run only while Windows is awake and the local service is running (the window or the tray). Missed same-day slots are combined into one catch-up scan on resume.
 - **Ask** answers from what InboxPilot has read; it does not search the rest of your mailbox. Unlimited historical import is not supported.
-- Voice in **Ask** understands English. On a PC without a fast processor the text can take a few seconds, and a noisy room lowers accuracy. Check the text before you ask.
+- Voice in **Ask** understands English. On a PC without a fast processor the text can take a few seconds, and a noisy room lowers accuracy. Check the text before you ask. Before anything is sent, a list is shown and has to be confirmed clearly.
+- A command works on job emails with an address to write to. Jobs that want a form or a website are listed with their link. One command sends at most 10 applications. A letter takes a minute or two on a local model, so a longer command runs in the background.
 - Importance and OCR matches are estimates. Open the source email before acting on anything consequential. Name-only and OCR matches are marked as possible, not verified.
 - Scanned-PDF OCR covers the first three pages. Password-protected or unsupported files need a text export.
 - Dates are read from the email's own words and its sent date. Several possible times, recurring invitations and changes that could mean more than one event are shown for you to choose.

@@ -320,7 +320,7 @@ function calendarPart(text, ctx, original) {
   if (sel.unknown.length) return unknownName(sel.unknown, []);
   if (!saysWhich(sel) && !kinds.length && !sel.all) return asks('Which event should go on your calendar?', open.slice(0, 4).map(event => ({ label: event.title, say: `Add the ${event.company || event.title} ${event.kind || 'event'} to my calendar` })), { about: 'which' });
   const fits = event => (!sel.companies.length || sel.companies.some(name => sameCompany(name, event.company))) && (!kinds.length || kinds.includes(event.kind)) && (!sel.range || (event.start >= sel.range.from && event.start < sel.range.to));
-  const found = open.filter(fits);
+  const found = open.filter(fits).sort((a, b) => a.start - b.start);
   // "The interview today", and it is on another day: the right day is offered, not assumed.
   const other = !found.length && sel.range && sel.companies.length ? open.filter(event => sel.companies.some(name => sameCompany(name, event.company)) && (!kinds.length || kinds.includes(event.kind))) : [];
   if (other.length) return asks(`That is not ${sel.range.label}. Shall this go on your calendar?`, other.slice(0, 4).map(event => ({ label: event.title, say: `Add the ${event.company || event.title} ${event.kind || 'event'} to my calendar` })), { about: 'which' });
