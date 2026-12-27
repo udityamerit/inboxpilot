@@ -30,6 +30,12 @@ export const commandsOf = state => state.commands || [];
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const words = error => error instanceof AppError ? error.message : 'Something went wrong. Try again.';
 const and = list => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+// The applications kept for you: one with its reason, several by name (the list shows each reason).
+const kept = items => {
+  if (items.length === 1) return `1 waits for you${items[0].company ? `, ${items[0].company}` : ''}: ${lower(items[0].why)}`;
+  const names = [...new Set(items.map(item => item.company).filter(Boolean))], shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+  return `${items.length} wait for you${shown.length ? `: ${and(shown)}` : ''}. The list says why.`;
+};
 
 // The steps shown for a plan, each with the function that does it.
 const LABELS = {
@@ -356,7 +362,7 @@ export class Commands {
       else list.push(entry);
     }
     await this.change(command.id, item => { item.waits = waits; item.list = sends ? list : []; item.seal = sealOf(list); item.shown = { kind: 'drafts', ids: [...list, ...waits].filter(entry => !entry.gone).map(entry => entry.id) }; });
-    const text = `${plural(list.length, 'passes', 'pass')}${waits.length ? `. ${plural(waits.length, 'waits', 'wait')} for you: ${lower(waits[0].why)}` : ''}`;
+    const text = `${plural(list.length, 'passes', 'pass')}${waits.length ? `. ${kept(waits)}` : ''}`;
     if (!sends) return { text, end: `${plural(ids.length, 'draft is', 'drafts are')} ready for you to read under Applications. Nothing was sent.${this.others(current.jobs)}` };
     if (!list.length) return { text, end: `Nothing can be sent for you now. ${waits.length ? `${waits[0].company ? `${waits[0].company}: ` : ''}${waits[0].why}` : ''} You can read and send ${waits.length === 1 ? 'it' : 'them'} yourself under Applications.` };
     return { text };
@@ -502,7 +508,7 @@ export class Commands {
     const done = this.get(id), going = done.list.filter(item => item.outcome === 'going'), held = done.list.filter(item => item.outcome === 'held');
     if (done.what === 'calendar') return done.report;
     const minutes = state.settings.undoMinutes;
-    return going.length ? `${plural(going.length, 'application goes', 'applications go')} out${minutes ? `, the first in ${plural(minutes, 'minute')}` : ' now'}. You can stop ${going.length === 1 ? 'it' : 'them'} until then.${held.length ? ` ${plural(held.length, 'waits', 'wait')} for you: ${lower(held[0].why)}` : ''}` : done.report;
+    return going.length ? `${plural(going.length, 'application goes', 'applications go')} out${minutes ? `, the first in ${plural(minutes, 'minute')}` : ' now'}. You can stop ${going.length === 1 ? 'it' : 'them'} until then.${held.length ? ` ${kept(held)}` : ''}` : done.report;
   }
   // Takes items off the list. What stays is what `keep` names; the drafts taken off stay with you.
   async narrow(id, keep) {
@@ -603,7 +609,7 @@ export class Commands {
   }
   report(command) {
     const sent = command.list.filter(item => item.outcome === 'sent').length, waits = [...command.list.filter(item => !['sent', 'gone'].includes(item.outcome)), ...(command.waits || [])], forms = command.jobs.filter(job => job.verdict === 'yours').length;
-    return [`${sent} sent.`, ...(waits.length ? [`${plural(waits.length, 'waits', 'wait')} for you${waits[0].company ? `, ${waits[0].company}` : ''}: ${lower(waits[0].why)}`] : []), ...(forms ? [`${plural(forms, 'needs', 'need')} a form or a website: ${forms === 1 ? 'its link is' : 'the links are'} in the list.`] : [])].join(' ');
+    return [`${sent} sent.`, ...(waits.length ? [kept(waits)] : []), ...(forms ? [`${plural(forms, 'needs', 'need')} a form or a website: ${forms === 1 ? 'its link is' : 'the links are'} in the list.`] : [])].join(' ');
   }
 }
 const NOT_LOOKED = new Set(['command', 'question', 'refused', 'said']);

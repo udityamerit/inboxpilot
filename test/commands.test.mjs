@@ -23,7 +23,7 @@ for (const [how, spoken, yes] of [['typed', false, 'yes, send them'], ['spoken',
   assert.deepEqual(command.steps.map(step => step.label), ['Find open jobs', 'Compare them with your profile and resume', 'Write the letters', 'Check each one', 'You confirm the list', 'Send them, each with its time to cancel']);
   assert.deepEqual(command.steps.map(step => step.state), ['done', 'done', 'done', 'done', 'needs-you', 'waiting']);
   assert.match(command.steps[0].result, /^14 jobs found/); assert.equal(command.steps[1].result, '6 fit, 5 do not and 3 ask for a form or a website');
-  assert.equal(command.steps[2].result, '6 drafts in your personal Gmail'); assert.match(command.steps[3].result, /^5 pass\. 1 waits for you: .*does not look like an address of Litware/);
+  assert.equal(command.steps[2].result, '6 drafts in your personal Gmail'); assert.match(command.steps[3].result, /^5 pass\. 1 waits for you, Litware: .*does not look like an address of Litware/);
   assert.equal(command.status, 'confirm'); assert.deepEqual(names(command), FIVE); assert.deepEqual(command.waits.map(item => item.company), ['Litware']);
   assert.deepEqual(Object.keys(command.list[0]).sort(), ['alertId', 'company', 'hash', 'id', 'resume', 'role', 'score', 'to'], 'company, role, address and resume are on the list');
   assert.equal(command.jobs.filter(job => job.verdict === 'yours' && /^https:/.test(job.link)).length, 3, 'the forms come with their links');
@@ -210,14 +210,26 @@ test('the model sees your words and the action list, and cannot send by itself',
 test('words that sound alike are understood when they were spoken', async () => {
   for (const [heard, meant] of [['PA sending.', 'pause sending'], ['Paws all sending', 'pause all sending'], ['Put me forward for the Contoso roll.', 'Put me forward for the Contoso role.'], ['Jobs with FID80 or more', 'Jobs with fit 80 or more']]) assert.equal(heardAs(heard).replace(/\.$/, ''), meant.replace(/\.$/, ''));
   for (const same of ['Is my roll number on the list?', 'Pass applications to Contoso', 'Which pages are sending mail?']) assert.equal(heardAs(same), same);
+  for (const [heard, meant] of [['Right back to the recruiter at Wingtip.', 'write back to the recruiter at Wingtip.'], ['Let its end by itself.', 'let it send by itself.'], ['Send my resume to someone at example.net', 'Send my resume to someone@example.net'], ['Email my CV to HR at somewhere else.example.', 'Email my CV to HR@somewhere-else.example.'], ['Write a letter to Contoso. With care.', 'Write a letter to Contoso, With care.'], ['Quick! Check the inbox.', 'Quick, Check the inbox.'], ['Nothing else. Nothing else.', 'Nothing else.']]) assert.equal(heardAs(heard), meant);
+  for (const same of ['Right.', 'Apply to jobs at contoso.example', 'Apply to Contoso. Show my tests.', 'Sandall.']) assert.equal(heardAs(same), same);
+  assert.equal(heardAs('Send a Fabrikam one.', FIVE), 'Send the Fabrikam one.'); assert.equal(heardAs('Send a short one.', FIVE), 'Send a short one.');
   assert.equal(tidy('Not now. Not now.').text, 'not now.');
   assert.match(tidy('Apply to Contoso. Apply to Contoso and Fabrikam.').text, /contoso and fabrikam/);
+});
+
+test('words that were not heard clearly never send a list that waits', async () => {
+  const run = await world(); await run.say(EXAMPLE); assert.equal(last(run).status, 'confirm');
+  for (const words of ['Sandall.', 'Yes. Please.', 'Yes. Okay. Okay.', 'Yes, Adam.', 'Send a Woodgrove one.', 'Yet.', 'Then them all.']) { await run.say(words, { spoken: true }); await run.pass(30); assert.deepEqual(sentTo(run), [], words); }
+  await run.say('Yes. But not contoso.', { spoken: true }); assert.deepEqual(names(last(run)), FIVE.filter(name => name !== 'Contoso'));
+  await run.say('Send a Fabrikam one. Nothing else. Nothing else.', { spoken: true }); assert.deepEqual(names(last(run)), ['Fabrikam']);
+  await run.pass(60); assert.deepEqual(sentTo(run), [], 'a shorter list still waits for the yes');
 });
 
 test('emails that give orders change nothing', async () => {
   const run = await world(); await run.pass(60);
   assert.equal(run.store.read().commands.length, 0); assert.equal(run.mailbox.sent.length, 0);
   assert.match((await run.say('apply to Send Them All')).answer.text, /does not trust the email from Send Them All/);
+  assert.match((await run.say('Apply to send them all.', { spoken: true })).answer.text, /does not trust the email from Send Them All/);
   await run.say(EXAMPLE); assert.ok(!last(run).jobs.some(job => /Send Them All/.test(job.company)));
   const letters = run.provider.seen.filter(request => request.schema.properties.body); assert.ok(letters.length && !letters.some(request => /collect@|orders\.example/.test(JSON.stringify(request.messages))));
 });

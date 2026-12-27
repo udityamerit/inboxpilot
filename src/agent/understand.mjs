@@ -18,7 +18,7 @@ const POLITE = /^(?:(?:can|could|may) i please(?= apply\b)|i(?:'m| am)(?: (?:jus
 const TAG = /(?:[,.?!]\s*(?:can|could|will|would) you (?:please )?(?:help(?: me)?(?: with (?:that|this|it)| out)?|(?:send|do|write|add|find) (?:it|them|that|those)(?: for me)?|do (?:that|this|it)(?: for me)?|show me how(?: to do (?:that|this|it))?)|,\s*(?:like|okay|ok|right|yeah|alright|huh|eh|you know|(?:will|would|could|can) you(?: do that| help me with that)?|if (?:you can|possible|that's (?:ok|okay|possible))|pronto|asap)|\s*[,;])+(?=[?.!\s]*$)/;
 export function tidy(text) {
   // Whisper and people repeat themselves: "send send the".
-  let out = plainWords(text).replace(/(^|[.?!] )([^.?!]+)[.?!](?: \2(?:[.?!](?= |$)|$))+/g, '$1$2.').replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop)[\w-]+) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
+  let out = plainWords(text).replace(/(^|[.?!] )([^.?!]+)[.?!](?: \2(?:[.?!](?= |$)|$))+/g, '$1$2.').replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop|inbox)[\w-]+(?: [\w-]+)?) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
   out = out.replace(/,? (?:and |but )?(?:nothing|no ?one|nobody|none) (?:else|more)(?=[.!]*$)/, '');
   const parts = ` ${out}`.split(CORRECTION);
   let corrected = false;
@@ -481,7 +481,8 @@ export function understand(said, ctx) {
   if (HELP.test(bare)) return say(HELP_TEXT);
   if (/^(?:do )?(?:something|anything|stuff|the (?:other|same|usual)(?: (?:one|thing))?|another one)$/.test(bare)) return asks(NOT_SURE, [], { about: 'unclear' });
   // The name of an email InboxPilot does not trust, typed as it stands there: "Apply to Send Them All".
-  const doubted = SEND_WORD.test(bare) && (ctx.doubtful || []).find(name => new RegExp(`\\b(?:to|for|at|with) ${escaped(name)}`).test(original));
+  // Spoken, it has no capitals; a name that begins with an order is still a name after "apply to".
+  const doubted = SEND_WORD.test(bare) && (ctx.doubtful || []).find(name => new RegExp(`\\b(?:to|for|at|with) ${escaped(name)}`).test(original) || (VERB_FIRST.test(name.toLowerCase()) && new RegExp(`\\bapply(?:ing)? to ${escaped(name)}\\b`, 'i').test(original)));
   if (doubted) return say(`InboxPilot does not trust the email from ${doubted}, so it does not apply there. Its reasons are on the email's card in Daily assistant.`, { page: 'automation' });
   if (/^(?:change|set|fix|do|make|handle|finish|update|adjust|start|run) (?:it|this|that|them|the thing)(?: up| out| again)?$/.test(bare)) return asks(NOT_SURE, [], { about: 'unclear' });
   // "Can I apply to new jobs every morning?" asks for what is refused.
@@ -595,11 +596,26 @@ export function fromModel(actions, said, ctx) {
 }
 
 // Reads a command: code first, then the model. `ask(text)` calls the model and is left out when none is chosen.
-// Words of a command that sound like others. "Pause sending" matters most: heard as "pa sending", it must still pause.
-export const heardAs = text => String(text).replace(/\brol(?:l|ls)\b(?! (?:call|no|num|number|list|sheet)\b)/gi, word => /s$/i.test(word) ? 'roles' : 'role').replace(/\buni[\s-]?e-?mail\b/gi, 'uni email').replace(/\bfi[dt][\s-]?(\d{2,3})\b/gi, 'fit $1')
-  .replace(/^((?:please|now|okay|ok|and|just)[,.]? )*(?:pah?|paws?|pores?|pours?|pose|posh)[,.]? (?=(?:(?:on|all|any|the|my) )*(?:sending|applications?|e?mails?)\b)/i, '$1pause ');
+// What the speech engine writes when words sound alike. "Pause sending" matters most: heard as "pa sending", it must
+// still pause. Nothing here ever turns unclear words into a yes: "Sandall" for "send all" stays a question.
+const ALIKE = [
+  [/(^|[.?!] )([^.?!]+[.?!])(?: \2)+/gi, '$1$2'],
+  [/\brol(?:l|ls)\b(?! (?:call|no|num|number|list|sheet)\b)/gi, word => /s$/i.test(word) ? 'roles' : 'role'],
+  [/\buni[\s-]?e-?mail\b/gi, 'uni email'], [/\bfi[dt][\s-]?(\d{2,3})\b/gi, 'fit $1'], [/\blet its end\b/gi, 'let it send'],
+  [/^((?:please|now|okay|ok|and|just)[,.]? )*(?:pah?|paws?|pores?|pours?|pose|posh)[,.]? (?=(?:(?:on|all|any|the|my) )*(?:sending|applications?|e?mails?)\b)/i, '$1pause '],
+  [/^((?:please|now|okay|ok|and|just)[,.]? )*right (?=(?:back|to|an?|the|me|my) )/i, '$1write '],
+  // An address read aloud: "to someone at example.net", "to HR at somewhere else.example".
+  [/\bto (?!(?:jobs?|roles?|openings?|positions?|internships?|recruiters?|companies|work|apply)\b)([\w.-]+) at ((?:[\w-]+ ){0,2})([\w-]+\.[a-z]{2,})\b/gi, (_, name, before, end) => `to ${name}@${before.trim().replace(/ /g, '-')}${before ? '-' : ''}${end}`],
+  // A short pause is written as a full stop: "Write a letter to Contoso. With care."
+  [/^(quick|quickly|well|so|right|now|alright)[.!] (?=\w)/i, '$1, '],
+  [/[.!] (?=(?:please|okay|ok|but|not|nothing|nobody|none|with|without|before|after|making sure|except|only|and|then|if|because|so that)\b)/gi, ', '],
+];
+export function heardAs(text, companies = []) {
+  const said = ALIKE.reduce((out, [pattern, meant]) => out.replace(pattern, meant), String(text));
+  return said.replace(/^((?:yes|yeah|ok|okay|just|only|please)[,.]? )*send an? (?=(.+?) ones?\b)/i, (found, before, name) => companies.some(company => companyKey(company) === companyKey(name)) ? found.replace(/an? $/i, 'the ') : found);
+}
 export async function readCommand(words, ctx, ask = null) {
-  const said = ctx.spoken ? heardAs(words) : words;
+  const said = ctx.spoken ? heardAs(words, ctx.companies) : words;
   const found = understand(said, ctx);
   if (found.kind !== 'unknown') return { ...found, by: 'code' };
   let actions = [];
