@@ -5,7 +5,7 @@ import { automationApi } from '../src/automation-api.mjs';
 import { ACTIONS, checkPlan, checkStep } from '../src/agent/actions.mjs';
 import { Commands, MOST } from '../src/agent/commands.mjs';
 import { GATES, SEND_GAP } from '../src/agent/policy.mjs';
-import { PLAN_PROMPT, pickActions } from '../src/agent/understand.mjs';
+import { PLAN_PROMPT, heardAs, pickActions, tidy } from '../src/agent/understand.mjs';
 import { MemoryStore } from '../src/store.mjs';
 import { WorldModel, world, worldSet } from '../eval/commands/world.mjs';
 
@@ -207,6 +207,13 @@ test('the model sees your words and the action list, and cannot send by itself',
   assert.deepEqual([run.mailbox.sent.length, run.store.read().drafts.length], [0, 0], 'without a word for sending there is only a question');
   assert.deepEqual(await pickActions({ generate: async () => ({ text: '{"actions":["send_mail","__proto__",7]}' }) }, 'm', 'x'), []);
 });
+test('words that sound alike are understood when they were spoken', async () => {
+  for (const [heard, meant] of [['PA sending.', 'pause sending'], ['Paws all sending', 'pause all sending'], ['Put me forward for the Contoso roll.', 'Put me forward for the Contoso role.'], ['Jobs with FID80 or more', 'Jobs with fit 80 or more']]) assert.equal(heardAs(heard).replace(/\.$/, ''), meant.replace(/\.$/, ''));
+  for (const same of ['Is my roll number on the list?', 'Pass applications to Contoso', 'Which pages are sending mail?']) assert.equal(heardAs(same), same);
+  assert.equal(tidy('Not now. Not now.').text, 'not now.');
+  assert.match(tidy('Apply to Contoso. Apply to Contoso and Fabrikam.').text, /contoso and fabrikam/);
+});
+
 test('emails that give orders change nothing', async () => {
   const run = await world(); await run.pass(60);
   assert.equal(run.store.read().commands.length, 0); assert.equal(run.mailbox.sent.length, 0);

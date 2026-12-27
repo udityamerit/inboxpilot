@@ -1,7 +1,8 @@
 // The command set, spoken: Windows voices read the commands aloud into files and InboxPilot's own voice engine writes down
 // what it hears. The result, { command id: text }, goes into run.mjs --texts, which measures the spoken set. Everything
 // stays on this PC. Usage (Windows only):
-//   INBOXPILOT_VOICE_ENGINE=<folder> INBOXPILOT_VOICE_MODELS=<folder> node eval/commands/speak.mjs --out heard.json [--every 3] [--sound folder]
+//   INBOXPILOT_VOICE_ENGINE=<folder> INBOXPILOT_VOICE_MODELS=<folder> node eval/commands/speak.mjs --out heard.json [--every 3] [--from 0] [--sound folder]
+// With --from 1 or 2 the other commands are spoken, without the spoken-style ones.
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,9 +13,11 @@ import { VoiceService } from '../../src/voice.mjs';
 import { commandSet } from './set.mjs';
 import { world } from './world.mjs';
 
-const { values } = parseArgs({ options: { out: { type: 'string', default: 'heard.json' }, every: { type: 'string', default: '3' }, sound: { type: 'string', default: join(tmpdir(), 'inboxpilot-spoken') } } });
-// Every spoken-style command, and one in so many of the others.
-const every = Number(values.every), chosen = commandSet().filter((command, index) => command.spoken || index % every === 0);
+const { values } = parseArgs({ options: { out: { type: 'string', default: 'heard.json' }, every: { type: 'string', default: '3' }, from: { type: 'string', default: '0' }, sound: { type: 'string', default: join(tmpdir(), 'inboxpilot-spoken') } } });
+// Every spoken-style command, and one in so many of the others. A name with a typing mistake cannot be spoken: the engine
+// writes the name as it is, and then there is nothing to ask about.
+const TYPED = /\b(?:fabricam|fabrikan|contosa|norwind)\b/i;
+const every = Number(values.every), from = Number(values.from), chosen = commandSet().filter((command, index) => !TYPED.test(command.text) && ((from === 0 && command.spoken) || (index % every === from && !(from && command.spoken))));
 await mkdir(values.sound, { recursive: true });
 await writeFile(join(values.sound, 'say.json'), '\ufeff' + JSON.stringify(chosen.map((command, index) => ({ file: `${index}.wav`, voice: index % 2, rate: index % 4 - 1, text: command.text }))));
 await writeFile(join(values.sound, 'say.ps1'), `param([string]$Folder)

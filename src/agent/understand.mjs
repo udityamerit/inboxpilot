@@ -18,7 +18,7 @@ const POLITE = /^(?:(?:can|could|may) i please(?= apply\b)|i(?:'m| am)(?: (?:jus
 const TAG = /(?:[,.?!]\s*(?:can|could|will|would) you (?:please )?(?:help(?: me)?(?: with (?:that|this|it)| out)?|(?:send|do|write|add|find) (?:it|them|that|those)(?: for me)?|do (?:that|this|it)(?: for me)?|show me how(?: to do (?:that|this|it))?)|,\s*(?:like|okay|ok|right|yeah|alright|huh|eh|you know|(?:will|would|could|can) you(?: do that| help me with that)?|if (?:you can|possible|that's (?:ok|okay|possible))|pronto|asap)|\s*[,;])+(?=[?.!\s]*$)/;
 export function tidy(text) {
   // Whisper and people repeat themselves: "send send the".
-  let out = plainWords(text).replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop)[\w-]+) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
+  let out = plainWords(text).replace(/(^|[.?!] )([^.?!]+)[.?!](?: \2(?:[.?!](?= |$)|$))+/g, '$1$2.').replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop)[\w-]+) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
   out = out.replace(/,? (?:and |but )?(?:nothing|no ?one|nobody|none) (?:else|more)(?=[.!]*$)/, '');
   const parts = ` ${out}`.split(CORRECTION);
   let corrected = false;
@@ -574,7 +574,8 @@ export function fromModel(actions, said, ctx) {
     // "Write it, but hold off sending" is about these letters, not about all sending.
     if (noSend && action === 'pause_sending' && plan.length) continue;
     if (kindOf(action) === 'look') { if (!plan.length || actions.length === 1 || ['scan', 'choose_account'].includes(plan.at(-1)?.action)) found = lookup([action]); else continue; }
-    else if (action === 'scan') found = steps([step('scan')]);
+    // New mail is fetched only when the words are about mail or news.
+    else if (action === 'scan') found = /\b(?:e?mails?|gmails?|inbox(?:es)?|messages?|scan\w*|check\w*|refresh\w*|fetch\w*|sync\w*|updat\w*|load|reload|new|latest|news|anything|arriv\w*|come in|came in)\b/.test(bare) ? steps([step('scan')]) : asks(NOT_SURE, [], { about: 'unclear' });
     else if (action === 'choose_account') { if (plan.length && !/\b(?:accounts?|inbox(?:es)?|gmails?|mailbox(?:es)?)\b/.test(bare)) continue; found = accountPart(bare, ctx); }
     else if (action === 'find_jobs') { if (actions.includes('send_applications') || actions.includes('write_drafts')) continue; const args = jobArgs(reading(bare, ctx), ctx, original); found = args.kind ? args : steps([step('find_jobs', args.args)]); }
     else if (action === 'write_drafts') { if (actions.includes('send_applications') && !noSend) continue; found = writePart(bare, ctx, memory, original); }
@@ -594,7 +595,11 @@ export function fromModel(actions, said, ctx) {
 }
 
 // Reads a command: code first, then the model. `ask(text)` calls the model and is left out when none is chosen.
-export async function readCommand(said, ctx, ask = null) {
+// Words of a command that sound like others. "Pause sending" matters most: heard as "pa sending", it must still pause.
+export const heardAs = text => String(text).replace(/\brol(?:l|ls)\b(?! (?:call|no|num|number|list|sheet)\b)/gi, word => /s$/i.test(word) ? 'roles' : 'role').replace(/\buni[\s-]?e-?mail\b/gi, 'uni email').replace(/\bfi[dt][\s-]?(\d{2,3})\b/gi, 'fit $1')
+  .replace(/^((?:please|now|okay|ok|and|just)[,.]? )*(?:pah?|paws?|pores?|pours?|pose|posh)[,.]? (?=(?:(?:on|all|any|the|my) )*(?:sending|applications?|e?mails?)\b)/i, '$1pause ');
+export async function readCommand(words, ctx, ask = null) {
+  const said = ctx.spoken ? heardAs(words) : words;
   const found = understand(said, ctx);
   if (found.kind !== 'unknown') return { ...found, by: 'code' };
   let actions = [];
