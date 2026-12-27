@@ -7,6 +7,20 @@ export function address(text) {
   const match = text.trim().match(/^(?:[^<>]*<)?([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,})(?:>)?$/i);
   return match ? match[1].toLowerCase() : '';
 }
+// An address as a person wrote it in an email. A word can be glued to its end ("hr@contoso.comSubject: …" where a line
+// break was lost, or "hr@contoso.com.Please send …"), which is cut off. '' for text from a mail header, such as
+// "smtp.mailfrom=alex@example.com": nobody asks for a resume there.
+const ENDINGS = '(?:com|org|net|edu|gov|in|co|ai|io|tech|dev|app)';
+const GLUED = '(?:subject|sub|please|pls|kindly|with|and|or|for|before|by|to|if|we|the|your|note|mention|send|share|apply|attach|regards|thanks|thank|best|warm|deadline|last|date|contact|phone|mobile|call|whatsapp|website|visit|location|salary|stipend|experience|eligibility|role|position|resume|cv|email|mail|interested|candidates|join|follow|cc)';
+export function writtenAddress(value) {
+  const text = String(value || '').trim(), at = text.lastIndexOf('@');
+  if (at < 1 || text.includes('=')) return '';
+  const local = text.slice(0, at).replace(/^[^a-z0-9]+/i, ''), labels = text.slice(at + 1).replace(/\.+$/, '').split('.');
+  const last = labels.at(-1), before = labels.at(-2) || '', ending = new RegExp(`^${ENDINGS}$`, 'i');
+  if (labels.length > 2 && ending.test(before) && (new RegExp(`^${GLUED}$`, 'i').test(last) || /^[A-Z][a-z]{2,}$/.test(last) && /^[a-z]+$/.test(before))) labels.pop();
+  else labels[labels.length - 1] = last.match(/^[a-z]{2,}(?=[A-Z][a-z])/)?.[0] || last.match(new RegExp(`^(${ENDINGS})${GLUED}$`, 'i'))?.[1] || last;
+  return address(`${local}@${labels.join('.')}`);
+}
 const decode = value => Buffer.from(value || '', 'base64url').toString('utf8');
 const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '', zwj: '', shy: '', lrm: '', rlm: '', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', hellip: '…', bull: '•', middot: '·', copy: '©', reg: '®', trade: '™', rarr: '→', larr: '←', raquo: '»', laquo: '«', euro: '€', pound: '£', times: '×', ensp: ' ', emsp: ' ', thinsp: ' ' };
 // Newsletters pad their preview line with HTML entities and zero-width characters; decode them so they don't fill the model's budget.

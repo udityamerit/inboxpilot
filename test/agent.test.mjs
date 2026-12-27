@@ -1,7 +1,7 @@
 // The agent that applies: the eleven checks, routing, quiet hours, the outbox and what stops it (plan sections 6 and 7.3).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Automation, upgradeNames, upgradeSettings, validateSettings, upgradeCards } from '../src/automation.mjs';
+import { Automation, recruiterAddresses, upgradeNames, upgradeReading, upgradeSettings, validateSettings, upgradeCards } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { AppError } from '../src/errors.mjs';
 import { quietUntil } from '../src/agent/hours.mjs';
@@ -13,7 +13,7 @@ import { ownResume, sortNotes, tidyMatches } from '../src/pipeline/evidence.mjs'
 import { answeredBy, inOrder, priorityOf } from '../src/pipeline/priority.mjs';
 import { scoped } from '../src/agent/scope.mjs';
 import { SCOPES } from '../src/google.mjs';
-import { approvalHash, hash } from '../src/mail.mjs';
+import { approvalHash, hash, writtenAddress } from '../src/mail.mjs';
 import { companyFromAddress, companyName, roleFromText, roleName } from '../src/pipeline/names.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
@@ -594,6 +594,33 @@ test('settings of 0.6 become Manual, with the approved addresses kept as "only t
   assert.deepEqual(validateSettings({ onlyTo: ['@Contoso.example', 'HR@fabrikam.example', 'contoso.example'] }, state.settings).onlyTo, ['contoso.example', 'hr@fabrikam.example']);
 });
 
+test('an address is read as it was meant: no header text, no word glued to its end', () => {
+  for (const [text, email] of [['hr@contoso.comSubject', 'hr@contoso.com'], ['hr@contoso.comsubject', 'hr@contoso.com'], ['hr@contoso.com.Please', 'hr@contoso.com'], ['hr@contoso.aiWith', 'hr@contoso.ai'], ['HR@Contoso.Com', 'hr@contoso.com'], ['hr@contoso.co.in', 'hr@contoso.co.in'], ['hr@contoso.co.In', 'hr@contoso.co.in'], ['jobs@contoso.community', 'jobs@contoso.community'], ['jobs@contoso.info', 'jobs@contoso.info'], ['hr@contoso.contact', 'hr@contoso.contact'], ['smtp.mailfrom=alex@gmail.com', ''], ['bounce+alex=gmail.com@contoso.com', ''], ['nobody', '']]) assert.equal(writtenAddress(text), email, text);
+  assert.deepEqual(recruiterAddresses('Mail your resume to hr@contoso.comSubject: Intern. Or careers/jobs@fabrikam.example.\nspf=pass smtp.mailfrom=someone@northwind.example; header.from=other@northwind.example'), ['hr@contoso.com', 'jobs@fabrikam.example']);
+});
+
+test('emails an earlier version misread are read again once, and their unsent applications do not mislead', async () => {
+  const run = agent({ mode: 'manual' }); await run.engine.scan('p');
+  const [draft] = run.store.read().drafts, [alert] = run.store.read().alerts, other = (id, fields) => ({ ...structuredClone(draft), id, jobKey: id, gmail: null, ...fields });
+  await run.store.update(state => {
+    delete state.reading;
+    state.alerts.push({ ...structuredClone(alert), id: 'list', messageId: 'm-list', role: '', company: '', openings: [{ company: '', role: 'Work From Office', recruiterEmail: 'hr@fabrikam.example' }] }, { ...structuredClone(alert), id: 'notice', messageId: 'm-notice', bounce: { to: 'x@fabrikam.example' } });
+    state.drafts = [draft, other('d-title', { alertId: 'list', to: 'hr@fabrikam.example', role: undefined, subject: 'Application for Work From Office - Alex Example' }), other('d-old', { role: undefined, subject: 'Application for the Data & AI Intern Position - Alex Example' }), other('d-glued', { to: 'hr@northwind.comsubject', checkedTo: 'hr@northwind.comsubject' }), other('d-header', { to: 'smtp.mailfrom=alex@gmail.com' }), other('d-notice', { alertId: 'notice' }), other('d-sent', { status: 'sent', to: 'smtp.mailfrom=alex@gmail.com' })];
+    assert.equal(upgradeReading(state, new Date(START).toISOString()), true);
+    assert.equal(upgradeReading(state, new Date(START).toISOString()), false, 'once is enough');
+  });
+  const state = run.store.read(), find = id => state.drafts.find(item => item.id === id);
+  assert.deepEqual(state.drafts.map(item => item.id), [draft.id, 'd-title', 'd-old', 'd-glued', 'd-sent'], 'what was sent stays');
+  assert.deepEqual([find('d-glued').to, find('d-glued').checkedTo], ['hr@northwind.com', 'hr@northwind.com']);
+  assert.match(find('d-title').reviewNotes[0], /misread the job title of this email as “Work From Office”/); assert.ok(!find(draft.id).misread && !find('d-old').misread);
+  assert.deepEqual(state.accounts.find(item => item.id === 'p').retry, ['m-list'], 'only the misread email is read again');
+  // Read again, one email still gives one application, and the new letter takes the place of the marked one.
+  const again = { ...state.alerts.find(item => item.id === 'list'), company: 'Fabrikam', role: 'Backend Intern', recruiterEmail: 'hr@fabrikam.example' }, message = { id: 'm-list', threadId: 't', messageId: '<l@mail.example>', from: 'office@uni.ac.in', subject: 'Openings', text: 'Fabrikam is hiring a Backend Intern. Send your resume to hr@fabrikam.example.' };
+  const fresh = await run.engine.prepareDraft(again, message);
+  assert.notEqual(fresh.id, 'd-title'); assert.ok(!run.store.read().drafts.some(item => item.id === 'd-title'));
+  assert.equal((await run.engine.prepareDraft({ ...again, role: 'Backend Developer Intern' }, message)).id, fresh.id, 'other words for the same job make no second application');
+});
+
 test('a slogan is not a company and praise is not a role', () => {
   for (const slogan of ['🚀 We\'re Hiring', 'We are hiring', 'Join Our Team', 'Urgent Requirement', 'Hiring Alert', 'Exciting Opportunity', 'talented']) assert.equal(companyName(slogan), '', slogan);
   for (const wrong of ['🚀 Hiring: AI Interns', 'Hiring Now', 'Flask or Django', 'Sounds good?']) assert.equal(companyName(wrong), '', wrong);
@@ -604,6 +631,12 @@ test('a slogan is not a company and praise is not a role', () => {
   assert.deepEqual(['talented', 'passionate individuals', 'talented Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee'].map(roleName), ['', '', 'Full Stack Developers', 'Creative Director', 'Graduate Engineer Trainee']);
   assert.equal(companyFromAddress('🚀 We\'re Hiring\nNorthWind builds tools. Mail asha@northwind.example', 'asha@northwind.example'), 'NorthWind'); assert.equal(companyFromAddress('Mail asha@northwind.example', 'asha@northwind.example'), '');
   assert.equal(roleFromText('Contoso is looking for talented\nFull Stack Developer Intern'), 'Full Stack Developer Intern');
+  // What stood where a role or a company was expected, and was taken for one.
+  for (const wrong of ['6 months', 'On-site💼 Full-time', 'Work From Office', 'Immediate joiner', 'Get ready to learn, explore, and innovate', 'Selection Process', 'Application No', 'ABCFP2464359', 'Regular offer Registration 2027 Batch', 'scheduled for 5th & 6th January 2027 by 08:00 AM', 'If you encounter anyone who claims to offer jobs', 'Design to BOQ Automation', 'LAST YEAR WAS GREAT. THIS YEAR WILL BE', 'AI and SQL Courses', '[image: Winter Fest']) assert.equal(roleName(wrong), '', wrong);
+  for (const role of ['QA', 'Data Science', 'Digital Marketing', 'Accountant', 'Staff Nurse', 'Driver', 'Site Supervisor', 'Company Secretary', 'Head of Marketing', 'Member of Technical Staff', 'Software Engineer (AI)', 'Research Associate - HPLC', 'Server Administrator', 'Content Writer']) assert.equal(roleName(role), role);
+  assert.deepEqual(['𝗗𝗲𝘃𝗢𝗽𝘀 𝗘𝗻𝗴𝗶𝗻𝗲𝗲𝗿 𝗜𝗻𝘁𝗲𝗿𝗻', 'Embedded Systems Intern to', 'enthusiastic AI/ML Interns with foundational technical'].map(roleName), ['DevOps Engineer Intern', 'Embedded Systems Intern', 'AI/ML Interns']);
+  for (const wrong of ['medical device startup) with immediate start', 'research opportunities at a big institute', '🚀 HIRING: Product Intern📍 Pune', '> Follow us: Facebook', 'Base!row 1: S No', '📍 Location: Chennai', '📍 Pune', 'Subject: Application for the Data Position', 'Contoso Campus. Registrations are']) assert.equal(companyName(wrong), '', wrong);
+  assert.deepEqual(['Contoso in', 'Fabrikam AI [link]', 'Location Labs', 'Address Health', '3M', 'Contoso Delivery Center (Pune) Private Limited'].map(companyName), ['Contoso', 'Fabrikam AI', 'Location Labs', 'Address Health', '3M', 'Contoso Delivery Center (Pune) Private Limited']);
   const state = { alerts: [{ company: '', role: '', summary: 'This email lists 2 openings with an address to apply to: x.', openings: [{ company: '🚀 We\'re Hiring', role: 'Developer Intern', fit: 'strong' }, { company: 'Contoso', role: 'talented', fit: 'some' }] }] };
   upgradeNames(state);
   assert.equal(state.alerts[0].summary, 'This email lists 2 openings with an address to apply to: Developer Intern and Contoso. One fits your profile, and 1 partly.');

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
-import { address, hash, calendarEvent, safeLinks, approvalHash } from './mail.mjs';
+import { address, hash, calendarEvent, safeLinks, approvalHash, writtenAddress } from './mail.mjs';
 import { eventFromText, deadlineFromText } from './pipeline/dates.mjs';
 import { setJobPortals, isJobBoard, automatedSender } from './pipeline/senders.mjs';
 import { mustRead, senderRole, withoutAssistantText, isInstitution, listedOthers } from './pipeline/rules.mjs';
@@ -65,6 +65,44 @@ export function upgradeNames(state) {
     changed ||= own;
   }
   return changed;
+}
+// Names and addresses are read more strictly since 0.7.1. Job emails in which an earlier version misread one are read again
+// at the next scan. An unsent application to something that is no address, or about a delivery notice, is removed. One with
+// a wrong job title stays, marked, until its email has been read again and a new letter takes its place.
+const READING = 1;
+export function upgradeReading(state, at) {
+  if (state.reading >= READING) return false;
+  state.reading = READING;
+  const again = new Set(), alerts = new Map((state.alerts || []).map(alert => [alert.id, alert])), before = state.drafts.length;
+  const misnamed = item => !companyName(item.company) || !roleName(item.role) || !!item.recruiterEmail && writtenAddress(item.recruiterEmail) !== item.recruiterEmail;
+  for (const alert of alerts.values()) {
+    if (alert.recruiterEmail) alert.recruiterEmail = writtenAddress(alert.recruiterEmail);
+    if (!alert.bounce && alert.openings?.some(misnamed)) again.add(alert);
+  }
+  state.drafts = state.drafts.filter(draft => {
+    if (draft.status !== 'review' || !draft.to) return true;
+    const alert = alerts.get(draft.alertId), to = writtenAddress(draft.to), inGmail = !!draft.gmail?.id;
+    if ((!to || alert?.bounce) && !inGmail) return false;
+    if (to && to !== draft.to && !inGmail) Object.assign(draft, { to, checkedTo: to });
+    // Before 0.7 a draft named its job only in the subject: "Application for Backend Intern - Alex Example".
+    const title = draft.role || String(draft.subject || '').match(/^Application for (?:the )?(.+?)(?: (?:position|role))?(?: [-–|] [^-–|]+)?$/i)?.[1] || '';
+    if (title && !/^(?:the )?(?:opportunity|advertised role)$/i.test(title) && comparable(roleName(title)) !== comparable(title)) {
+      draft.misread = true;
+      draft.reviewNotes = [`InboxPilot misread the job title of this email as “${title}”, so this letter names the wrong job. The email is read again at the next scan. Discard this letter, or correct it before you send it.`, ...(draft.reviewNotes || [])];
+      if (alert && !alert.bounce) again.add(alert);
+    }
+    return true;
+  });
+  for (const alert of again) {
+    const account = state.accounts.find(item => item.id === alert.accountId);
+    if (!account) continue;
+    delete state.processed[`${alert.accountId}:${alert.messageId}`];
+    account.retry = [...new Set([...(account.retry || []), alert.messageId])].slice(-200);
+  }
+  const gone = before - state.drafts.length, count = (number, one, many) => number === 1 ? `One ${one}` : `${number} ${many}`;
+  if (again.size) note(state, 'scan', `${count(again.size, 'job email is', 'job emails are')} read again at the next scan, because an earlier version misread a name or an address there.`, at);
+  if (gone) note(state, 'draft', `${count(gone, 'unsent application was', 'unsent applications were')} removed, because no recruiter would have received ${gone === 1 ? 'it' : 'them'}.`, at);
+  return true;
 }
 // Emails read before 0.7 kept every line that named you, mail headers included, and read a delivery notice as a job.
 export function upgradeCards(state) {
@@ -182,7 +220,7 @@ export async function analyzeEmail(provider, model, message, profile, attachment
   for (const key of ['company','role']) if (result[key] && !factSource.toLowerCase().includes(result[key].toLowerCase())) result[key]='';
   result.company=companyName(result.company);result.role=roleName(result.role);
   if (namesSendingBoard(result.company, message.from)) result.company='';
-  const recipient = address(result.recruiterEmail);
+  const recipient = writtenAddress(address(result.recruiterEmail));
   result.recruiterEmail = recipient && source.toLowerCase().includes(recipient) ? recipient : message.replyTo;
   // Job-board alerts come from addresses nobody reads; an application sent there is lost.
   if (automatedSender(result.recruiterEmail)) result.recruiterEmail = '';
@@ -253,15 +291,15 @@ export async function triageEmails(provider, model, summaries, profile, kind) {
 }
 // Openings. Applications are drafted only from emails that give a recruiter's address, such as a placement office's
 // list of openings with an address under each post. Code finds and splits at those addresses; the model only labels each part.
-const EMAIL_IN_TEXT = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24}(?![a-z0-9-])/gi;
+const EMAIL_IN_TEXT = /(?<![a-z0-9._%+=-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24}(?![a-z0-9-])/gi;
 const withoutLinks = text => String(text || '').replace(/<?https?:\/\/[^\s>]+>?/gi, '[link]');
 const comparable = text => String(text || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 // Your own addresses, your university's or employer's, and automated or job-board senders are never recruiters.
 export function recruiterAddresses(text, accounts = [], profile = {}) {
   const own = new Set([...accounts.map(account => String(account.email || '').toLowerCase()), String(profile.email || '').toLowerCase()].filter(Boolean));
   const institutions = accounts.map(account => String(account.email || '').toLowerCase()).filter(email => email.includes('@') && accountKind(email) === 'university').map(email => email.split('@')[1]);
-  const found = [...new Set((withoutLinks(text).match(EMAIL_IN_TEXT) || []).map(email => email.toLowerCase().replace(/^\.+|\.+$/g, '')))];
-  return found.filter(email => address(email) && !own.has(email) && !automatedSender(email) && !institutions.some(domain => email.endsWith('@' + domain) || email.endsWith('.' + domain)));
+  const found = [...new Set((withoutLinks(text).match(EMAIL_IN_TEXT) || []).map(writtenAddress).filter(Boolean))];
+  return found.filter(email => !own.has(email) && !automatedSender(email) && !institutions.some(domain => email.endsWith('@' + domain) || email.endsWith('.' + domain)));
 }
 // Posts usually end with "send your resume to …". What follows the address belongs to the post only when it goes on
 // with the request ("with the subject …", "(mention the role …)"): then the post ends with that sentence. Lines are often
@@ -429,7 +467,7 @@ export class Automation {
   }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
-    await this.store.update(state=>{upgradeSettings(state);upgradeNames(state);upgradeCards(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
+    await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
@@ -907,7 +945,9 @@ export class Automation {
     // One draft per job, whichever inbox the job reached: the key names the account that sends it.
     const jobKey=account=>hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company&&role?'':message.id}`);
     const key=jobKey(sender?.id||alert.accountId),earlier=jobKey(alert.accountId);
-    const existing=state.drafts.find(draft=>draft.jobKey===key||draft.jobKey===earlier);if(existing)return existing;
+    // Also when the email was read again and its names are read differently now: one email, one address, one application.
+    const same=draft=>!draft.misread&&(draft.jobKey===key||draft.jobKey===earlier||!!recipient&&draft.alertId===alert.id&&[draft.to,draft.checkedTo].includes(recipient));
+    const existing=state.drafts.find(same);if(existing)return existing;
     // A job you turned down is not drafted again by itself; you can still ask for it.
     if(!manual&&state.declined?.[key])return null;
     const kind=jobKind(`${role}\n${message.text}`),origin=sourceOf(message.from,state.accounts),mode=manual||!source?'manual':modeFor(settings,origin);
@@ -925,7 +965,7 @@ export class Automation {
     const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
     const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
     // A scan may have written the same application meanwhile; the first one stays.
-    const twin=await this.store.update(data=>{const found=data.drafts.find(item=>item.jobKey===key);if(found)return found.id;data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];return '';});
+    const twin=await this.store.update(data=>{const found=data.drafts.find(same);if(found)return found.id;data.drafts=data.drafts.filter(item=>!(item.misread&&item.status==='review'&&!item.gmail?.id&&item.alertId===alert.id&&item.to===draft.to));data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];return '';});
     if(twin)return this.store.read().drafts.find(item=>item.id===twin);
     await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
     return this.store.read().drafts.find(item=>item.id===draft.id)||draft;

@@ -2,6 +2,21 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-12-27
+
+Job titles, companies and addresses are read more strictly.
+
+### Fixed
+
+- **Job titles.** Only a real job title counts. "Work From Office", "6 months", "Selection Process" or a slogan is no longer taken for one, so no letter applies for it.
+- **Companies.** A location, a "Follow us" line, a table row or half a sentence is no longer shown as the company.
+- **Addresses.** A word glued to an address ("hr@contoso.comSubject") is cut off, and addresses in technical mail headers are ignored.
+- **One application per email and address**, also when an email is read again.
+
+### Changed
+
+- When 0.7.1 first starts, unsent applications that no recruiter would have received are removed. Letters with a wrong job title are marked. The emails that were misread are read again at the next scan, and a new letter takes the place of a marked one.
+
 ## [0.7.0] - 2026-12-27
 
 Applications that can go out by themselves, a page for all of them, and a clearer brief.
