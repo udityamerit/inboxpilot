@@ -188,7 +188,7 @@ Five emails of these two kinds were added to the set. The results above are from
 
 | Check | Result |
 | --- | --- |
-| Unit tests | 354 of 354 pass on Windows. `test/agent.test.mjs` is new, with 33 tests of routing, the checks, the outbox, the queue, the chosen account, priority and delivery notices |
+| Unit tests | 356 of 356 pass on Windows (0.7.1). `test/agent.test.mjs` is new, with 35 tests of routing, the checks, the outbox, the queue, the chosen account, priority and delivery notices |
 | Syntax check | Passes |
 | Known vulnerabilities in dependencies | 0 (`npm audit`) |
 | The app on a copy with invented mail | Checked in the browser: switching accounts, the groups and their list, the queue, editing, approving, Automatic with a 1-minute wait, Cancel, Review first, Pause and Resume, a draft edited "in Gmail" and sent in that version, Emergency stop, a delivery notice, and widths of 1440, 820 and 420 pixels |
@@ -198,6 +198,16 @@ Five emails of these two kinds were added to the set. The results above are from
 | The installer | Built by GitHub Actions from this code |
 
 **Not done yet: the live test.** Phase 3 is complete when a real application goes out from your personal account for an email that reached your university account. That needs your Gmail connected with the new permission, and your approval of that one email.
+
+**0.7.1, after the test on real mail.** The published 0.7.0 was installed over the real app and its pages were read there. Accounts, resumes, emails and applications were all kept, and applications stand on Manual. The real mail also showed faults that the invented mail does not contain:
+
+| Found in 0.7.0 | In 0.7.1 |
+| --- | --- |
+| "Work From Office", "6 months" and a slogan stood as job titles, so letters applied for them | A title needs a word for what the person would be, or a field of work |
+| A location or a "Follow us" line stood as the company | Such lines are not names |
+| An application addressed to text from a mail header, and one to an address with the word "Subject" glued to it | Header text is ignored, and the glued word is cut off |
+
+These readings came from earlier versions and were stored. When 0.7.1 first starts it removes unsent applications that nobody would receive, marks letters with a wrong title, and has those emails read again at the next scan. This was tried first on an offline copy of the data.
 
 ## 9. What you need to do
 

@@ -183,7 +183,7 @@ const FIT_TEXT={strong:'fits your profile',some:'partly fits',none:'does not fit
 // Your eligibility for a drive or post, from your academics: met, not met, or what your profile still needs.
 function eligibilityLine(check){const words={eligible:'Eligible','not-eligible':'Not eligible',unknown:'Eligibility unknown'};return make('span',`${words[check.status]}. ${check.summary}`,`eligibility-line eligibility-${check.status}`);}
 function openingsList(alert) {
-  const box=make('div',undefined,'openings');box.append(make('p',`${alert.openings.length} openings in this email`,'meta'));
+  const box=make('div',undefined,'openings');box.append(make('p',alert.openings.length===1?'1 opening in this email':`${alert.openings.length} openings in this email`,'meta'));
   const list=make('ul');
   for(const opening of alert.openings) {
     const item=make('li');item.append(make('strong',[opening.role||'Opening',opening.company].filter(Boolean).join(' at ')),make('span',` · ${opening.recruiterEmail}${opening.match?'':` · ${FIT_TEXT[opening.fit]||'fit not judged'}`}`,'meta'));
