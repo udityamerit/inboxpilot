@@ -70,7 +70,8 @@ test('every action runs, and what it does can be seen', async () => {
   assert.match((await act('stop', 'stop_command')).reply.answer.text, /^Stopped\. Nothing was sent/);
   const moved = await act('switch to my university account', 'choose_account'); assert.equal(moved.reply.moved, true); assert.equal(run.store.read().settings.account, 'u');
   assert.equal(run.engine.commands.list().commands.every(item => item.account === 'u'), true, 'only the chosen account\'s commands are shown');
-  await run.engine.commands.undo(moved.command.id); assert.equal(run.store.read().settings.account, 'all');
+  const back = await run.say('undo'); assert.equal(back.moved, true); assert.equal(run.store.read().settings.account, 'all');
+  const ids = run.store.read().conversations.map(item => item.id); assert.equal(new Set(ids).size, ids.length, 'a conversation belongs to one account');
   assert.deepEqual([...done].sort(), Object.keys(ACTIONS).sort(), 'every action on the list was run');
   await run.pass(60); assert.deepEqual(sentTo(run), [], 'and nothing was sent');
 });

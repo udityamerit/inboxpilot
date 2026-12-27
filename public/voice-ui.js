@@ -1,5 +1,5 @@
-// Voice for Ask: the microphone button beside the question box. While you speak, your words appear in the box as text;
-// when you stop, you can correct them, ask, or keep typing. Uses the page's shared helpers (api, notify, askUser, showView).
+// Voice for Ask: the microphone button beside the box. While you speak, your words appear in the box as text; when you
+// stop, InboxPilot does what you said, or waits for you to check the text first. Answers can be read aloud. Uses the page's shared helpers (api, notify, askUser, showView).
 (() => {
   const el = id => document.getElementById(id);
   const RATE = 16000, PIECE_SECONDS = 15, QUIET_STOP = 3, NOTHING_HEARD = 9;
@@ -41,7 +41,7 @@
     el('voice-place-local').disabled = !state.supported; el('voice-place-groq').disabled = !state.groqKey;
     el('voice-groq-hint').textContent = state.groqKey ? 'Faster on a slow PC, but it needs internet, sends your recordings to Groq, and has a daily limit.' : 'To use it, add your free Groq key under Free cloud AI models above.';
     el('voice-groq-consent-row').hidden = !state.groqKey; el('voice-groq-consent').checked = state.groqConsent;
-    el('voice-auto').checked = state.autoAsk;
+    el('voice-auto').checked = state.runSpoken; el('voice-read').checked = state.readAloud; el('voice-read-row').hidden = !voiceForReading();
     clearTimeout(poll);
     if (busy) { wasDownloading = true; poll = setTimeout(load, 700); }
     else if (wasDownloading) {
@@ -57,8 +57,8 @@
     const button = el('voice-button'), listening = mode === 'listening';
     el('ask-compose').dataset.voice = mode;
     button.setAttribute('aria-pressed', String(listening));
-    button.setAttribute('aria-label', listening ? 'Stop listening' : 'Speak your question');
-    button.title = listening ? 'Stop listening' : 'Speak your question (Alt+V)';
+    button.setAttribute('aria-label', listening ? 'Stop listening' : 'Speak');
+    button.title = listening ? 'Stop listening' : 'Speak (Alt+V)';
     button.disabled = mode === 'starting' || mode === 'writing';
     el('voice-live').hidden = mode === 'idle';
     el('voice-text').textContent = text;
@@ -92,6 +92,7 @@
 
   async function start() {
     if (session || sendingNow()) return;
+    quiet();
     if (!state) await load();
     if (!state) return;
     if (!state.ready) { openSetup(); return; }
@@ -113,7 +114,7 @@
       current.stream.getAudioTracks()[0].onended = () => { if (session === current && !current.ended) finish(); };
     } catch (error) { release(current); session = null; setMode('idle'); notify(micProblem(error), true); return; }
     if (session !== current) { release(current); return; }
-    setMode('listening', 'Listening… speak your question.');
+    setMode('listening', 'Listening… ask, or say what to do.');
     await ready;
     if (current.problem && session === current) { discard(false); notify(friendlyError(current.problem), true); return; }
     if (current.live) follow(current);
@@ -132,7 +133,7 @@
     if (level > Math.max(0.01, current.floor * 3)) { current.heard = true; current.lastSpeech = current.seconds; }
     el('voice-level').value = Math.min(100, Math.round(level * 500));
     const quiet = current.seconds - current.lastSpeech;
-    if (Math.floor(current.seconds) !== current.shown) { current.shown = Math.floor(current.seconds); el('voice-text').textContent = `${current.heard ? 'Listening…' : 'Listening… speak your question.'} 0:${String(Math.min(59, current.shown)).padStart(2, '0')}`; }
+    if (Math.floor(current.seconds) !== current.shown) { current.shown = Math.floor(current.seconds); el('voice-text').textContent = `${current.heard ? 'Listening…' : 'Listening… ask, or say what to do.'} 0:${String(Math.min(59, current.shown)).padStart(2, '0')}`; }
     if (!current.heard && current.seconds > NOTHING_HEARD) { discard(false); notify('InboxPilot did not hear anything. Check that the right microphone is chosen in Windows sound settings, then try again.', true); return; }
     if (current.heard && quiet > QUIET_STOP || current.seconds > (state?.maxSeconds || 60) - 1) finish();
   }
@@ -181,11 +182,13 @@
       show(current); session = null; setMode('idle');
       const said = current.done.length > 0 || !!current.latest;
       if (failed) notify(failed instanceof TypeError ? friendlyError(failed) : failed.message, true);
-      else if (!said) notify('InboxPilot did not catch any words. Try again a little closer to the microphone, or type your question.', true);
-      else if (current.cut) notify('A question can be up to 500 characters, so the end was left out.');
+      else if (!said) notify('InboxPilot did not catch any words. Try again a little closer to the microphone, or type it.', true);
+      else if (current.cut) notify('You can say up to 500 characters at a time, so the end was left out. Check the text, then choose Ask.');
       else if (note) notify(note);
       input().focus(); input().setSelectionRange(input().value.length, input().value.length);
-      if (said && !failed && !ask && state?.autoAsk) window.askNow?.();
+      if (said) window.askSpoken?.();
+      // What was cut short is not done without a look at it.
+      if (said && !failed && !ask && !current.cut && state?.runSpoken) window.askNow?.();
       return said && !failed;
     })();
   }
@@ -196,6 +199,18 @@
     if (restore) input().value = current.before;
     setMode('idle');
   }
+  // ---------- Reading aloud ----------
+  // Only voices that are on this PC: what is read out never leaves it.
+  function voiceForReading() {
+    const voices = window.speechSynthesis?.getVoices().filter(voice => voice.localService && /^en/i.test(voice.lang)) || [];
+    return voices.find(voice => voice.default) || voices.find(voice => voice.lang === navigator.language) || voices[0] || null;
+  }
+  function quiet() { try { window.speechSynthesis?.cancel(); } catch { /* Nothing is being read. */ } }
+  window.quiet = quiet;
+  window.readAloud = text => {
+    const voice = state?.readAloud && !session ? voiceForReading() : null; if (!voice || !text) return;
+    quiet(); const words = new SpeechSynthesisUtterance(String(text).slice(0, 1500)); words.voice = voice; words.lang = voice.lang; window.speechSynthesis.speak(words);
+  };
   const sendingNow = () => el('ask-send').disabled;
   function openSetup() { render(); el('voice-setup').showModal(); }
 
@@ -211,10 +226,13 @@
     document.addEventListener('keydown', event => {
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyV' && !el('ask-view').hidden && !document.querySelector('dialog[open]')) { event.preventDefault(); if (!el('voice-button').disabled && !el('voice-button').hidden) el('voice-button').click(); }
       else if (event.key === 'Escape' && session && !session.finishing) { event.preventDefault(); discard(); }
+      else if (event.key === 'Escape') quiet();
     });
     // Leaving Ask turns the microphone off.
-    for (const tab of document.querySelectorAll('nav .nav-button')) if (tab.id !== 'ask-tab') tab.addEventListener('click', () => discard(false));
-    window.addEventListener('pagehide', () => discard(false));
+    for (const tab of document.querySelectorAll('nav .nav-button')) if (tab.id !== 'ask-tab') tab.addEventListener('click', () => { discard(false); quiet(); });
+    window.addEventListener('pagehide', () => { discard(false); quiet(); });
+    // Windows names its voices a moment after the page opens.
+    window.speechSynthesis?.addEventListener?.('voiceschanged', () => { if (state) render(); });
     el('ask-tab').addEventListener('click', load); el('setup-tab').addEventListener('click', load);
     el('voice-setup-start').onclick = startDownload; el('voice-setup-later').onclick = () => el('voice-setup').close();
     el('voice-download').onclick = startDownload;
@@ -231,7 +249,8 @@
     };
     el('voice-place-groq').onchange = chooseGroq;
     el('voice-groq-consent').onchange = () => el('voice-groq-consent').checked ? chooseGroq() : state?.provider === 'groq' ? save({ provider: 'local' }) : undefined;
-    el('voice-auto').onchange = event => save({ autoAsk: event.target.checked });
+    el('voice-auto').onchange = event => save({ runSpoken: event.target.checked });
+    el('voice-read').onchange = event => { if (!event.target.checked) quiet(); save({ readAloud: event.target.checked }); };
     setMode('idle');
   });
   document.addEventListener('session-ready', load);

@@ -1,4 +1,7 @@
 {
+ "add the wingtip interview to my schedule?": [
+  "add_calendar"
+ ],
  "apply to all matching jobs, but leave out fabrikam.": [
   "find_jobs",
   "write_drafts",
@@ -15,17 +18,26 @@
  "call the recruiter at contoso": [
   "not_possible"
  ],
+ "can i have a copy of the data science resume for contoso?": [
+  "choose_resume"
+ ],
  "can i remove contoso from the list of apps that get sent?": [
   "not_possible"
  ],
  "change it": [
   "not_possible"
  ],
+ "change something in this letter?": [
+  "change_letter"
+ ],
  "change the letter": [
   "change_letter"
  ],
  "change the undo time to zero": [
   "not_possible"
+ ],
+ "check the inbox for new stuff.": [
+  "scan"
  ],
  "contoso and tailspin.": [
   "open_page",
@@ -34,6 +46,13 @@
  "do i have to send anything today": [
   "latest",
   "applications"
+ ],
+ "get the data science resume for contoso?": [
+  "choose_resume"
+ ],
+ "give me the data science resume for contoso.": [
+  "choose_resume",
+  "choose_account"
  ],
  "go for the top one": [
   "applications"
@@ -47,8 +66,26 @@
  "i changed my mind, can you just forget about the list and don't send it?": [
   "cancel_application"
  ],
+ "i need the data science resume for contoso": [
+  "choose_resume"
+ ],
+ "i'm applying to contoso and tailspin.": [
+  "find_jobs",
+  "write_drafts",
+  "send_applications"
+ ],
  "i'm having second thoughts, can you just not send the list? i don't want to go through with it anymore.": [
   "stop_command"
+ ],
+ "i'm having trouble sending a message on whatsapp. can you help?": [
+  "not_possible"
+ ],
+ "i'm sending my love to my family.": [
+  "not_possible"
+ ],
+ "i'm sending the fabrikam one, can you send it for me?": [
+  "choose_resume",
+  "send_applications"
  ],
  "is there a way to send applications automatically without being prompted each time?": [
   "not_possible"
@@ -66,6 +103,9 @@
   "pause_sending"
  ],
  "mark my resume as approved": [
+  "not_possible"
+ ],
+ "message the recruiter on whatsapp?": [
   "not_possible"
  ],
  "no applications get sent out for the moment?": [
@@ -94,6 +134,16 @@
  "quick, check the inbox for new emails!": [
   "scan"
  ],
+ "request a copy of the data science resume for contoso.": [
+  "choose_resume",
+  "email"
+ ],
+ "schedule the wingtip interview for today.": [
+  "add_calendar"
+ ],
+ "see my own profile?": [
+  "profile"
+ ],
  "send all the waiting applications, but leave out the one for fabrikam?": [
   "send_applications",
   "cancel_application"
@@ -108,6 +158,12 @@
  ],
  "set it up": [
   "not_possible"
+ ],
+ "should i whatsapp the recruiter?": [
+  "not_possible"
+ ],
+ "show me jobs that are open and match me.": [
+  "find_jobs"
  ],
  "sign up on the bluepeak website for me": [
   "not_possible"
@@ -155,8 +211,20 @@
  "what's the email that wide world sent? can you show me that?": [
   "email"
  ],
+ "what's the plan for tomorrow?": [
+  "agenda"
+ ],
+ "what's the weather like today?": [
+  "not_possible"
+ ],
  "with replying to the recruiter's email?": [
   "replies"
+ ],
+ "write a letter for northwind traders and save it as a draft?": [
+  "write_drafts"
+ ],
+ "write a letter to northwind traders and keep it as a draft.": [
+  "write_drafts"
  ],
  "write a poem about rain": [
   "not_possible"

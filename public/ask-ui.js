@@ -1,9 +1,9 @@
-// Ask: a chat about your mail. Answers come from what InboxPilot has already read, as a sentence and a table or cards,
-// each row linked to its source email. Conversations stay encrypted on this PC for 30 days and can be deleted.
+// Ask: a chat about your mail, and the place to say what InboxPilot should do (commands-ui.js shows the steps). Answers come
+// from what InboxPilot has already read, as a sentence and a table or cards, each row linked to its source email. Conversations stay encrypted on this PC for 30 days and can be deleted.
 (() => {
   const el = id => document.getElementById(id);
   const node = (tag, text, className) => { const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item; };
-  let conversations = [], current = '', sending = false;
+  let conversations = [], current = '', sending = false, spoken = false;
 
   // The source email in Gmail: the exact message by its Message-ID, in the account that received it.
   function sourceLink(alertId) {
@@ -18,9 +18,9 @@
     return link;
   }
 
-  function renderAnswer(message) {
-    const box = node('div', undefined, 'ask-answer');
-    box.append(node('p', message.text, 'ask-text'));
+  function renderAnswer(message, place) {
+    const box = node('div', undefined, 'ask-answer'), text = window.commandsUi.textOf(message, place.newest);
+    if (text) box.append(node('p', text, 'ask-text'));
     if (message.table?.rows?.length) {
       const wrap = node('div', undefined, 'ask-table-wrap'), table = node('table', undefined, 'ask-table'), head = node('tr');
       for (const column of [...message.table.columns, 'Source']) head.append(node('th', column));
@@ -49,15 +49,17 @@
       }
       box.append(list);
     }
+    box.append(...window.commandsUi.extras(message, place));
     return box;
   }
 
   function renderConversation() {
-    const log = el('ask-log'); log.replaceChildren();
+    const log = el('ask-log'); log.replaceChildren(); window.commandsUi.forget();
     const conversation = conversations.find(item => item.id === current);
-    if (!conversation) { log.append(node('p', 'Ask about your tests, deadlines, shortlists and drives. Answers come only from the mail InboxPilot has read.', 'empty-note')); return; }
-    for (const message of conversation.messages) log.append(message.role === 'user' ? node('div', message.text, 'ask-question') : renderAnswer(message));
-    log.scrollTop = log.scrollHeight;
+    if (!conversation) { log.append(node('p', 'Ask about your tests, deadlines, shortlists and drives, or say what to do, such as “Find the jobs that fit me and write the letters”. Nothing is sent before you confirm the list.', 'empty-note')); window.commandsUi.renderRunning(); return; }
+    const { messages } = conversation;
+    messages.forEach((message, index) => log.append(message.role === 'user' ? node('div', message.text, 'ask-question') : renderAnswer(message, { last: index === messages.length - 1, newest: !messages.slice(index + 1).some(later => later.commandId === message.commandId) })));
+    log.scrollTop = log.scrollHeight; if (messages.at(-1)?.commandId) window.commandsUi.toQuestion(); window.commandsUi.renderRunning();
   }
 
   function renderList() {
@@ -77,29 +79,40 @@
     // Asking while you speak first writes down the rest of what you said.
     if (!question && window.voiceInput?.active() && !await window.voiceInput.finish()) return;
     if (question) window.voiceInput?.stop();
+    window.quiet?.();
     const text = String(question || el('ask-input').value).trim();
     if (!text || sending) return;
+    const byVoice = !question && spoken; spoken = false;
     sending = true; el('ask-send').disabled = true; el('ask-input').value = '';
     const log = el('ask-log'); if (!current) log.replaceChildren();
-    log.append(node('div', text, 'ask-question'), node('p', 'Looking through your mail…', 'ask-pending'));
+    log.append(node('div', text, 'ask-question'), node('p', 'One moment…', 'ask-pending'));
     log.scrollTop = log.scrollHeight;
     try {
-      const result = await api('/api/ask', { conversationId: current, question: text });
-      conversations = result.conversations; current = result.conversationId;
+      // The service is told which list you had in front of you, so a "yes" can never mean another one.
+      const result = await api('/api/ask', { conversationId: current, question: text, spoken: byVoice, seen: window.commandsUi.seen(current) });
+      conversations = result.conversations; current = result.conversationId; window.commandsUi.take(result);
       renderList(); renderConversation();
+      if (byVoice) window.commandsUi.spoken(result.answer);
+      if (result.moved) await loadAutomation(false);
+      window.commandsUi.go(result.answer);
     } catch (error) {
       log.querySelector('.ask-pending')?.remove();
       log.append(node('p', typeof friendlyError === 'function' ? friendlyError(error) : error.message, 'review-warning'));
-    } finally { sending = false; el('ask-send').disabled = false; el('ask-input').focus(); }
+    } finally { sending = false; el('ask-send').disabled = false; if (!el('ask-view').hidden) el('ask-input').focus(); }
   }
 
   async function load() {
     try { ({ conversations } = await api('/api/ask/list', {})); } catch { conversations = []; }
     if (!conversations.some(item => item.id === current)) current = '';
-    renderList(); renderConversation();
+    renderList(); await window.commandsUi.poll(); renderConversation();
   }
 
+  // For voice-ui.js and commands-ui.js: ask what stands in the box, or say something for you; open a conversation.
   window.askNow = () => send();
+  window.askSay = text => send(text);
+  window.askSpoken = () => { spoken = true; };
+  window.askSource = sourceLink;
+  window.askOpen = (id, only = false) => { const found = conversations.some(item => item.id === id); if (found && !only) { current = id; renderList(); renderConversation(); } return found; };
   // Conversations belong to the account they were held under.
   document.addEventListener('account-chosen', () => { if (!sending) load(); });
 
@@ -109,6 +122,8 @@
     el('ask-new').onclick = () => { current = ''; renderList(); renderConversation(); el('ask-input').focus(); };
     el('ask-search').oninput = renderList;
     el('ask-send').onclick = () => send();
+    // Corrected words are still what you said; an empty box starts afresh.
+    el('ask-input').addEventListener('input', () => { if (!el('ask-input').value.trim()) spoken = false; });
     el('ask-input').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } });
     for (const chip of document.querySelectorAll('.ask-suggestion')) chip.onclick = () => send(chip.dataset.question || chip.textContent);
   });

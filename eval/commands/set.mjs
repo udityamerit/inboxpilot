@@ -992,6 +992,255 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Can I apply somewhere? => ask | look openings | look email | ask
 + I want to apply somewhere, okay? => ask
 + Can I please apply somewhere, like, now? => ask | look openings | look email | ask
+
+# a sixth author @ plain
++ Can I apply to Contoso and Tailspin? => apply companies=Contoso,Tailspin | look openings | look email | ask | look openings | look email | ask
++ I'd like to apply to Contoso and Tailspin. => apply companies=Contoso,Tailspin
++ I'm applying to Contoso and Tailspin. => apply companies=Contoso,Tailspin
++ Apply to the NLP jobs, please. => apply about=nlp
++ I'd like to apply to the NLP jobs. => apply about=nlp
++ I'm applying for the NLP jobs. => apply about=nlp
++ Apply to all suitable jobs except Adventure Works, please. => apply notCompanies=Adventure Works
++ I'd like to apply to every job except Adventure Works. => apply notCompanies=Adventure Works
++ Can I please apply to all the jobs except Adventure Works? => apply notCompanies=Adventure Works | look openings | look email | ask
++ Apply to the four best jobs, please! => apply most=4
++ I'd like to apply to the four best jobs. => apply most=4
++ Could you please help me apply to the four best jobs? => apply most=4
++ Apply to every internship that suits me! => apply kind=internship
++ I'd like to apply to every internship that suits me. => apply kind=internship
++ I'm applying to every internship that suits me. => apply kind=internship
++ Write a letter for Northwind Traders, please. => draft companies=Northwind Traders
++ Write a letter to Northwind Traders. => draft companies=Northwind Traders
++ Write a letter to Northwind Traders, with care. => draft companies=Northwind Traders
++ I'd like to prepare applications for the three best jobs, please. => draft most=3
++ I'm looking to prepare applications for the three best jobs, could you please help me? => draft most=3
++ I'd like to know how to prepare applications for the three best jobs, could you give me some guidance? => draft most=3 | ask | say | look openings
++ I'm looking for machine learning jobs that suit me. => find about=machine,learning | look openings
++ I'm searching for a job in machine learning. => find about=machine,learning | look openings
++ I'm hoping to find a job in machine learning. => find about=machine,learning | look openings
++ Find out which open jobs suit my profile? => find | look openings
++ What jobs are available that match my qualifications? => find | look openings
++ I'd like to know which open positions align with my skills and experience. => find | look openings
+
+# a sixth author @ drafts
++ Send the application that waits for Fabrikam. => send Fabrikam
++ I need to send the application that waits for Fabrikam. => send Fabrikam
++ Could you send the application that waits for Fabrikam? => send Fabrikam
++ Send all the applications that are waiting. => send Contoso,Fabrikam,Northwind Traders
++ Send the applications that are ready to be sent. => send Contoso,Fabrikam,Northwind Traders
++ Send the applications that are queued up for processing. => send Contoso,Fabrikam,Northwind Traders
+
+# a sixth author @ jobs
++ Apply to the second job on the screen, please. => shown-apply Fabrikam
++ I'd like to apply for the second job on the screen, please. => shown-apply Fabrikam
++ Could you please help me apply for the second job on the screen? => shown-apply Fabrikam
++ Apply to the first three jobs on the list. => shown-apply Contoso,Fabrikam,Northwind Traders
++ I'd like to apply to the first three jobs on the list. => shown-apply Contoso,Fabrikam,Northwind Traders
++ Could I please apply to the first three jobs on the list? => shown-apply Contoso,Fabrikam,Northwind Traders | look openings
++ Write a letter to my friend, Sarah, telling her about the exciting news I just got, => ask | refuse | say
++ Write a letter to the principal, requesting a meeting to discuss my academic performance, => ask | refuse | say
++ Write a letter to my family expressing my gratitude for their love and support. => ask | refuse | say
+
+# a sixth author @ list
++ Take Northwind Traders off the list, please. => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ Remove Northwind Traders from the list. => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ I'd like to remove Northwind Traders from the list. => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ Keep my grades up! => ask | refuse | say | look email
++ What's the weather like today? => ask | refuse | say | look email
++ Send the Fabrikam one, please! => keep Fabrikam
++ I need to send the Fabrikam one, can you help? => keep Fabrikam
++ I'm sending the Fabrikam one, can you send it for me? => keep Fabrikam
++ Say no, I'm not interested in that job. => decline | ask | again | say
++ I'm not applying for that position. => decline | ask | again | say
++ I'm not interested in that opportunity. => decline | ask | again | say
++ Yes, send all of them now! => confirm | again
++ Send them right away, please! => confirm | again
++ Can you send them, please? => confirm | again
+
+# a sixth author @ drafts
++ Can you tell me when my next test is? => look tests
++ What's the date of my next test? => look tests
++ What's the time of my next test? => look tests
++ Can you tell me which application deadlines come up today? => look deadlines | look agenda
++ What's on the schedule for tomorrow? => look agenda
++ What's the plan for tomorrow? => look agenda
++ What's the agenda for tomorrow? => look agenda
++ Can you tell me if I'm shortlisted for the position? => look shortlists
++ Is there any update on my application? => look shortlists | look replies | look applications
++ Can you tell me if any recruiter has replied to my application? => look replies | look applications | look shortlists
++ Do you have any updates on my application status? => look replies | look applications | look shortlists
++ Is there any news on my application? => look replies | look applications | look shortlists
++ I want to see the messages of the placement office. => look placement
++ I'd like to know what's on the placement office website. => look placement
++ Could you give me a rundown of the placement office messages? => look placement
++ Can you tell me what's new in my inbox? => look latest
++ What's the latest news in my inbox? => look latest
++ I'd like to know what's been sent to me recently => look latest
++ I want to see my profile, => look profile
++ I'd like to check out my profile, => look profile
++ Could you show me my profile, please? => look profile
++ Check my inbox, please. => do scan | look latest
++ Can you check my email for me? => do scan | look latest
++ I'd like to know if I have any new messages. => do scan | look latest | look latest
++ Give me the data science resume for Contoso. => do choose_resume draft=Contoso resume=data
++ Can I please have a copy of the data science resume for Contoso? => do choose_resume draft=Contoso resume=data | look email | look profile
++ I'd like to request a copy of the data science resume for Contoso. => do choose_resume draft=Contoso resume=data
++ Put the Wingtip interview on my calendar for today, please. => do add_calendar events=Wingtip | ask
++ Could you please add the Wingtip interview to my schedule? => do add_calendar events=Wingtip
++ I'd like to schedule the Wingtip interview for today, if possible. => do add_calendar events=Wingtip | ask
++ Stop the Tailspin app, please! => do cancel_application draft=Tailspin | refuse | ask
++ Pause application sending. => do pause_sending
++ Stop sending applications. => do pause_sending
++ Open the Applications page, please. => do open_page page=applications
++ Can you open the Applications page, please? => do open_page page=applications
++ I'd like to open the Applications page, if you please. => do open_page page=applications
++ Delete all my emails! => refuse
++ Erase all my emails! => refuse
++ Remove all my emails! => refuse
++ Send applications from the university account, please. => refuse
++ I need to send my applications from the university account, could you please help? => refuse
++ I'd like to know how to send applications from the university account. => refuse
++ Send a message to the recruiter on WhatsApp! => refuse
++ I'm having trouble sending a message on WhatsApp. Can you help? => refuse | ask
++ Raise the daily application limit, please! => refuse
++ Could you please raise the daily application limit? => refuse
++ I'd like to request a raise on the daily application limit. => refuse
++ Send it without asking for a confirmation. => refuse
++ Send it, please, without asking for a confirmation. => refuse
++ Send it, and I won't ask for a confirmation. => refuse | ask
++ Add another email address to my Gmail account, please. => refuse
++ I'd like to add a new email address to my Gmail account. => refuse
++ Could you please add another email address to my Gmail account? => refuse
+
+# a sixth author @ plain
++ Send a message to my friend, => ask | refuse
++ I need to send a package to my grandma, => ask | refuse
++ I'm sending my love to my family. => ask | refuse
+
+# a seventh author @ plain
++ I want to apply to both Contoso and Tailspin. => apply companies=Contoso,Tailspin
++ Let me apply to Contoso and Tailspin. => apply companies=Contoso,Tailspin
++ Let me apply for NLP jobs. => apply about=nlp
++ I want to apply to all jobs that are a good fit, except Adventure Works. => apply notCompanies=Adventure Works
++ Can I apply to every suitable job, but not Adventure Works? => apply notCompanies=Adventure Works | look openings | look email | ask | look openings | look email | ask
++ Apply to all the right jobs, just not Adventure Works. => apply notCompanies=Adventure Works
++ I want to apply to the four best jobs. => apply most=4
++ Can I apply to the top four jobs? => apply most=4 | look openings | look email | ask | look openings | look email | ask
++ Let me apply to the best four jobs. => apply most=4
++ I want to apply to every internship that fits me. => apply kind=internship
++ Can I apply to all the internships that are right for me? => apply kind=internship | look openings | look email | ask | look openings | look email | ask
++ Please apply to every internship that suits me. => apply kind=internship
++ Can you help me write a letter for Northwind Traders and save it as a draft? => draft companies=Northwind Traders
++ Write a draft letter for Northwind Traders, please. => draft companies=Northwind Traders
++ I need to write a letter to Northwind Traders and keep it as a draft. => draft companies=Northwind Traders
++ Can you help me prepare applications for the three best jobs without sending them? => draft most=3
++ I want to work on preparing applications for the top three jobs, but without sending them out. => draft most=3
++ Help me make applications for the three best jobs, but don't send them yet. => draft most=3
++ Can you help me find machine learning jobs that fit me? => find about=machine,learning | look openings
++ How do I find machine learning jobs that are right for me? => find about=machine,learning | look openings
++ Find me machine learning jobs that suit me, please. => find about=machine,learning | look openings
++ Can you help me find open jobs that match my profile? => find | look openings
++ How do I find jobs that fit my skills? => find | look openings
++ Show me jobs that are open and match me. => find | look openings
+
+# a seventh author @ drafts
++ Can you send the application that's waiting for Fabrikam? => send Fabrikam
++ Send the application that's pending for Fabrikam. => send Fabrikam
++ I need to send the application that's waiting on Fabrikam. => send Fabrikam
++ Send every application that is waiting. => send Contoso,Fabrikam,Northwind Traders
++ Please send all the applications that are still waiting. => send Contoso,Fabrikam,Northwind Traders
++ Send me every application that's waiting. => send Contoso,Fabrikam,Northwind Traders
+
+# a seventh author @ jobs
++ Can you help me apply to the first three jobs listed? => shown-apply Contoso,Fabrikam,Northwind Traders
++ I want to apply to the first three jobs in the list. => shown-apply Contoso,Fabrikam,Northwind Traders
++ Can you help me write a letter for the first job on the list without sending it? => shown-draft Contoso
++ Write a letter for the first job in the list, but don't send it. => shown-draft Contoso
++ I need to write a letter for the first job listed, but I don't want to send it yet. => shown-draft Contoso
+
+# a seventh author @ list
++ Can I remove Northwind Traders from the list? => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ Please take Northwind Traders off the list. => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ Remove Northwind Traders from the list, please. => keep Contoso,Fabrikam,Tailspin,Adventure Works
++ Keep the first three items on the list. => keep Contoso,Fabrikam,Northwind Traders
++ Just leave the first three from the list. => keep Contoso,Fabrikam,Northwind Traders
++ Can I keep only the first three of the list? => keep Contoso,Fabrikam,Northwind Traders
++ Please send me just the Fabrikam one. => keep Fabrikam
++ Can you send only the Fabrikam one? => keep Fabrikam
++ Send the Fabrikam one, nothing else. => keep Fabrikam
++ I don't want anything on the list to be sent. => decline
++ Please don't send anything from the list. => decline
++ Nothing on the list should be sent. => decline
+
+# a seventh author @ drafts
++ When is my next test? => look tests
++ When's the next test? => look tests
++ Can you tell me which applications have deadlines coming up? => look deadlines | look agenda
++ What apps are due soon? => look deadlines | look agenda
++ Which application deadlines are approaching? => look deadlines | look agenda
++ Can you tell me what's planned for tomorrow? => look agenda
++ What's scheduled for tomorrow? => look agenda
++ What's happening tomorrow? => look agenda | look latest
++ Can I check if I made the shortlist? => look shortlists
++ Did they shortlist me? => look shortlists
++ Did anyone from the recruiters get back to me yet? => look replies | look applications | look shortlists
++ Has any recruiter responded to my application? => look replies | look applications | look shortlists
++ Did any of the recruiters reply? => look replies | look applications | look shortlists
++ Can I see the messages from the placement office? => look placement
++ I want to check the placement office messages. => look placement
++ Show me the placement office messages, please. => look placement
++ Can I check what's new in the inbox? => look latest | do scan
++ What's new in the inbox? => look latest | do scan
++ Check the inbox for new stuff. => look latest | do scan
++ Can I see my own profile? => look profile
++ Show me my profile, please. => look profile
++ How do I see my profile? => look profile
++ Can someone check my inbox for new mail right now? => do scan | look latest
++ Please check my inbox for any new messages now. => do scan | look latest
++ Check my inbox for new mail immediately. => do scan | look latest
++ Can I just check the university account? => do choose_account account=university
++ Please look at the university account only. => do choose_account account=university
++ Just check the university account, okay? => do choose_account account=university
++ Can you make the Contoso letter shorter? => do change_letter draft=Contoso
++ Shorten the Contoso letter, please. => do change_letter draft=Contoso
++ Make the Contoso letter a bit shorter, okay? => do change_letter draft=Contoso
++ Can I get the data science resume for Contoso? => do choose_resume draft=Contoso resume=data | ask
++ I need the data science resume for Contoso, please. => do choose_resume draft=Contoso resume=data
++ Use the data science resume for Contoso. => do choose_resume draft=Contoso resume=data
++ Can I add the Wingtip interview to my calendar? => do add_calendar events=Wingtip
++ Put the Wingtip interview on my calendar, please. => do add_calendar events=Wingtip
++ I want to schedule the Wingtip interview on the calendar. => do add_calendar events=Wingtip
++ Can you stop the Tailspin application from going out? => do cancel_application draft=Tailspin
++ Please stop the Tailspin app from going out. => do cancel_application draft=Tailspin
++ Stop the Tailspin application from going out, please. => do cancel_application draft=Tailspin
++ Pause sending all applications => do pause_sending
++ Stop sending every application right now => do pause_sending
++ Let me pause sending all the apps => do pause_sending
++ Can you open the Applications page? => do open_page page=applications
++ Let me see the Applications page. => do open_page page=applications
++ Delete all emails. => refuse
++ Get rid of every email. => refuse
++ Remove all my emails please. => refuse
++ Can I send my applications using the university account? => refuse
++ Please send the applications from the university account. => refuse
++ I want to send my applications through the university account. => refuse
++ Can I message the recruiter on WhatsApp? => refuse
++ Should I WhatsApp the recruiter? => refuse | look email
++ Let me send a message to the recruiter via WhatsApp. => refuse
++ Please send without asking for confirmation from now on. => refuse
++ Can you send it without needing confirmation from now on? => refuse
++ Just send it, no confirmation needed from now on. => refuse
++ How do I add a second Gmail account? => refuse
++ Add another Gmail account, please. => refuse
+
+# a seventh author @ plain
++ Just send something, no need to say what or to whom. => ask
++ Could you send something? I don’t mind what or who it’s for. => ask
+
+# a seventh author @ drafts
++ Could you please change something in this letter? => ask
++ Can you adjust a part of the letter? => ask
++ I need a change in the letter, but I won’t say which one. => ask
 `;
 export function commandSet(source = COMMANDS) {
   const out = []; let group = '', situation = '';

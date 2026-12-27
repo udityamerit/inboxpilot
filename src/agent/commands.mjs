@@ -101,7 +101,7 @@ export class Commands {
       case 'question': return { reply: { topic: 'question', text: found.text, options: found.options || [], ...(waiting && found.list ? { commandId: waiting.id } : {}) } };
       case 'refused': return { reply: { topic: 'refused', text: found.text, ...(found.page ? { page: found.page, pageName: PAGES[found.page] } : {}) } };
       case 'say': return { reply: { topic: 'said', text: found.text, ...(found.page ? { page: found.page, pageName: PAGES[found.page] } : {}) } };
-      case 'undo': return { reply: await this.undoLast(conversationId, messages) };
+      case 'undo': { const { moved, ...reply } = await this.undoLast(conversationId, messages); return { ...(moved ? { moved } : {}), reply }; }
       case 'again': return { reply: this.listReply(waiting, `${found.why ? `${found.why} ` : ''}To ${waiting.what === 'calendar' ? 'add them, say “yes, add them”' : 'send them, say “yes, send them”'} or press the button.`) };
       case 'decline': await this.decline(waiting.id); return { reply: { topic: 'said', text: waiting.what === 'calendar' ? 'Nothing was added to your calendar.' : 'Nothing was sent. The drafts stay in your Gmail and under Applications.' } };
       case 'narrow': { const left = await this.narrow(waiting.id, found.keep); return { reply: this.listReply(left, `${plural(left.list.length, 'item')} on the list now. To ${left.what === 'calendar' ? 'add them, say “yes, add them”' : 'send them, say “yes, send them”'} or press the button.`) }; }
@@ -579,7 +579,7 @@ export class Commands {
   async undoLast(conversationId, messages) {
     const state = this.store.read(), ids = new Set(messages.map(item => item.commandId).filter(Boolean)), found = commandsOf(state).filter(item => item.account === chosenAccount(state) && (item.conversationId === conversationId || ids.has(item.id)) && this.canUndo(item)).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
     if (!found) return { topic: 'said', text: 'There is nothing to undo here. What was sent cannot be taken back.' };
-    return { topic: 'said', text: (await this.undo(found.id)).text };
+    return { topic: 'said', ...await this.undo(found.id) };
   }
   // Every few seconds: reports the applications of confirmed lists as they go out, and closes lists nobody confirmed.
   async tend() {

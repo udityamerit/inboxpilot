@@ -24,7 +24,7 @@ function renderAutomation() {
   $('scan-account').replaceChildren(...(s.accounts.length>1?[new Option('All accounts','all')]:[]));if(!s.accounts.length)$('scan-account').add(new Option('Connect a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=[...$('scan-account').options].some(option=>option.value===s.settings.account)?s.settings.account:$('scan-account').options[0]?.value||'';
   $('showing-account').textContent=!s.accounts.length?'Personal workspace':s.settings.account==='all'?(s.accounts.length>1?'All accounts':s.accounts[0].email):`Only ${chosenEmail()}`;
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
-  renderAlerts();renderFiltered();renderSending();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();
+  renderAlerts();renderFiltered();renderSending();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();window.renderRoutines?.();
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used. Kept only on this PC. Up to 8 MB per file.`;
 }
