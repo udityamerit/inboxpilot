@@ -4,6 +4,12 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-28
+
+### Fixed
+
+- After you connect your Gmail again with the permission it needs, applications no longer ask you to connect it again. The line comes off by itself within a few seconds, also from applications written by an earlier version. The applications still wait for you.
+
 ## [0.8.0] - 2026-12-27
 
 Tell InboxPilot what to do, by typing or speaking.

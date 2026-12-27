@@ -62,7 +62,7 @@ function watchScan() {
 // Changes whenever a card under Applications to review would read differently; minutes count while something waits to go out.
 function draftsMark() {
   if(!automationState)return '';
-  return JSON.stringify(automationState.drafts.map(draft=>[draft.id,draft.status,draft.sendAt,draft.gmail?.messageId,draft.gmailError,draft.held?.length,draft.status==='outbox'?minutesTo(draft.sendAt):0]));
+  return JSON.stringify(automationState.drafts.map(draft=>[draft.id,draft.status,draft.sendAt,draft.gmail?.messageId,draft.gmailError,draft.held?.length,draft.reviewNotes?.length,draft.status==='outbox'?minutesTo(draft.sendAt):0]));
 }
 // Applications of an account you have not chosen are not shown, but one about to go out is never kept quiet.
 function elsewhereText() {

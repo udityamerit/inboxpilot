@@ -390,6 +390,44 @@ test('an account with only the older permission still sends what you approve, bu
   assert.deepEqual([run.box.sent.length, run.box.calls.send], [1, 1]);
 });
 
+// ---------- "Connect your Gmail again", once you have ----------
+const allow = (run, ...scopes) => run.store.update(state => { state.accounts[0].scopes = [SCOPES.read, ...scopes]; });
+test('once the account is connected again with the permission, an application no longer asks for it, and still waits', async () => {
+  const run = agent({ scopes: [SCOPES.read] }); await run.engine.scan('p');
+  const before = run.draft();
+  assert.equal(before.status, 'review'); assert.match(before.reviewNotes.join('\n'), /^Connect alex@gmail\.com again and allow drafts and sending to send this application\.$/m);
+  assert.deepEqual([before.held, before.gates.find(gate => gate.id === 'account').ok], [['Connect alex@gmail.com again and allow drafts and sending.'], false]);
+  await run.engine.pulse(); assert.deepEqual([run.draft().reviewNotes, run.draft().held], [before.reviewNotes, before.held], 'the line stays as long as it is true');
+
+  // Permission to send is enough for a letter you approve, but not for InboxPilot to keep drafts or send by itself.
+  await allow(run, SCOPES.send); await run.engine.pulse();
+  assert.deepEqual([run.draft().reviewNotes, run.draft().held], [[], before.held]);
+  await allow(run, SCOPES.compose); await run.engine.pulse();
+  const after = run.draft();
+  assert.deepEqual([after.reviewNotes, after.held, after.gates.every(gate => gate.ok)], [[], [], true]);
+  assert.deepEqual(after.gates.map(gate => gate.id), Object.keys(GATES), 'the other checks are kept, in order');
+  assert.deepEqual([after.status, after.sendAt, after.body], ['review', '', before.body], 'it still waits for you');
+  run.pass(60); await run.engine.pulse(); await run.engine.outbox.deliver();
+  assert.deepEqual([run.draft().status, run.box.sent.length], ['review', 0], 'a permission alone never sends anything');
+});
+
+test('the lines of earlier versions come off when InboxPilot starts; other warnings stay', async () => {
+  const run = agent({ mode: 'manual' }), keep = 'Check these numbers; they are not in your resume, profile or the job email: 40.';
+  const old = ['Reconnect alex@gmail.com with Send permission to send this application.', 'Connect your personal Gmail with Send permission to send this application. InboxPilot never sends from a university or work account.', 'Connect your personal Gmail and allow drafts and sending to send this application. InboxPilot never sends from a university or work account.'];
+  await run.engine.scan('p');
+  await run.store.update(state => { const [draft] = state.drafts; state.drafts = [{ ...draft, reviewNotes: [keep, ...old], held: ['The address is not in the email.'] }, { ...structuredClone(draft), id: 'uni', accountId: 'u', reviewNotes: [old[1]] }, { ...structuredClone(draft), id: 'gone', accountId: 'nobody', reviewNotes: [old[0]] }]; });
+  await run.engine.initialize();
+  const notes = Object.fromEntries(run.store.read().drafts.map(draft => [draft.id, draft.reviewNotes]));
+  assert.deepEqual(Object.values(notes)[0], [keep]); assert.deepEqual(run.draft().held, ['The address is not in the email.']);
+  assert.deepEqual([notes.uni, notes.gone], [[old[1]], [old[0]]], 'an account that may not send keeps the line');
+});
+
+test('nothing is written while no line is out of date', async () => {
+  const run = agent({ mode: 'manual' }); await run.engine.scan('p');
+  let writes = 0; const update = run.store.update.bind(run.store); run.store.update = (...input) => { writes++; return update(...input); };
+  await run.engine.accountNotes(); assert.equal(writes, 0);
+});
+
 // ---------- The line of letters you asked for ----------
 const ASKS = ['Contoso', 'Fabrikam', 'Northwind'].map((name, index) => ({ id: `m${index + 1}`, account: 'p', text: `${name} is hiring a Backend Intern. Python and Flask required. Send your resume to hr@${name.toLowerCase()}.example.`, from: `hr@${name.toLowerCase()}.example`, subject: `Backend Intern at ${name}`, company: name, role: 'Backend Intern', recruiterEmail: `hr@${name.toLowerCase()}.example` }));
 

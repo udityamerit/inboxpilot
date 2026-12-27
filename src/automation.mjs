@@ -27,7 +27,7 @@ import { Commands, OPEN as OPEN_COMMANDS, commandsOf, followed } from './agent/c
 import { Requests, requestsOf } from './agent/requests.mjs';
 import { Routines, routinesOf } from './agent/routines.mjs';
 import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
-import { anyAutomatic, decide, emailChecks, markLinks, modeFor, readyToSend, ruleHash, sentToday, sourceOf } from './agent/policy.mjs';
+import { anyAutomatic, decide, dropAccountNotes, emailChecks, markLinks, modeFor, readyToSend, ruleHash, sentToday, sourceOf, withoutAccountNotes } from './agent/policy.mjs';
 import { Outbox, sendingState } from './agent/outbox.mjs';
 import { askedSubject, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
 
@@ -481,7 +481,7 @@ export class Automation {
   }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
-    await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
+    await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);dropAccountNotes(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
@@ -489,7 +489,10 @@ export class Automation {
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
   beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
   // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
-  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.accountNotes();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  // An account that was connected again may have the permission an application was waiting for. The data is written only
+  // when a line really comes off.
+  async accountNotes() { if(this.store.peek(state=>state.drafts.some(draft=>withoutAccountNotes(draft,state.accounts))))await this.store.update(dropAccountNotes); }
   async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.requests.stop(); await this.commands.stop(); await this.refreshing; }
   // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
   async tell(title,body,extra={}) {

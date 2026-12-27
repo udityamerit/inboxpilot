@@ -15,7 +15,7 @@ import { asksByEmail } from '../pipeline/structure.mjs';
 import { hubOf } from '../profile/hub.mjs';
 import { preferenceConflict, sameRole } from '../profile/match.mjs';
 import { quietUntil, sameDay } from './hours.mjs';
-import { canDraft, isPersonal } from './routing.mjs';
+import { canDraft, canSend, isPersonal } from './routing.mjs';
 
 export const GATES = {
   asks: 'The email asks for applications by email',
@@ -234,6 +234,23 @@ export function decide(draft, state, { now, written = 0 }) {
   const held = gates.filter(gate => !gate.ok).map(gate => gate.why);
   return { gates, held, until, passed: !held.length };
 }
+// "Connect your Gmail again" is saved on an application when it is written or checked. Once that account has the
+// permission, the line is no longer true and comes off, in the words of every version so far. Nothing else about the
+// application changes: it still waits for you, or goes out, as before.
+const NO_SEND = /^(?:(?:Reconnect|Connect) \S+@\S+ (?:with Send permission|again and allow drafts and sending)|Connect your personal Gmail (?:with Send permission|and allow drafts and sending)) to send this application\./;
+const NO_DRAFTS = /^(?:Connect \S+@\S+ again and allow drafts and sending\.|No personal Gmail is connected\.)/;
+// What such a draft should say instead, or null when nothing on it is out of date.
+export function withoutAccountNotes(draft, accounts) {
+  const account = accounts.find(item => item.id === draft.accountId), notes = draft.reviewNotes || [], held = draft.held || [], gates = draft.gates || [], now = {};
+  if (canSend(account) && notes.some(text => NO_SEND.test(text))) now.reviewNotes = notes.filter(text => !NO_SEND.test(text));
+  if (canDraft(account) && account.enabled !== false) {
+    if (held.some(text => NO_DRAFTS.test(text))) now.held = held.filter(text => !NO_DRAFTS.test(text));
+    if (gates.some(gate => gate.id === 'account' && !gate.ok)) now.gates = gates.map(gate => gate.id === 'account' ? pass('account') : gate);
+  }
+  return Object.keys(now).length ? now : null;
+}
+export const dropAccountNotes = state => { for (const draft of state.drafts) Object.assign(draft, withoutAccountNotes(draft, state.accounts)); };
+
 function letterProblem(draft, state) {
   if (!draft.tailored) return 'No letter could be written for this job; it holds your standard text.';
   if (draft.letterNotes?.length) return draft.letterNotes.length === 1 ? `The letter needs a look: ${draft.letterNotes[0]}` : `The letter needs a look (${draft.letterNotes.length} points, listed below).`;
