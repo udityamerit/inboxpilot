@@ -602,7 +602,8 @@ const ALIKE = [
   [/(^|[.?!] )([^.?!]+[.?!])(?: \2)+/gi, '$1$2'],
   [/\brol(?:l|ls)\b(?! (?:call|no|num|number|list|sheet)\b)/gi, word => /s$/i.test(word) ? 'roles' : 'role'],
   [/\buni[\s-]?e-?mail\b/gi, 'uni email'], [/\bfi[dt][\s-]?(\d{2,3})\b/gi, 'fit $1'], [/\blet its end\b/gi, 'let it send'],
-  [/^((?:please|now|okay|ok|and|just)[,.]? )*(?:pah?|paws?|pores?|pours?|pose|posh)[,.]? (?=(?:(?:on|all|any|the|my) )*(?:sending|applications?|e?mails?)\b)/i, '$1pause '],
+  [/\bjobsuits?\b/gi, 'jobs suit'], [/\bsued (?=(?:me|my)\b)/gi, 'suit '], [/\b(all|the|my|new|these|those) males\b/gi, '$1 mails'], [/^((?:please )?mark\b.*\bas) red\b/i, '$1 read'], [/\b(best|top|first|last) too\b/gi, '$1 two'],
+  [/^((?:(?:please|now|okay|ok|and|just)[,.]?|let me|(?:can|could|would) you|i (?:want|need) (?:you )?to) )*(?:pah?|paws?|pores?|pours?|pose|posh)[,.]? (?=(?:(?:on|all|any|the|my) )*(?:sending|applications?|e?mails?)\b)/i, '$1pause '],
   [/^((?:please|now|okay|ok|and|just)[,.]? )*right (?=(?:back|to|an?|the|me|my) )/i, '$1write '],
   // An address read aloud: "to someone at example.net", "to HR at somewhere else.example".
   [/\bto (?!(?:jobs?|roles?|openings?|positions?|internships?|recruiters?|companies|work|apply)\b)([\w.-]+) at ((?:[\w-]+ ){0,2})([\w-]+\.[a-z]{2,})\b/gi, (_, name, before, end) => `to ${name}@${before.trim().replace(/ /g, '-')}${before ? '-' : ''}${end}`],
