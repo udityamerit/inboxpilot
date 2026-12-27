@@ -31,6 +31,12 @@ Read what InboxPilot does and how it keeps your mail private, then download it f
 
 [Website](https://udityamerit.github.io/inboxpilot/) · [Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Connect Gmail](#connect-gmail) · [Privacy](#privacy-and-security) · [Development](#development) · [Changelog](CHANGELOG.md) · [License](#license)
 
+<br>
+
+<a href="https://udityamerit.github.io/inboxpilot/"><img src="docs/inboxpilot-intro.gif" width="720" alt="Animated introduction in four parts: InboxPilot sorts new mail, brings the interview, shortlist and opening forward, answers a question about this week's tests, and prepares an application that waits for approval."></a>
+
+<sub>InboxPilot in 26 seconds: sort, highlight, ask, apply. Illustration with made-up emails.</sub>
+
 </div>
 
 ---
