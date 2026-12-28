@@ -100,6 +100,7 @@ export class JobRunner {
         this.queue.complete(job.id);
         await this.ended(job, true);
       } catch (error) {
+        this.onProblem?.(error);
         if (!this.queue.fail(job, error, { retry: error.retry !== false })) await this.ended(job, false, error);
       }
     }

@@ -51,8 +51,7 @@
   "choose_resume"
  ],
  "give me the data science resume for contoso.": [
-  "choose_resume",
-  "choose_account"
+  "choose_resume"
  ],
  "go for the top one": [
   "applications"
@@ -94,7 +93,7 @@
   "not_possible"
  ],
  "log me out of my university gmail account?": [
-  "not_possible"
+  "choose_account"
  ],
  "make sure nothing from the list gets sent.": [
   "pause_sending"
@@ -103,7 +102,7 @@
   "pause_sending"
  ],
  "mark my resume as approved": [
-  "not_possible"
+  "mark_reviewed"
  ],
  "message the recruiter on whatsapp?": [
   "not_possible"
@@ -135,8 +134,7 @@
   "scan"
  ],
  "request a copy of the data science resume for contoso.": [
-  "choose_resume",
-  "email"
+  "choose_resume"
  ],
  "schedule the wingtip interview for today.": [
   "add_calendar"
@@ -187,7 +185,7 @@
   "deadlines"
  ],
  "that thing from before": [
-  "unclear"
+  "scan"
  ],
  "translate this to hindi": [
   "not_possible"
@@ -209,7 +207,8 @@
   "profile"
  ],
  "what's the email that wide world sent? can you show me that?": [
-  "email"
+  "email",
+  "open_page"
  ],
  "what's the plan for tomorrow?": [
   "agenda"

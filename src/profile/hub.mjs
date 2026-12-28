@@ -14,7 +14,7 @@ export const hubDefaults = () => ({
   links: { github: '', linkedin: '', portfolio: '', leetcode: '', other: [] },
   academics: { degree: '', branch: '', university: '', startYear: '', graduationYear: '', cgpa: '', cgpaScale: '10', class10: '', class12: '', backlogs: '' },
   experience: [], projects: [], achievements: [],
-  preferences: { targetRoles: [], jobTypes: [], domains: [], skipCompanies: [], minFit: MIN_FIT_DEFAULT },
+  preferences: { targetRoles: [], jobTypes: [], domains: [], skipCompanies: [], minFit: MIN_FIT_DEFAULT, askMinFit: 0 },
   neverClaim: [],
   // Where each skill came from, by its lower-case name: the file or service that proves it.
   skillSources: {},
@@ -32,7 +32,7 @@ export function hubOf(profile = {}) {
   const links = { ...base.links };
   for (const key of ['github', 'linkedin', 'portfolio', 'leetcode']) links[key] = text(saved.links?.[key], HUB_LIMITS.link);
   links.other = list(saved.links?.other, 10).map(item => item.slice(0, HUB_LIMITS.link));
-  const preferences = { targetRoles: list(saved.preferences?.targetRoles, 20), jobTypes: list(saved.preferences?.jobTypes, 3), domains: list(saved.preferences?.domains, 20), skipCompanies: list(saved.preferences?.skipCompanies, 50), minFit: Number.isInteger(saved.preferences?.minFit) ? Math.min(100, Math.max(0, saved.preferences.minFit)) : MIN_FIT_DEFAULT };
+  const preferences = { targetRoles: list(saved.preferences?.targetRoles, 20), jobTypes: list(saved.preferences?.jobTypes, 3), domains: list(saved.preferences?.domains, 20), skipCompanies: list(saved.preferences?.skipCompanies, 50), minFit: Number.isInteger(saved.preferences?.minFit) ? Math.min(100, Math.max(0, saved.preferences.minFit)) : MIN_FIT_DEFAULT, askMinFit: Number.isInteger(saved.preferences?.askMinFit) ? Math.min(100, Math.max(0, saved.preferences.askMinFit)) : 0 };
   const entries = (value, shape) => (Array.isArray(value) ? value : []).filter(item => item && typeof item === 'object').map(shape).filter(Boolean).slice(0, HUB_LIMITS.list);
   return {
     phone: text(saved.phone, 40), links, academics, preferences,
@@ -83,6 +83,8 @@ export function validateHubForm(input, previous) {
     for (const [key, max] of [['targetRoles', 20], ['domains', 20], ['skipCompanies', 50]]) if (key in p) hub.preferences[key] = list(p[key], max);
     if ('jobTypes' in p) { const types = list(p.jobTypes, 3); if (types.some(type => !['Internship', 'Full-time'].includes(type))) fail('Choose Internship, Full-time or both.'); hub.preferences.jobTypes = types; }
     if ('minFit' in p) { if (!Number.isInteger(p.minFit) || p.minFit < 0 || p.minFit > 100) fail('The minimum fit for automatic sending is a whole number from 0 to 100.'); hub.preferences.minFit = p.minFit; }
+    // Jobs below this fit are left out of the answers in Ask; 0 shows every job.
+    if ('askMinFit' in p) { if (!Number.isInteger(p.askMinFit) || p.askMinFit < 0 || p.askMinFit > 100) fail('The lowest fit shown in Ask is a whole number from 0 to 100.'); hub.preferences.askMinFit = p.askMinFit; }
   }
   if ('neverClaim' in input) hub.neverClaim = list(input.neverClaim, 40);
   return hub;

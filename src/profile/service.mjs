@@ -258,8 +258,8 @@ export class ProfileService {
       // Closeness to your own work: cosine 0.40 to 0.70 when searched by meaning, a word share of 0 to 0.35 otherwise.
       const closeness = top ? top.meaning !== null ? clamp((top.meaning - 0.4) / 0.3) : clamp(top.words / 0.35) : null;
       const cited = found.results.length ? citedWork(found.results, profile) : [];
-      const score = fitScore({ label: item.label || '', coverage: coverage.share, closeness, role: roleMatch(item.role, profile), importance: item.importance || '' });
-      out.push(fitReason({ score, matched: coverage.matched, missing: coverage.missing, cited: cited.length ? cited : projectsBySkills(coverage.matched, profile) }));
+      const role = roleMatch(item.role, profile), score = fitScore({ label: item.label || '', coverage: coverage.share, closeness, role, importance: item.importance || '' }), share = value => value === null ? null : Math.round(value * 100);
+      out.push(fitReason({ score, matched: coverage.matched, missing: coverage.missing, cited: cited.length ? cited : projectsBySkills(coverage.matched, profile), parts: { label: item.label || '', skills: share(coverage.share), work: share(closeness), role: share(role) } }));
     }
     return out;
   }

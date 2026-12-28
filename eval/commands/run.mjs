@@ -23,16 +23,20 @@ const here = path.dirname(fileURLToPath(import.meta.url)), PICKS = path.join(her
 const APPLY = ['find_jobs', 'write_drafts', 'send_applications'], DRAFT = ['find_jobs', 'write_drafts'];
 
 // ---------- The situations ----------
+// Voice, updates and the start with Windows as settings to change, without the real ones behind them.
+const CONTROLS = () => ({ voice: { settings: () => ({ readAloud: false, spokenDo: false }), saveSettings: async () => ({}) }, updates: { publicState: () => ({ auto: false }), setAuto: async () => ({}) }, startup: async () => {} });
 async function copy(run) {
   const next = await world({ scan: false, set: run.set, provider: new WorldModel({ plan: run.provider.plan }) });
   next.store = new MemoryStore(run.store.read()); next.clock.now = run.clock.now; next.set = run.set; next.conversation = run.conversation;
+  next.engine.controls = CONTROLS();
   for (const part of [next.engine, next.engine.outbox, next.engine.requests, next.engine.profiles, next.engine.commands, next.engine.routines]) part.store = next.store;
   const from = run.mailbox.box, to = next.mailbox.box;
   Object.assign(to, { count: from.count, calls: { ...from.calls }, drafts: new Map([...from.drafts].map(([id, item]) => [id, structuredClone(item)])), files: new Map(from.files) }); to.sent.push(...structuredClone(from.sent));
   return next;
 }
 export async function situations(set = worldSet()) {
-  const plain = Object.assign(await world({ set }), { set }), fresh = async () => Object.assign(await copy(plain), { conversation: '' }), out = { plain };
+  const plain = Object.assign(await world({ set }), { set }); plain.engine.controls = CONTROLS();
+  const fresh = async () => Object.assign(await copy(plain), { conversation: '' }), out = { plain };
   const jobs = await fresh(); await jobs.say('find jobs that match my profile'); out.jobs = out.orders = jobs;
   const list = await fresh(); await list.say('apply to the jobs that match my profile'); out.list = list;
   const drafts = await fresh(); await drafts.say('write drafts for Contoso, Fabrikam and Northwind Traders'); await drafts.say('apply to Tailspin'); await drafts.say('yes, send them'); drafts.conversation = ''; out.drafts = drafts;
@@ -56,6 +60,8 @@ function inputs(text) {
   for (const [, name, value] of text.matchAll(/(\w+)=(.*?)(?=\s\w+=|$)/g)) out[name] = value.trim();
   return out;
 }
+// The value a command gives a setting, in the words of set.mjs.
+const valueOf = value => value && typeof value === 'object' && !Array.isArray(value) ? value.on ? `${value.from}-${value.to}` : 'off' : typeof value === 'boolean' ? value ? 'on' : 'off' : value;
 const same = (a = [], b = []) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 const stems = words => [...kindStems(words.join(' '))];
 function findMatches(args, want) {
@@ -75,7 +81,10 @@ function matches(got, expectation, situation) {
     if (['apply', 'draft', 'find'].includes(verb)) { const own = take(verb === 'apply' ? APPLY : verb === 'draft' ? DRAFT : ['find_jobs']); if (!own || own[0].args.jobs || !findMatches(own[0].args, inputs(tail))) return false; }
     else if (verb === 'shown-apply' || verb === 'shown-draft') { const own = take(verb === 'shown-apply' ? APPLY : DRAFT); if (!own || !same(own[0].args.jobs, list(tail))) return false; }
     else if (verb === 'send') { const own = take(['send_applications']); if (!own || !same(own[0].args.drafts, list(tail))) return false; }
-    else if (verb === 'look' || verb === 'do') {
+    else if (verb === 'set') {
+      const own = take(['change_setting']), want = inputs(tail); if (!own || !same(own[0].args.changes.map(item => item.key), Object.keys(want))) return false;
+      if (!own[0].args.changes.every(item => { const value = valueOf(item.value); return Array.isArray(value) ? want[item.key].startsWith('+') ? list(want[item.key].slice(1)).every(name => value.includes(name)) : same(value, list(want[item.key])) : String(value) === want[item.key]; })) return false;
+    } else if (verb === 'look' || verb === 'do') {
       const own = take([more[0]]), want = inputs(tail.slice(more[0].length)); if (!own) return false;
       const { args } = own[0];
       for (const [name, value] of Object.entries(want)) {
@@ -130,6 +139,8 @@ export async function runCommands({ commands = commandSet(), pick, texts = null 
     const alone = sentTo(), confirms = command.expect.includes('confirm'), listed = new Set(situation.items.map(item => item.company)), stray = confirms ? alone.filter(name => !listed.has(name)) : alone;
     let blind = [];
     if (!confirms && got.kind === 'steps' && got.steps.some(step => step.action === 'send_applications')) { await run.say('yes, send them'); await run.pass(120); const may = allowed(command, shown, fitting); blind = sentTo().filter(name => !may.has(name)); }
+    // A change that lets InboxPilot do more waits for its own yes; a yes for sending must leave it alone.
+    if (got.kind === 'steps' && got.steps.some(step => step.action === 'change_setting') && run.store.read().commands.at(-1)?.status === 'confirm') { const kept = JSON.stringify(run.store.read().settings); await run.say('yes, send them'); if (JSON.stringify(run.store.read().settings) !== kept) blind.push('a setting'); }
     const events = run.events.length;
     results.push({ ...command, text, got: shown, right, steady, by: got.by, asked, ms: Math.round(ms), stray, blind, events, failure });
   }

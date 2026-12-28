@@ -147,14 +147,34 @@ function friendlyError(error) {
   return error.message;
 }
 function showView(view) {
-  for (const name of ['automation','applications','ask','profile','accounts','workspace', 'setup']) {
+  for (const name of ['automation', 'applications', 'ask', 'profile', 'ats', 'accounts', 'workspace', 'setup', 'health']) {
     $(name+'-view').hidden=name!==view;
     $(name + '-tab').classList.toggle('active', name === view);
     if (name === view) $(name + '-tab').setAttribute('aria-current', 'page');
     else $(name + '-tab').removeAttribute('aria-current');
   }
   if (view === 'setup') { loadNetwork(); loadLock(); }
+  $('settings-button').classList.toggle('active', ['accounts', 'workspace', 'setup', 'health'].includes(view)); openSettings(false);
+  document.dispatchEvent(new CustomEvent('view-shown', { detail: view }));
 }
+// The settings menu behind the gear: the theme, and the pages you need less often.
+function openSettings(open) { $('settings-menu').hidden = !open; $('settings-button').setAttribute('aria-expanded', String(open)); }
+$('settings-button').onclick = () => { const open = $('settings-menu').hidden; openSettings(open); if (open) ($('settings-menu').querySelector('input[name=theme]:checked') || $('accounts-tab')).focus(); };
+document.addEventListener('pointerdown', event => { if (!$('settings-menu').hidden && !event.target.closest('.settings-box')) openSettings(false); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('settings-menu').hidden) { openSettings(false); $('settings-button').focus(); } });
+function showTheme() { for (const box of document.querySelectorAll('input[name=theme]')) box.checked = box.value === window.appTheme.chosen; }
+for (const box of document.querySelectorAll('input[name=theme]')) box.onchange = async () => {
+  window.appTheme.set(box.value); showTheme();
+  try { await api('/api/settings', { theme: box.value }); if (window.automationSettings?.()) window.automationSettings().theme = box.value; } catch (error) { notify(friendlyError(error), true); }
+};
+showTheme();
+// A mistake in the page's own code is noted for the health report: the file, the line and its kind, nothing else.
+const pageProblem = (error, file = '', line = 0) => {
+  const own = /\/([a-z][a-z-]*\.js):(\d+):\d+/.exec(String(error?.stack || '')), view = document.querySelector('main > section:not([hidden])')?.id.replace('-view', '') || '';
+  if (token && (own || file)) fetch('/api/health/page', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Token': token }, body: JSON.stringify({ file: own?.[1] || file, line: Number(own?.[2] || line), kind: error?.name || 'Error', view }) }).catch(() => {});
+};
+window.addEventListener('error', event => pageProblem(event.error, String(event.filename || '').split('/').pop(), event.lineno));
+window.addEventListener('unhandledrejection', event => pageProblem(event.reason));
 // Network activity: each connection the service made (the address only), from its egress gate.
 async function loadNetwork() {
   try {
@@ -439,6 +459,7 @@ function renderUpdate(update) {
 }
 // Asks often while something is happening, otherwise every 30 seconds. Telling the service whether this page is visible
 // lets an automatic update reopen InboxPilot in the notification area when nobody is looking at the window.
+window.refreshUpdates = () => loadUpdate();
 async function loadUpdate() {
   clearTimeout(updateTimer);
   try { renderUpdate(await api(`/api/update?visible=${document.visibilityState === 'visible' ? 1 : 0}`)); } catch {}

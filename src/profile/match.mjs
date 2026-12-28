@@ -127,7 +127,7 @@ const SYNONYMS = [
 ];
 const canonicalMap = new Map(SYNONYMS.flatMap(row => row.map(name => [name, row[0]])));
 const tidySkill = value => String(value || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9+#./\s-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(?<=[a-z]{3})s$/, '');
-const canonical = value => { const clean = tidySkill(value); return canonicalMap.get(clean) || canonicalMap.get(clean + 's') || canonicalMap.get(String(value || '').toLowerCase().trim()) || clean; };
+export const canonical = value => { const clean = tidySkill(value); return canonicalMap.get(clean) || canonicalMap.get(clean + 's') || canonicalMap.get(String(value || '').toLowerCase().trim()) || clean; };
 // Soft skills are not matched: whole phrases only, so "machine learning" and "data analytics" stay technical skills.
 const SOFT = /\b(?:problem[- ]solving|communicat\w*|team ?work|team players?|debugging|troubleshoot\w*|analytical (?:skills?|thinking|mind\w*)|customer (?:service|support|handling)|leadership|collaborat\w*|english|written|verbal|interpersonal|attention to detail|detail[- ]oriented|ownership|(?:willing\w*|eager\w*|ability) to learn|quick learner|(?:learning|positive) attitude|self[- ]motivated|motivat\w*|time management|documentation|negotiat\w*|field sales|client relations|coordination|ms office)\b/i;
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -227,7 +227,7 @@ export function projectsBySkills(matched, profile, limit = 2) {
 
 const join = items => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0] || '';
 // The reason shown with a score: what matches, the work of yours closest to the job, and what is missing.
-export function fitReason({ score, matched = [], missing = [], cited: found = [] }) {
+export function fitReason({ score, matched = [], missing = [], cited: found = [], parts: measured = null }) {
   const level = LEVEL(score), head = { strong: 'Strong fit', partial: 'Partial fit', low: 'Weak fit' }[level];
   // Work is named only for a job worth applying to; for a weak fit, the closest project is not close.
   const cited = level === 'low' ? [] : found;
@@ -236,5 +236,15 @@ export function fitReason({ score, matched = [], missing = [], cited: found = []
   const projects = cited.filter(item => item.kind === 'project').map(item => item.name), jobs = cited.filter(item => item.kind === 'experience').map(item => item.name);
   if (projects.length || jobs.length) parts.push(`closest to ${[projects.length ? `your ${projects.length === 1 ? 'project' : 'projects'} ${join(projects)}` : '', jobs.length ? `your work at ${join(jobs)}` : ''].filter(Boolean).join(' and ')}`);
   const text = `${head} (${score})${parts.length ? `: ${parts.join('; ')}` : ''}.${missing.length ? ` Missing: ${join(missing.slice(0, 4))}.` : ''}`;
-  return { score, level, matched: matched.slice(0, 8), missing: missing.slice(0, 6), cited, text };
+  return { score, level, matched: matched.slice(0, 8), missing: missing.slice(0, 6), cited, text, ...(measured ? { parts: measured } : {}) };
 }
+
+// Every name a skill goes by, its own first: "machine learning" and "ml".
+export const namesOf = skill => { const name = canonical(skill), row = SYNONYMS.find(names => names[0] === name); return [...new Set([tidySkill(skill), name, ...(row || [])])].filter(Boolean); };
+// The skill names of the list above that a text mentions, each once, by the first name of its row.
+export function skillsNamed(text, extra = []) {
+  const plain = ` ${String(text || '').toLowerCase().replace(/\s+/g, ' ')} `, out = [];
+  for (const names of [...SYNONYMS, ...extra.map(name => [name])]) if (names.some(name => (name.length > 2 || /[+#]/.test(name)) && contains(plain, name)) && !out.includes(names[0])) out.push(names[0]);
+  return out;
+}
+export const mentions = (text, skill) => { const plain = ` ${String(text || '').toLowerCase().replace(/\s+/g, ' ')} `; return namesOf(skill).some(name => contains(plain, name) || contains(plain, `${name}s`)); };

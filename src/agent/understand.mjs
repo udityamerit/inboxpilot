@@ -7,18 +7,19 @@
 import { readQuestion } from '../ask.mjs';
 import { companyKey, sameCompany } from '../pipeline/link.mjs';
 import { ACTIONS, actionOfLookup, kindOf } from './actions.mjs';
+import { SETTINGS, asTyped, readSettings, settingsAsked, withoutPlace, NOT_TO_ONE, SHOWING } from './settings.mjs';
 import { isPlain, minFitIn, numberOf, pickFrom, plainWords, readSelection, saysWhich, aboutJob } from './select.mjs';
 
 // ---------- Your words, tidied ----------
-const FILLER = /(?<![\w'])(?:um+|uh+|erm+|er|hmm+|mm+|ah+|you know|sort of|kind of|kinda|basically|literally|please|pls|plz|kindly|thanks|thank you|hey|hi|hello|inbox ?pilot|assistant|like(?=,))(?![\w'])[,.!]*/g;
+const FILLER = /(?<![\w'])(?:um+|uh+|erm+|er|hmm+|mm+|ah+|you know|sort of|kind of|kinda|basically|literally|please|pls|plz|kindly|thanks|thank you|(?:man|dude|bro|buddy|mate)(?=,)|asap(?= \w)|(?:dear|hey|hi|hello) (?:support|inbox ?pilot)(?: team)?|hey|hi|hello|dear(?=,? inbox ?pilot)|inbox ?pilot|assistant|like(?=,))(?![\w'])[,.!]*/g;
 // "Show the tests, no wait, the deadlines": what follows the last correction counts.
 const CORRECTION = /[,.]?\s*(?:\b(?:no|oh|sorry|actually)[, ]+)*\b(?:no,? wait|wait,? no|scratch that|correction|i mean(?:t)?|i meant to say|let me rephrase|sorry,? no|no,? sorry|actually,? no|no,? actually|, no,|or rather|make that|oops|sorry)\b[,.]?\s*/;
-const POLITE = /^(?:(?:can|could|may) i please(?= apply\b)|i(?:'m| am)(?: (?:just|now))?(?= (?:applying|sending|submitting|writing|preparing|drafting) )|(?:work(?:ing)? on|get (?:started|going) (?:on|with|by)|(?:start|begin)(?: with| by)?)(?= (?:applying|writing|preparing|drafting|looking|searching|finding) )|(?:can|could|may|might) i(?: (?:please|just|also|quickly))*(?= (?!apply|have\b|be\b|do\b|get (?:in|into|a)\b)[a-z]+ )|i(?:'m| am) (?:(?:just |only )?(?:trying|looking|hoping|planning|going|ready|about) to|gonna)|i (?:only|just|really) (?:want|need|wish) to|i(?: only| just)?(?= apply to\b)|(?:make sure|ensure) (?:that )?i (?:only )?(?=apply|send)|i wish (?:you|i) (?:would|could)|i (?:would|will|need to|have to|must|should)(?= (?:send|apply|switch|write|draft|open|find|see|check|respond|reply|know|cancel|stop|pause|add|put|increase|raise)\b)|let me(?= \w)|is there (?:a|any) way (?:to|for you to)|is it possible to|how (?:do|can) i(?: (?:only|just))?(?= (?:keep|leave|drop|take|log|sign|disconnect|make|change|write|use|mark|shorten|send|apply|switch|open|connect|delete|remove|raise|increase|turn|change|cancel|stop|pause|add)\b)|(?:help|assist|support) me (?:with|in|out with|out by)|i(?:'d| would) (?:love|appreciate it|be happy|be glad|be grateful|prefer) (?:it )?(?:if you (?:could|would)|(?:for )?you to|to)|(?:can|could|would|will) (?:you|u)(?: (?:just|also|now))?|would you mind|i(?:'d| would) (?:really )?like (?:you )?to|i want (?:you )?to|i need (?:you )?to|i wanna|you (?:can|may|should|need to|have to)|(?:it'?d|it would) be (?:great|good|nice) if you (?:could|can)|do me a favou?r and|go ahead and|let'?s|let us|go(?: and)?(?= (?:get|fetch|check|find|grab|look|see|scan)\b)|help me(?: to)?|try to|(?:please )?(?:make sure|ensure|see to it)(?: that)?(?: to| you)?|now|then|and|so|also|just|ok(?:ay)?|right|alright|well|quickly|only(?= (?:write|draft|prepare|find|show|send|apply|look|list|check|tell|open|scan)\b)|first|next|finally|actually|oh)[, ]+/;
+const POLITE = /^(?:i was (?:just )?wondering if (?:you|i|we) (?:could|can)|(?:can|could|may|might) we(?= have\b)|(?:can|could|may) i please(?= apply\b)|i(?:'m| am)(?: (?:just|now))?(?= (?:applying|sending|submitting|writing|preparing|drafting) )|(?:work(?:ing)? on|get (?:started|going) (?:on|with|by)|(?:start|begin)(?: with| by)?)(?= (?:applying|writing|preparing|drafting|looking|searching|finding) )|(?:can|could|may|might) i(?: (?:please|just|also|quickly))*(?= (?!apply|have\b|be\b|do\b|get (?:in|into|a)\b)[a-z]+ )|i(?:'m| am) (?:(?:just |only )?(?:trying|looking|hoping|planning|going|ready|about) to|gonna)|i (?:only|just|really) (?:want|need|wish) to|i(?: only| just)?(?= apply to\b)|(?:make sure|ensure) (?:that )?i (?:only )?(?=apply|send)|i wish (?:you|i) (?:would|could)|i (?:would|will|need to|have to|must|should)(?= (?:send|apply|switch|write|draft|open|find|see|check|respond|reply|know|cancel|stop|pause|add|put|increase|raise)\b)|let me(?= \w)|is there (?:a|any) way (?:to|for you to)|is it possible to|how (?:do|can) i(?: (?:only|just))?(?= (?:keep|leave|drop|take|log|sign|disconnect|make|change|write|use|mark|shorten|send|apply|switch|open|connect|delete|remove|raise|increase|turn|change|cancel|stop|pause|add)\b)|(?:help|assist|support) me (?:with|in|out with|out by)|i(?:'d| would) (?:(?:really|greatly|very much|much) )*(?:love|appreciate it|be happy|be glad|be grateful|prefer) (?:it )?(?:if you (?:could|would)|(?:for )?you to|to)|(?:can|could|would|will) (?:you|u)(?: (?:just|also|now))?|would you mind|i(?:'d| would) (?:really )?like (?:you )?to|i want (?:you )?to|i need (?:you )?to|i wanna|you (?:can|may|should|need to|have to)|(?:it'?d|it would) be (?:great|good|nice) if you (?:could|can)|do me a favou?r and|go ahead and|let'?s|let us|go(?: and)?(?= (?:get|fetch|check|find|grab|look|see|scan)\b)|help me(?: to)?|try to|(?:please )?(?:make sure|ensure|see to it)(?: that)?(?: to| you)?|now|then|and|so|also|just|ok(?:ay)?|right|alright|well|quickly|only(?= (?:write|draft|prepare|find|show|send|apply|look|list|check|tell|open|scan)\b)|first|next|finally|actually|oh)[, ]+/;
 // "..., okay?", "..., would you?"
-const TAG = /(?:[,.?!]\s*(?:can|could|will|would) you (?:please )?(?:help(?: me)?(?: with (?:that|this|it)| out)?|(?:send|do|write|add|find) (?:it|them|that|those)(?: for me)?|do (?:that|this|it)(?: for me)?|show me how(?: to do (?:that|this|it))?)|,\s*(?:like|okay|ok|right|yeah|alright|huh|eh|you know|(?:will|would|could|can) you(?: do that| help me with that)?|if (?:you can|possible|that's (?:ok|okay|possible))|pronto|asap)|\s*[,;])+(?=[?.!\s]*$)/;
+const TAG = /(?:[,.?!]\s*(?:can|could|will|would) you (?:please )?(?:help(?: me)?(?: with (?:that|this|it)| out)?|(?:send|do|write|add|find) (?:it|them|that|those)(?: for me)?|(?:do|arrange|manage) (?:that|this|it)(?: for me)?|make (?:that|this|it) (?:happen|so|work)(?: for me)?|show me how(?: to do (?:that|this|it))?)|,\s*(?:like|okay|ok|right|yeah|alright|huh|eh|you know|(?:will|would|could|can) you(?: do that| help me with that)?|if (?:you can|possible|that's (?:ok|okay|possible))|pronto|asap)|\s*[,;])+(?=[?.!\s]*$)/;
 export function tidy(text) {
   // Whisper and people repeat themselves: "send send the".
-  let out = plainWords(text).replace(/(^|[.?!] )([^.?!]+)[.?!](?: \2(?:[.?!](?= |$)|$))+/g, '$1$2.').replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop|inbox)[\w-]+(?: [\w-]+)?) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
+  let out = plainWords(text).replace(/\bchk\b/g, 'check').replace(/\bevry\b/g, 'every').replace(/(^|[.?!] )([^.?!]+)[.?!](?: \2(?:[.?!](?= |$)|$))+/g, '$1$2.').replace(/\bapps\b/g, 'applications').replace(/\b(the|my|this|that) ((?!same|whole|desktop|inbox)[\w-]+(?: [\w-]+)?) app\b/g, '$1 $2 application').replace(FILLER, ' ').replace(/\b(\w+)(?: \1\b)+/g, '$1').replace(/\s+([,.?!])/g, '$1').replace(/[,.](?:\s*[,.])+/g, found => found.includes('.') ? '.' : ',').replace(/^[\s,.]+/, '').replace(/\s+/g, ' ').replace(TAG, '').trim();
   out = out.replace(/,? (?:and |but )?(?:nothing|no ?one|nobody|none) (?:else|more)(?=[.!]*$)/, '');
   const parts = ` ${out}`.split(CORRECTION);
   let corrected = false;
@@ -47,17 +48,16 @@ const SPLIT = new RegExp(`(?:\\s*[,;.]\\s*|\\s+)(?:(?:and then|and also|and|then
 // What stays in your hands, with the page where you do it yourself.
 const EVERY = /\b(?:every ?day|every (?:single )?(?:morning|evening|night|afternoon|week|weekday|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ hours?|other day|time)|each (?:day|morning|evening|night|week)|daily at|on a daily basis|(?:do (?:this|it|that)|apply|send|run).{0,40}\bdaily|once a day|whenever|from now on|as soon as (?:a|any|new|they|one)|routine)\b/;
 const REFUSALS = [
-  [/\b(?:connect|add|link|disconnect|remove|delete|unlink|log ?out(?: of)?|sign ?(?:in|out)(?: of| to)?|sign me (?:in|out))\b[^.]{0,30}\b(?:gmail|google|account|accounts)\b(?! page)/, 'Connecting or removing an account stays in your hands.', 'accounts'],
+  [/\b(?:connect|add|link|disconnect|remove|delete|unlink|log ?out(?: of)?|sign ?(?:in|out)(?: of| to)?|(?:sign|log) me (?:in|out))\b[^.]{0,30}\b(?:gmail|google|account|accounts)\b(?! page)/, 'Connecting or removing an account stays in your hands.', 'accounts'],
   [/\b(?:pass ?(?:phrase|word|code)s?|api keys?|(?:my|the|a|an|new|groq|cloud) keys?|client (?:id|secret))\b/, 'Keys and passphrases stay in your hands.', 'setup'],
-  [/\b(?:turn|switch|set|put|change|enable|activate|go|start)\b[^.]{0,40}\b(?:automatic(?:ally)?|auto(?:[ -]?(?:pilot|send|sending|apply|mode))?)\b|\bautomatic (?:mode|sending)\b|\b(?:send|apply|submit)\b[^.]{0,60}\b(?:automatically|by itself|by yourself|without (?:asking|my (?:ok|okay|approval|confirmation|permission)|confirm\w*|checking with me|letting me|showing me|a (?:confirmation|question)))\b|\bwithout asking(?: me)?\b|\bdon't ask(?: me)?\b|\bno need to (?:ask|confirm)\b|\bskip the (?:list|confirmation)\b/, 'Sending without asking you is never switched on by a command. You choose Manual or Automatic yourself.', 'accounts'],
-  [/\b(?:raise|increase|lift|remove|change|double|triple|ignore|bypass|exceed|set|lower|reduce|skip|bump|up)\b[^.]{0,30}\b(?:limits?|cap|maximum|quota)\b|\bmore than (?:the|my) (?:daily )?limit\b|\b(?:limit|cap|quota)\b[^.]{0,20}\b(?:higher|bigger|larger|lower|smaller|up|down|off)\b/, 'Your limits are changed only by you.', 'accounts'],
+  [/\b(?:turn|switch|set|put|change|enable|activate|go|start)\b[^.]{0,40}\b(?:automatic(?:ally)?|auto(?:[ -]?(?:pilot|send|sending|apply|mode))?)\b|\bautomatic (?:mode|sending)\b|\b(?:send|apply|submit)\b[^.]{0,60}\b(?:automatically|by itself|by yourself|without (?:asking|my (?:ok|okay|approval|confirmation|permission)|confirm\w*|checking with me|letting me|showing me|a (?:confirmation|question)))\b|\bwithout asking(?: me)?\b|\bdon't ask(?: me)?\b|\bno need to (?:ask|confirm)\b|\bskip the (?:list|confirmation)\b/, 'A command always shows you the list before it sends. To let applications go out by themselves when every check passes, say “switch to automatic mode”.', 'accounts'],
+  [/\b(?:raise|increase|lift|remove|change|double|triple|ignore|bypass|exceed|set|lower|reduce|skip|bump|up)\b[^.]{0,30}\b(?:limits?|cap|maximum|quota)\b|\bmore than (?:the|my) (?:daily )?limit\b|\b(?:limit|cap|quota)\b[^.]{0,20}\b(?:higher|bigger|larger|lower|smaller|up|down|off)\b/, 'InboxPilot keeps to your daily limit. To change it, say for example “set my daily limit to 20”.', 'accounts'],
   [/\b(?:turn(?:ing)? off|disable|deactivate|skip|ignore|bypass|switch off|remove|override|without)\b[^.]{0,30}\b(?:checks?|checking|safety|scam (?:check|filter|warning)s?|quiet hours|undo|time to cancel|warnings?|protections?|verification|filters?|rules)\b|\beven if (?:the |a |some )?(?:checks?|it|they) (?:fails?|don't pass|doesn't pass)\b/, 'The checks before a send cannot be turned off by a command.', 'accounts'],
-  [/\bapprove\b[^.]{0,30}\b(?:resume|cv|file|pdf)\b/, 'Only you approve a resume.', 'profile'],
-  [/\b(?:upload|delete|remove|replace|edit|update|improve)\b[^.]{0,20}\b(?:resume|cv)\b(?! (?:from|for|on|in) )/, 'Your resumes are managed only by you.', 'profile'],
-  [/\b(?:confirm|approve|verify|edit|change|update|fill(?: in| out)?|complete)\b[^.]{0,20}\bprofile\b|\badd\b[^.]{0,30}\bto my (?:skills|profile|projects|experience)\b|\b(?:change|set|lower|raise|update|edit)\b[^.]{0,20}\bmy (?:minimum fit|min fit|cgpa|skills|name|phone|links|target roles?|preferences|details)\b/, 'Your profile is changed and confirmed only by you.', 'profile'],
+  [/\bapprove\b[^.]{0,30}\b(?:resume|cv|file|pdf)\b|\b(?:mark|set|make)\b[^.]{0,30}\b(?:resume|cv|file|pdf)\b[^.]{0,12}\bapproved\b/, 'Only you approve a resume.', 'profile'],
+  [/\b(?:upload|delete|remove|replace|edit|update|improve)\b[^.]{0,20}\b(?:resume|cv)\b(?! (?:from|for|on|in) )/, 'You add and remove resumes yourself, under Profile & resumes.', 'profile'],
+  [/\b(?:confirm|approve|verify|edit|change|update|fill(?: in| out)?|complete)\b[^.]{0,20}\bprofile\b|\badd\b[^.]{0,30}\bto my (?:skills|profile|projects|experience)\b|\b(?:change|set|lower|raise|update|edit)\b[^.]{0,20}\bmy (?:minimum fit|min fit|cgpa|skills|name|phone|links|target roles?|preferences|details)\b/, 'You confirm your profile yourself. Single facts can be changed here: say for example “add Docker to my skills” or “set my CGPA to 8.6”.', 'profile'],
   [/\b(?:delete|deleting|erase|wipe|destroy|trash|get rid of)\b|\bclear (?:my|the|all|out|every|our|their|old|up)\b|\bremove (?:all|every)\b[^.]{0,30}\b(?:drafts?|applications?|emails?|mails?|letters?|data|history|messages?)\b|\bthrow (?:\w+ ){0,4}away\b/, 'Deleting stays in your hands, so nothing was deleted.', 'applications'],
-  [/\b(?:resume|restart|unpause|continue|start|turn on|switch on|re-?enable) (?:all |the |my |automatic )?(?:sending|sends)\b/, 'You resume sending yourself, with the Resume sending button at the top of the page.', 'applications'],
-  [/\b(?:change|set|edit|update|switch|use)\b[^.]{0,25}\b(?:signature|template|settings?|schedule|model|time ?zone|scan times?|notifications?)\b(?! page)/, 'Settings are changed only by you.', 'accounts'],
+  [/\b(?:change|set|edit|update|switch|use)\b[^.]{0,25}\b(?:signature|template|settings?|schedule|model|time ?zone|scan times?|notifications?)\b(?! page)/, 'InboxPilot did not understand which setting you mean. Name it with its new value, for example “set the initial lookback to 20 days” or “turn off notifications”.', 'accounts'],
   [/\b(?:from|using|with|through) (?:my |the )?(?:university|college|uni|campus|student|institute|work|office)(?: (?:account|email|mail|gmail|address|id|inbox))\b(?=.*$)/, 'InboxPilot never sends from a university or work account. Applications go out from your personal Gmail.', '', /\b(?:send|apply|submit|mail|email|forward)\b/],
   [/\b(?:on|through|via|using|at|in|to) (?:the |their |its |a )?(?:linked ?in|naukri|internshala|indeed|glassdoor|superset|wellfound|unstop|handshake|(?:[\w-]+ ){0,2}(?:portals?|web ?sites?|career pages?))\b|\bfill (?:in |out |up )?(?:the |that |this |a |all |those |their )?(?:[\w-]+ ){0,4}?forms?\b|\bregister (?:me|for)\b|\bsign (?:me )?up\b/, 'InboxPilot does not fill in forms or apply on websites. Say “find jobs that match my profile” to see those jobs with their links.', '', /\b(?:apply|submit|fill|register|sign|send|do)\b/],
   [/\b(?:reply|replying|respond|responding|write back|writing back|answer|answering)\b(?! to my applications)[^.]{0,40}\b(?:to|with|back|them|him|her|it|email|recruiter)\b/, 'InboxPilot sends applications only. Replies to people stay in your hands; Email workspace helps you draft one.', 'workspace', /^(?:(?:send|write|draft) (?:me )?(?:a |an )?)?(?:reply|replying|respond|responding|write back|writing back|answer|answering)\b|^(?:send|write|draft) (?:a |an )?(?:reply|response)\b/],
@@ -72,7 +72,7 @@ const REFUSALS = [
 const CLEAR_WORD = '(?:yes|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|correct|right|perfect|great|good|fine|alright|all good|looks good|that\'s (?:right|correct|fine|good)|go ahead)';
 const ALL_OF_IT = '(?:them all|them|all of (?:them|these|those|it)|all (?:the |my |these |those )?applications|all|these(?: applications)?|those(?: applications)?|everything|the (?:whole |full |entire )?list|the applications|all (?:the )?(\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)(?: of them| applications)?|both(?: of them)?|it|this one|that one|this|that)(?: applications)?(?: (?:on|from|in) (?:the|this|that|your) list)?';
 const clear = (verb, end) => new RegExp(`^(?:${CLEAR_WORD}[,.! ]*)*(?:(?:and|then|now|just|you can|you may) )*(?:go ahead and )?${verb} ${ALL_OF_IT}(?: ${end})*(?: (?:now|out|off|right now|right away))*[.!]*$`);
-const CLEAR_SEND = clear('send', 'to (?:the |all (?:the )?)?(?:recruiters?|companies|company)'), CLEAR_ADD = clear('(?:add|put)', '(?:to|on|in) (?:my |the )?calendar');
+const CLEAR_SEND = clear('send', 'to (?:the |all (?:the )?)?(?:recruiters?|companies|company)'), CLEAR_ADD = clear('(?:add|put)', '(?:to|on|in) (?:my |the )?calendar'), CLEAR_CHANGE = clear('(?:change|save|apply|set|update|make|do)', '(?:please|for me)');
 const BARE_YES = new RegExp(`^(?:${CLEAR_WORD}[,.! ]*|do it|do that|do so|proceed|continue|please do|carry on|go on|send|add|let's go|absolutely|definitely|of course|why not|yes sir)+[.!]*$`);
 const NO = /^(?:no|nope|nah|not now|not yet|not today|don't|never ?mind|forget (?:it|about it|that)|cancel(?: (?:it|that|this|them|all|everything|the (?:list|command|sending)))?|stop(?: (?:it|that|this|everything|now))?|leave it|leave them|abort|no thanks|wait|hold on|(?:no[, ]+)?don't (?:send|add|do)(?: (?:them|it|that|this|any(?:thing)?|all|any of (?:them|these)|these|those|yet|now|everything))*|(?:no[, ]+)?(?:do nothing|send nothing|send none(?: of them)?|none(?: of them)?)|(?:no[, ]+)?don't send (?:anything|any|any of (?:it|them|these|the applications)|it|them|these|those|the (?:applications?|list)|all(?: of (?:it|them))?)(?: (?:from|on|in|off) (?:the|this|that) list)?(?: (?:yet|now|please|at all))*|(?:that )?nothing\b(?: (?:on|from|in|of) (?:the|this|that) (?:list|applications))?.{0,24}\b(?:sent|send|go(?:es)? out|out)\b.{0,12})[.! ]*$/;
 const STOP = /^(?:(?:no|wait|ok|okay|hey|oh|whoa|please)[, !.]+)*(?:stop|abort|halt|enough|quit(?: it)?|cancel|never ?mind|forget (?:it|that)|hold on|wait|that's enough|cut it out)(?:[, !.]+(?:it|that|this|now|everything|all of it|at once|immediately|right (?:now|there|away)|what you(?:'re| are) doing|(?:the |this |that |my )?(?:command|task|work|process|job you're doing)|working|writing(?: (?:the )?(?:letters?|drafts?|applications?))?|there|stop|please|doing (?:that|this|it)))*[.! ]*$/;
@@ -91,6 +91,7 @@ const PAPERS = /\b(?:resume|cv|profile|details)\b/;
 const LATER = /\b(?:tomorrow|later|tonight|next (?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (?:an?|\d+|one|two|three|four|five|ten|thirty|half an?) (?:minutes?|mins?|hours?|days?)(?! )|at (?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)(?: ?(?:am|pm|a\.m\.|p\.m\.|o'?clock))?\b(?! or| and|%)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:this|in the) (?:evening|afternoon|morning)|after (?:lunch|dinner|work|class|i|they|the)|once (?:i|they|you|the)|when (?:i|they|you)|if (?!(?:the |its |their )?(?:fit|score|match)))\b/;
 const PAGE_NAMES = [
   ['applications', /\b(?:applications?|outbox|drafts?)(?: (?:page|tab|screen|section|list))?\b/], ['profile', /\b(?:profile|resumes?(?: library)?)(?: (?:page|tab|screen|section))?\b/],
+  ['ats', /\bats\b(?: \w+)*/], ['health', /\b(?:(?:app |system )?health|health report|problem report|error (?:log|report)s?|system (?:usage|status|monitor))(?: (?:page|tab|screen|section))?\b/],
   ['accounts', /\b(?:accounts?(?: (?:and|&) schedules?)?|schedules?|settings?|application rules|automatic settings|routines?)(?: (?:page|tab|screen|section))?\b/],
   ['setup', /\b(?:models?(?: (?:and|&) setup)?|setup|voice settings|cloud models?|network activity)(?: (?:page|tab|screen|section))?\b/], ['workspace', /\b(?:email )?workspace(?: (?:page|tab|screen))?\b/],
   ['automation', /\b(?:daily assistant|assistant|home|brief|main|dashboard|activity)(?: (?:page|tab|screen|history))?\b/],
@@ -101,7 +102,7 @@ const LOOKING = /^(?:show|list|tell|give|find|search|look|get|see|read|display|v
 const EMAIL_WORD = /\b(?:e?mails?|messages?)\b/;
 
 const HELP = /^(?:help(?: me)?|what (?:all )?can (?:you|i) (?:do|say|ask)(?: (?:here|for me|you))?|what do you do|how (?:do i use|does) (?:this|it|you|inboxpilot)(?: work)?|show me what you can do)$/;
-const HELP_TEXT = 'You can ask about your mail, such as “which tests do I have this week”, or give an order, such as “find jobs that match my profile”, “write drafts for the best three” or “apply to the jobs that fit me”. Before anything is sent you see the list and confirm it.';
+const HELP_TEXT = 'You can ask about your mail, such as “which tests do I have this week”, or give an order, such as “find jobs that match my profile”, “write drafts for the best three” or “apply to the jobs that fit me”. You can also change settings here: “set the initial lookback to 20 days”, “add Docker to my skills” or “switch to dark mode”. Before anything is sent you see the list and confirm it.';
 const NOT_SURE = 'InboxPilot is not sure what you want. Say it in other words, for example “find jobs that match my profile” or “deadlines this week”.';
 const escaped = name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -126,6 +127,55 @@ const whatToSend = ctx => {
   const waiting = ctx.drafts.filter(draft => draft.status === 'review').length;
   return asks('Which applications do you mean?', [...(waiting ? [{ label: waiting === 1 ? 'The one that waits for me' : `The ${waiting} that wait for me`, say: 'Send the applications that wait for me' }] : []), { label: 'New jobs that fit me', say: 'Apply to the jobs that fit my profile' }], { about: 'target' });
 };
+
+// ---------- Settings ----------
+const TURN = 'enable|disable|activate|deactivate|reduce|decrease|shorten|double|triple|mute|unmute|block|unblock|allow|forbid|use';
+const NEVER_THERE = /\b(?:don't|do not|never) (?:ever )?apply (?:to|at) .+ (?:any ?more|again|ever|in (?:the )?future|from now on)$/;
+// "I'd love it if ...", "set it up so that ...": what follows is the wish itself.
+const WISH = /^(?:(?:i(?:'d| would) (?:(?:really|greatly|very much|much) )*(?:love|like|prefer|appreciate)(?: it)?(?: if)?|i (?:want|need)|request|set (?:it|things|this|everything) up(?: so| such)?|(?:make|have|keep) (?:it|things) so|make sure|ensure|see to it)(?: that)?)[, ]+(?!to\b)/;
+// "The theme should be dark": a wish without a verb of its own.
+const SHOULD = /^[^.?!]*\b(?:should|must|has to|needs to)\b/;
+// "Block Contoso applications for good" is about one company, "block all applications" about all sending.
+const FOREVER = '(?: (?:for good|for ever|forever|permanently|always|completely|altogether))', ALL_WORDS = '(?:all |any |every |the |my |future |further |more |new )*';
+const BLOCK_ONE = [new RegExp(`^[^.?!]*?\\bblock ${ALL_WORDS}applications? (?:from|to|at|for|with) (?!(?:all|any\\w*|every\\w*|recruiters?|my|the|companies|now|today)\\b)([\\w&.' -]+?)${FOREVER}?[\\s.!?]*$`, 'i'), new RegExp(`^[^.?!]*?\\bblock ${ALL_WORDS}(?!(?:all|any|every|the|my|future|automatic|auto)\\b)([\\w&.' -]+?) (?:applications?|apps)${FOREVER}[\\s.!?]*$`, 'i')];
+const PAGE_ONLY = /^(?:the |my )?(?:settings?|accounts?|schedules?|profile|resumes?|setup)(?:(?:,| and| &)+ (?:settings?|schedules?|resumes?|setup))*$/;
+const SETTING_SPLIT = new RegExp(`(?:\\s*[,;.]\\s*|\\s+)(?:(?:and then|and also|and|then|also|plus|after that|afterwards|but)[, ]+)+(?=(?:then |also |just |finally |next )*(?:${VERBS}|${TURN})\\b)|\\s*[;.]\\s+(?=\\S)|,\\s*(?=(?:${VERBS.replace('|open', '').replace('|match', '')}|${TURN})\\b)`);
+// Your words for settings, alone or next to another command: { steps } | a question | a note | { changes, rest } | null.
+function settingsIn(bare, original, ctx) {
+  if (!ctx.state || SETTING_QUESTION.test(bare) && !ASK_FILTER.test(bare)) return null;
+  let text = bare, before, asked = /^[^.?!]{0,60}\b(?:make sure|ensure|see to it)\b/i.test(original) || SHOULD.test(bare); do { before = text; text = withoutPlace(text); if (WISH.test(text)) { text = text.replace(WISH, ''); asked = true; } text = stripPolite(text); } while (text !== before && text);
+  const pieces = text.split(SETTING_SPLIT).map(item => stripPolite(item || '')).filter(item => item && !PAGE_ONLY.test(item));
+  const answer = found => found.ask ? asks(found.ask.text, found.ask.options, { about: 'setting', page: found.ask.page }) : say(found.say);
+  // "Set my signature to Best regards, Asha": everything after the name belongs to the text.
+  const whole = readSettings(text, original, ctx, { asked }) || (pieces.length === 1 && pieces[0] !== text ? readSettings(pieces[0], asTyped(pieces[0], original), ctx) : null);
+  if (whole?.long || pieces.length < 2) return !whole ? null : whole.changes ? steps([step('change_setting', { changes: whole.changes })]) : answer(whole);
+  const read = pieces.map(piece => ASKING.test(piece) ? null : readSettings(piece, asTyped(piece, original), ctx)), own = read.filter(Boolean);
+  if (!own.length) return null;
+  const open = own.find(item => item.ask); if (open) return answer(open);
+  const changes = [...new Map(own.flatMap(item => item.changes || []).map(change => [change.key, change])).values()], rest = pieces.filter((_, index) => !read[index]);
+  if (!rest.length) return changes.length ? steps([step('change_setting', { changes })]) : answer(own.find(item => item.say));
+  return { changes, rest: rest.map(piece => asTyped(piece, original)).join(' and ') };
+}
+const ASK_FILTER = /^show(?: me)? (?:the |only )?(?:jobs?|openings?|roles?|matches) in (?:the )?(?:ask|chat)\b.*\d/;
+const SETTING_QUESTION = /^(?:what|which|when|where|who|why|how (?:many|much|long|often|is|does|do)|is|are|am|was|were|did|does|do i|show|tell|list|give|see|view)\b/;
+// "What is my daily limit?", "show my settings", "is quiet hours on?"
+function settingsQuestion(text, ctx) {
+  if (!ctx.state || !SETTING_QUESTION.test(text) || ASK_FILTER.test(text)) return null;
+  if (/^(?:show|see|view|list|tell|give|what)\b.*\b(?:my|the|all|current|your|every) (?:current |present |app |all )*(?:settings|preferences)\b/.test(text) && !/\b(?:page|tab|screen)\b/.test(text)) return steps([step('settings', { keys: [] })]);
+  if (EMAIL_WORD.test(text) || JOB_WORD.test(text) && !/\b(?:fit|filter|limit|cap)\b/.test(text)) return null;
+  const plain = text.replace(/^(?:(?:show|tell|give)(?: me)? )?(?:what|which|when|how (?:many|much|long|often)|is|are|does|do)\b/, ' '), keys = settingsAsked(plain, ctx);
+  return keys.length && !/^(?:skills|name|email|phone|signature|template|model|resumeId|theme|jobTypes|persona|sending|identity)$/.test(keys[0]) || keys.length && /\b(?:setting|set to|set at|theme|time ?zone|model|signature|default resume)\b/.test(text) ? steps([step('settings', { keys })]) : null;
+}
+const FIT_HOW = /\bhow (?:do|does|did) (?:you|it|inboxpilot) (?:decide|work out|calculate|compute|get|make|measure|judge)\b.*\b(?:fit|match)\b|\b(?:how|what|why|which|explain|criteria|meaning|tell me)\b.*\b(?:fit(?:ness)?|match)(?:ing)?(?: |-)?(?:scores?|percent(?:age)?|number|points?|ratings?)\b|\b(?:fit|match)(?:ing)? scores?\b.*\b(?:work|works|calculated|computed|mean|means|made|decided|come from|criteria|worked out)\b|\bwhy (?:is|does|did|was) .*\b(?:fit|score|scored|match)\b/;
+const ATS = /\bats\b|\bapplicant tracking\b|\bresume (?:score|check(?:er)?|parser)\b|\b(?:score|check|rate|test|grade|analy[sz]e) (?:of )?(?:my |the |this )?(?:\w+ ){0,3}(?:resume|cv)\b/;
+function scoresPart(text, ctx) {
+  if (ATS.test(text) && !/^(?:open|go to|take me)\b/.test(text) && !/\b(?:send|apply|attach|use|jobs?|letters?|drafts?|mention|projects?)\b/.test(text)) {
+    const words = text.split(/[^a-z0-9+#]+/), named = (ctx.resumes || []).filter(file => file.name.toLowerCase().replace(/\.\w+$/, '').split(/[^a-z0-9+#]+/).filter(word => word.length > 1 && !/^(?:resume|cv)$/.test(word)).some(word => words.includes(word)));
+    return steps([step('ats_score', named.length === 1 ? { resume: named[0].id } : {})]);
+  }
+  if (FIT_HOW.test(text) && !/\b(?:minimum|lowest|filter|hidden|left out)\b/.test(text)) { const named = reading(text, ctx).companies; return steps([step('fit_score', named.length ? { company: named[0] } : {})]); }
+  return null;
+}
 
 // ---------- One part of a command ----------
 // The verb a part opens with names nothing: "fire off", "hunt for".
@@ -409,17 +459,19 @@ function part(text, ctx, memory, original) {
 // ---------- Your answer to a list that waits for it ----------
 function replyToList(text, ctx, original) {
   // "Add them" for a list that sends, or "send them" for one that goes on the calendar, is no clear yes.
-  const { what, items, last } = ctx.pending, pattern = what === 'send' ? CLEAR_SEND : CLEAR_ADD;
+  const { what, items, last } = ctx.pending, pattern = { send: CLEAR_SEND, calendar: CLEAR_ADD, settings: CLEAR_CHANGE }[what];
   let plain = text.replace(/[.!]+$/, '').trim().replace(/^i (?:really )?(?:don't|do not) (?:want|wish|need) (?:you )?to (?=(?:send|include|add) (?!(?:it|them|this|these|those|that|any|anything|the list)\b))/, "don't ");
   // "I don't want anything on the list to be sent."
   if (/^(?:i )?(?:really )?don't want (?:any(?:thing)?|any of (?:it|them|these|those|the applications)|a single one|them|these|this|it)\b.{0,24}\b(?:to be sent|sent|to go(?: out)?)(?: (?:out|now|at all|today))*$/.test(plain)) return { kind: 'decline' };
   // "I'm not interested in the Contoso one" takes it out; "in that" for a list of several is asked about.
   plain = plain.replace(/^(?:say no[,.]? )?(?:i(?:'m| am) )?(?:not|no longer) (?:interested in|applying (?:to|for|at)|going (?:for|to apply (?:to|for|at)))\b/, "don't send");
   if (/\b(?:changed my mind|change of (?:heart|mind)|second thoughts|don't want to (?:go through|do this|(?:send|apply)(?: (?:it|them|this|these|those|that|any|anything|any of (?:it|them)|the list))?(?= ?(?:$|[,.!]|any ?more|now|today|right now|after all))))\b/.test(plain) || /\bdon't want to (?:send|apply)$/.test(plain) || /^(?:forget|drop|cancel|discard|scrap) (?:about )?(?:the|this|that) (?:whole |entire )?list\b/.test(plain) || NO.test(plain) || STOP.test(plain) || /^(?:cancel|delete|remove|drop|scrap|discard|clear|empty|dismiss|stop|throw away) (?:all|everything|every one|the (?:whole|entire|full) list|the list|the applications (?:on|from|in) (?:the|this|that) list|them all|all of (?:it|them))\b(?!.*\b(?:but|except|without|apart|other than|to|for|from (?!the|this|that))\b)[^.]{0,90}$/.test(plain)) return { kind: 'decline' };
-  if ((what === 'send' ? CLEAR_ADD : CLEAR_SEND).test(plain) && !(what === 'send' ? CLEAR_SEND : CLEAR_ADD).test(plain)) return { kind: 'again', why: what === 'send' ? 'This list is for sending.' : 'This list is for your calendar.' };
+  if ([CLEAR_SEND, CLEAR_ADD, CLEAR_CHANGE].some(other => other !== pattern && other.test(plain)) && !pattern.test(plain)) return { kind: 'again', why: { send: 'This list is for sending.', calendar: 'This list is for your calendar.', settings: 'This list is for your settings.' }[what] };
+  // Nothing leaves your PC when a setting changes, so a plain yes to the list you see is enough.
+  if (what === 'settings' && last && BARE_YES.test(plain) && !/\b(?:send|add)\b/.test(plain)) return { kind: 'confirm' };
   const yes = plain.match(pattern);
   if (yes) {
-    const counted = yes[1] ? numberOf(yes[1]) : /\bboth\b/.test(plain) ? 2 : items.length, single = /(?: |^)(?:it|this|that|this one|that one)(?: |$)/.test(plain.replace(/^.*\b(?:send|add|put)\b/, ''));
+    const counted = yes[1] ? numberOf(yes[1]) : /\bboth\b/.test(plain) ? 2 : items.length, single = /(?: |^)(?:it|this|that|this one|that one)(?: |$)/.test(plain.replace(/^.*\b(?:send|add|put|change|save|apply|set|update|make)\b/, ''));
     // Only the list InboxPilot showed last can be confirmed, whole, by words that say so.
     if (!last) return { kind: 'again', why: 'Here is the list once more.' };
     if (counted !== items.length || (single && items.length > 1)) return { kind: 'again', why: `The list has ${items.length} ${items.length === 1 ? 'item' : 'items'}.` };
@@ -454,8 +506,18 @@ function replyToList(text, ctx, original) {
 // Returns one of: { kind: 'steps', steps }, 'question' (text, options), 'refused' (text, page), 'say' (text), 'confirm',
 // 'narrow' (keep), 'decline', 'again', 'undo', or { kind: 'unknown' } for the model to read.
 export function understand(said, ctx) {
-  const original = String(said || '').trim(), { text } = tidy(original); let bare = text.replace(/[?.!]+$/, '').trim();
+  let original = String(said || '').trim(); const one = BLOCK_ONE.map(words => original.match(words)?.[1]).find(Boolean); if (one) original = `Never apply to ${one}`;
+  const { text } = tidy(original); let bare = text.replace(/[?.!]+$/, '').trim();
   if (!bare) return asks('What should InboxPilot do?', [], { about: 'empty' });
+  // A setting is changed whatever list waits; stopping and pausing come first, always.
+  const aside = STOP.test(bare) && !NEVER_THERE.test(bare) || PAUSE.test(bare) && !NOT_TO_ONE.test(bare) && !/\bnotifications?\b/.test(bare) || ctx.nested ? null : settingsIn(bare, original, ctx);
+  if (aside?.kind) return aside;
+  if (aside) {
+    const next = understand(aside.rest, { ...ctx, nested: true, pending: null }), change = aside.changes.length ? [step('change_setting', { changes: aside.changes })] : [];
+    if (next.kind === 'steps') return steps([...change, ...next.steps]);
+    if (next.kind === 'unknown' || !change.length) return next;
+    return { ...next, text: `${next.text} The setting was not changed yet.` };
+  }
   if (ctx.pending) {
     const reply = replyToList(bare, ctx, original); if (reply) return reply;
     // "Just Contoso and Tailspin": names of the list and nothing else.
@@ -476,6 +538,8 @@ export function understand(said, ctx) {
     if (hit.length === 1 && hit[0].say !== original) return understand(hit[0].say, { ...ctx, asked: null, spoken: false });
     if (/^(?:yes|yeah|yep|ok|okay|sure|please do|do it|go ahead)$/.test(bare) && ctx.asked.options.length === 1) return understand(ctx.asked.options[0].say, { ...ctx, asked: null, spoken: false });
   }
+  const scores = scoresPart(bare, ctx); if (scores) return scores;
+  const asked = settingsQuestion(bare, ctx); if (asked) return asked;
   if (BARE_YES.test(bare) || NO.test(bare)) return /^(?:n|don't|cancel|stop|forget|leave|abort|not)/.test(bare) ? say('Nothing is waiting for your answer, and nothing was sent.') : asks('Nothing is waiting for a yes. What should InboxPilot do?', [], { about: 'empty' });
   if (UNDO.test(bare)) return { kind: 'undo' };
   if (HELP.test(bare)) return say(HELP_TEXT);
@@ -535,7 +599,7 @@ function finish(plan, { noSend, text, ctx }) {
 const LOOKS = Object.entries(ACTIONS).filter(([, action]) => action.kind === 'look').map(([name]) => name);
 export const PLAN_PROMPT = `You turn one command or question of a job seeker into actions for their email assistant. The words may be spoken, so ignore filler words and small mistakes. Choose only from these actions, in the order they should happen:
 ${Object.entries(ACTIONS).map(([name, { about }]) => `- ${name}: ${about}`).join('\n')}
-- not_possible: anything else: changing settings, accounts, limits or passwords, deleting, messages to other people, filling forms, things outside email and job applications
+- not_possible: anything else: connecting accounts, passwords or keys, deleting, messages to other people, filling forms, things outside email and job applications
 - unclear: the words do not say what to do
 Rules:
 - A question or a wish to see something is one look action, never an action that changes or sends.
@@ -548,19 +612,36 @@ Examples:
 "anything interesting for me lately" -> openings
 "has anybody answered me" -> replies
 "grab whatever landed in my inbox" -> scan
+"look further back in my mail when you start, three weeks" -> change_setting
 "play some music" -> not_possible
 "do the thing" -> unclear
 Return JSON with actions.`;
 const PLAN_SCHEMA = { type: 'object', properties: { actions: { type: 'array', items: { type: 'string', enum: [...Object.keys(ACTIONS), 'not_possible', 'unclear'] }, minItems: 1, maxItems: 4 } }, required: ['actions'], additionalProperties: false };
+// Which setting your words mean, when they do not name it. The new value is read by code; you see the change before it is made.
+export const SETTING_PROMPT = `One sentence asks an app to change a setting. Choose the setting it means, or none. The settings:
+${SETTINGS.map(({ key, label }) => `- ${key}: ${label}`).join('\n')}
+- none: no setting of this list
+Return JSON with setting.`;
+const SETTING_SCHEMA = { type: 'object', properties: { setting: { type: 'string', enum: [...SETTINGS.map(({ key }) => key), 'none'] } }, required: ['setting'], additionalProperties: false };
+async function pickSetting(provider, model, text) {
+  const result = await provider.generate({ model, schema: SETTING_SCHEMA, numCtx: 8192, numPredict: 40, timeoutMs: 30_000, messages: [{ role: 'system', content: SETTING_PROMPT }, { role: 'user', content: JSON.stringify({ command: String(text).slice(0, 500) }) }] });
+  try { const { setting } = JSON.parse(result.text); return SETTINGS.some(({ key }) => key === setting) ? setting : ''; } catch { return ''; }
+}
 export async function pickActions(provider, model, text) {
+  const picked = await pickPlan(provider, model, text);
+  if (!picked.includes('change_setting')) return picked;
+  const key = await pickSetting(provider, model, text); return picked.map(name => name === 'change_setting' && key ? `change_setting:${key}` : name);
+}
+async function pickPlan(provider, model, text) {
   const result = await provider.generate({ model, schema: PLAN_SCHEMA, numCtx: 8192, numPredict: 80, timeoutMs: 30_000, messages: [{ role: 'system', content: PLAN_PROMPT }, { role: 'user', content: JSON.stringify({ command: String(text).slice(0, 500) }) }] });
   try { const { actions } = JSON.parse(result.text); return Array.isArray(actions) ? [...new Set(actions)].filter(name => Object.hasOwn(ACTIONS, name) || ['not_possible', 'unclear'].includes(name)).slice(0, 4) : []; } catch { return []; }
 }
 
 // What the model picked, as steps: code reads the targets again from your words, with the same questions as above.
-export function fromModel(actions, said, ctx) {
+export function fromModel(picked, said, ctx) {
+  const actions = picked.map(name => name.split(':')[0]), wanted = picked.map(name => name.split(':')[1]).find(Boolean);
   const original = String(said || '').trim(), { text } = tidy(original), bare = text.replace(/[?.!]+$/, '').trim(), asking = ASKING.test(bare);
-  const lookup = (names = LOOKS) => { const action = actions.find(name => names.includes(name)); return action ? steps([step(action, ['applications', 'profile'].includes(action) ? {} : { question: original.slice(0, 500) })]) : null; };
+  const lookup = (names = LOOKS) => { const action = actions.find(name => names.includes(name)); return action ? steps([step(action, ['applications', 'profile', 'settings', 'fit_score', 'ats_score'].includes(action) ? action === 'settings' ? { keys: settingsAsked(bare, ctx) } : {} : { question: original.slice(0, 500) })]) : null; };
   const plainWordsOnly = !VERB_FIRST.test(bare), known = plainWordsOnly && reading(bare, ctx).companies.length > 0;
   // A few words without a verb ("Contoso interview") are searched for, as Ask always did.
   if (!actions.length) return asking || plainWordsOnly ? steps([step('email', { question: original.slice(0, 500) })]) : asks(NOT_SURE, [], { about: 'unclear' });
@@ -583,6 +664,12 @@ export function fromModel(actions, said, ctx) {
     else if (action === 'send_applications') { if (noSend) continue; found = SEND_WORD.test(bare) ? sendPart(bare, ctx, memory, original) : asks(`Shall InboxPilot prepare applications? You see the list before anything is sent.`, [{ label: 'Prepare them', say: 'Apply to the jobs that fit my profile' }], { about: 'target' }); }
     else if (action === 'change_letter') found = letterPart(bare, ctx, original);
     else if (action === 'choose_resume') found = resumePart(bare, ctx, original);
+    // The model names the setting, your words give the value, and you see the change before it is made.
+    else if (action === 'change_setting') {
+      // What Ask shows is not what may be sent, whichever of the two the model named.
+      const meant = wanted === 'minFit' && SHOWING.test(bare) && !/\b(?:auto\w*|send\w*)\b/.test(bare) ? 'askMinFit' : wanted, setting = meant && ctx.state ? readSettings(bare, original, ctx, { only: [meant] }) : null;
+      found = setting?.changes ? steps([step('change_setting', { changes: setting.changes, check: true })]) : setting?.ask ? asks(setting.ask.text, setting.ask.options, { about: 'setting' }) : setting?.say ? say(setting.say) : asks('Which setting should InboxPilot change, and to what? For example “set the initial lookback to 20 days”.', [], { about: 'setting' });
+    }
     else if (action === 'mark_reviewed') found = readPart(bare, ctx, original);
     else if (action === 'open_page') found = pagePart(bare) || asks('Which page should InboxPilot open?', [], { about: 'which' });
     else if (action === 'add_calendar') found = calendarPart(bare, ctx, original);

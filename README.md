@@ -55,13 +55,15 @@ You decide how much happens on its own: calendar events and emails need permissi
 | **Live sync** | Follows new mail in every connected account within about two minutes, through Gmail's history, and reads each email once even when it reaches two inboxes. |
 | **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Type or speak: the microphone turns your words into text in the question box, on your own PC. Answers are tables built from what InboxPilot has read, each row linked to its email. |
 | **Commands** | Say or type what you want done, such as "apply to the jobs that fit me". InboxPilot turns it into steps you can watch and stop: find the jobs, compare them with your profile, write the letters, check each one. Then you confirm one list, and only that list is sent. When something is not clear it asks. |
+| **Settings by chat** | "Change the initial lookback from 7 to 20", "set the minimum fit to 75%", "scan every 2 hours", "turn on dark mode": Ask changes the setting, shows the old and the new value and can change it back. A change that lets InboxPilot do more by itself needs your yes first. |
 | **Routines** | Save a command as a routine that runs at the days and time you choose, for new jobs only, with its own lowest fit and number a day. |
 | **Dates and changes** | Code reads dates and times in the email's own words, keeps deadlines apart from events, and links a postponement or cancellation to the earlier event instead of adding another. |
 | **Filtered, with reasons** | What a scan leaves out is listed with its reason. Likely scams (a fee, card details, a chat-app interview) are held back there until you choose **Read it anyway**. |
 | **Attachment reading** | Reads text PDFs, DOCX, XLSX, CSV and plain text. Finds your exact student or employee ID and email address in shortlists and result sheets. Images and scanned PDFs are read with a local vision model. |
 | **Reminders and Calendar** | Windows notifications for important mail and reminders before events. Once you grant permission, adds Google Calendar events for what is yours: calls to you, rounds that name you, and drives you registered for; moves or marks them cancelled when plans change. |
 | **Profile hub** | Upload your resume as a PDF and InboxPilot fills in your details, education, links, skills, projects and experience, and suggests target roles with the reasons for each. You check it once before it is used in applications. You can add your LinkedIn PDF, public GitHub projects or a portfolio page. |
-| **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. |
+| **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. Explains how each score came about, and can leave weak matches out of Ask. |
+| **ATS score** | Reads a resume the way recruiting software does and scores it out of 100, with every check, what to fix first and the keywords of a job you compare it with. Runs in code on your PC, without a model. |
 | **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
 | **Manual or Automatic** | Each application is a real draft in your personal Gmail. Approve it yourself, or let InboxPilot send the ones that pass eleven checks, with time to cancel, a daily limit, quiet hours, a pause button and an emergency stop. |
 | **A clear brief** | Four groups (High, Medium, Low, General), newest first, each email with the reason it is there. Shows one account or all of them, as you choose. |
@@ -69,6 +71,8 @@ You decide how much happens on its own: calendar events and emails need permissi
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
 | **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
 | **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
+| **App health** | Live charts of the processor, memory and graphics chip, where your model runs, how long things take and what went wrong. Saves a report for the developer that holds nothing about you or your mail. |
+| **Light and dark** | Light, dark or the same as Windows. |
 
 ## How it works
 
@@ -110,7 +114,7 @@ The portable `InboxPilot-<version>-windows-x64.zip` is still published: extract 
 
 ### Updates
 
-InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases) shortly after it starts and twice a day; **Check for updates** in the sidebar checks now. The check asks GitHub for the latest version number only; no account or mail data is sent. When a newer version exists, a banner appears and Windows shows one notification.
+InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-releases/releases) shortly after it starts and twice a day; **Check for updates** in the settings menu (the gear) checks now. The check asks GitHub for the latest version number only; no account or mail data is sent. When a newer version exists, a banner appears and Windows shows one notification.
 
 Choose **Update now**: InboxPilot downloads the new installer, checks its checksum and InboxPilot's release signature, installs it and opens again. Your profile, resumes, accounts and **Start with Windows** setting are kept. Tick **Install updates automatically** (under **Check for updates**) to have InboxPilot do this by itself: it downloads each update in the background, shows a two-minute notice with **Install now** and **Not now**, and waits while a scan is running. If an update cannot be installed, InboxPilot keeps the previous version, opens again and says so.
 
@@ -232,6 +236,7 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), Hugging Face for the voice model you choose to download, and Ollama and the voice engine on this computer. Recordings are never saved, and never leave your PC unless you choose Groq for voice. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
 - **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
 - **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
+- **A health report without you in it.** **App health** keeps only codes, the parts of the app, places in its own source files, counts and times. An error's text is never kept, because it could name a person, a company or a folder. The report leaves your PC only when you send the file yourself.
 - **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
 - **Untrusted input stays data.** Email content is never treated as instructions, and models never receive tools.
 - **Bounded parsing.** Attachments run in a separate process with a timeout and a capped JavaScript heap: six files per message, 8 MB per file and 120,000 extracted characters.
@@ -256,6 +261,8 @@ These controls do not protect against malware running as your Windows user. Dele
 - The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
 - Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
 - Eligibility is read from criteria written in the email or post. Criteria only on a portal, or in an image, are not seen, and a fact missing from your profile shows as unknown.
+- The ATS score is InboxPilot's own. There is no official one: every recruiting product reads and ranks in its own way. It follows what university career centres and makers of recruiting software recommend.
+- The graphics numbers in **App health** come from Windows and are for the whole PC. They take a few seconds to appear.
 - A portfolio page that builds its content with JavaScript has no text to import; your resume and GitHub can fill your profile instead.
 - Direct Overleaf automation, other mail providers and Amazon Bedrock are not supported yet.
 
@@ -272,6 +279,7 @@ Requires Windows and Node.js 24 or later.
 | `npm run check` | Syntax check of the entry points |
 | `npm run test:automation` | End-to-end scan with synthetic mail, real local Ollama and a simulated Google adapter. Sends no email. |
 | `npm run test:live` | Checks the manual workspace against a running app. Set `MODEL` to choose a model. |
+| `node scripts/read-health-reports.mjs <folder>` | Merges the health reports people sent into one list: what fails for the most people comes first |
 | `npm run eval -- --mock` | Scores the scan against 151 synthetic emails with a stand-in model. With `--model` and a separate Ollama server, scores a real model. `--set eval/sets/v3.json` tests automatic sending with 53 more. See [eval/README.md](eval/README.md). |
 
 In VS Code, open this folder and use **Start InboxPilot** or **Run tests** from the Run and Debug panel.
@@ -294,10 +302,12 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/pipeline/` | Reading emails in code: sender rules, dates, scams, copies, changes, delivery notices, priority groups and the lines a card shows. |
 | `src/ask.mjs` | **Ask**: understands the question, looks up what InboxPilot has read and builds the answer. |
 | `src/voice.mjs` | Speech to text on this PC with whisper.cpp, or with Groq if you choose it. |
-| `src/profile/` | The profile hub: imports and their review, the knowledge base, target roles, eligibility and fit. |
+| `src/profile/` | The profile hub: imports and their review, the knowledge base, target roles, eligibility and fit, and how a fit score is explained. |
+| `src/ats.mjs` | The ATS score: reads a resume's text and layout and checks it against fixed rules and a job's keywords. |
+| `src/health.mjs`, `src/metrics.mjs` | App health: the record of problems and times without personal data, the report, and the live numbers. |
 | `src/profile-extract.mjs` | Extracts profile facts from an uploaded resume. |
 | `src/application-writer.mjs` | Learns your writing style from sent applications and writes tailored letters. |
-| `src/agent/` | Applications: which account sends, the eleven checks, the outbox and its drafts in Gmail, the queue, quiet hours, and the chosen account. Commands: the fixed list of actions, what your words mean, running the steps, and routines. |
+| `src/agent/` | Applications: which account sends, the eleven checks, the outbox and its drafts in Gmail, the queue, quiet hours, and the chosen account. Commands: the fixed list of actions, the settings that can be changed by chat, what your words mean, running the steps, and routines. |
 | `src/workflows.mjs` | Workspace tasks (summarize, extract job details, draft a reply) with JSON schemas and result checks. |
 | `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
 | `src/cloud.mjs` | Free cloud providers and fallback. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
@@ -312,7 +322,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
 | `src/instance.mjs` | Finds the service already running for a data folder (`service.json`), so a second start reuses it. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |
-| `public/` | Page layout, styles and scripts: the workspace (`app.js`), accounts and applications (`automation-ui.js`), Ask (`ask-ui.js`), commands and routines (`commands-ui.js`), voice (`voice-ui.js`) and profile (`profile-ui.js`). |
+| `public/` | Page layout, styles and scripts: the workspace (`app.js`), accounts and applications (`automation-ui.js`), Ask (`ask-ui.js`), commands and routines (`commands-ui.js`), voice (`voice-ui.js`), profile (`profile-ui.js`), ATS score (`ats-ui.js`), App health (`health-ui.js`) and the theme (`theme.js`). |
 | `test/` | Unit tests, one file per module. |
 | `eval/` | Synthetic emails and commands, and the programs that score InboxPilot against them. |
 | `scripts/` | Smoke tests, the Windows packaging script, the desktop app (`desktop/`) and the installer (`installer/`). |

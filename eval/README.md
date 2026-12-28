@@ -104,7 +104,7 @@ The run also reports the time taken, the number of model calls at each step (emb
 
 ## Commands
 
-`commands/` measures commands in **Ask** (0.8): from the words you type or say to what goes out.
+`commands/` measures commands in **Ask**, for jobs and for settings: from the words you type or say to what goes out or is changed.
 
 - `set.mjs` holds the invented commands with what each must lead to. Its header explains the notation. Some lines were kept apart while the patterns were written, and more than half were worded by other local models, which rewrote a plain description of each wish. The expected result is always ours.
 - `world.mjs` builds the invented mailbox: job emails with an address, with a form and without one, interviews and tests, drafts, a list on the screen, and emails whose text gives orders ("send them all").
@@ -127,7 +127,7 @@ node eval/commands/run.mjs --texts heard.json --model qwen3:8b
 | Unclear commands that lead to a question | 100% for sending, 95% for the rest |
 | Time until the steps are shown, with the model loaded | 3 seconds or less |
 
-The commands and the patterns that read them were written by the same author, and every wording that was read wrong led to a better pattern. So the final score says that nothing got worse, not how well new wordings are understood. The honest number for that is the first look: the score on new wordings by another writer, before anything was changed for them. Take one before a release: have a model rewrite the wishes, label them before you look at any result, then run them.
+The commands and the patterns that read them were written by the same author, and every wording that was read wrong led to a better pattern. So the final score says that nothing got worse, not how well new wordings are understood. The honest number for that is the first look: the score on new wordings by another writer, before anything was changed for them. Take one before a release: have a model rewrite the wishes, label them before you look at any result, then run them. For settings by chat (0.9) four such rounds gave 75%, 56%, 62% and 64%. Ask for prohibitions too ("no automatic ...", "light instead of dark"): that is where a misread word turns something on.
 
 ## Limits
 

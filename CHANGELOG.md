@@ -4,6 +4,29 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
+Control the whole app from the chat, check your resume, and see how InboxPilot is doing.
+
+### Added
+
+- **Change settings in Ask.** Say "change the initial lookback from 7 to 20", "set the minimum fit for automatic sending to 75%", "scan every 2 hours", "add Docker to my skills" or "turn on dark mode". InboxPilot changes it at once, shows the old and the new value, and can change it back. A change that lets it send or do more by itself is shown first and needs your "yes, change it". Ask also tells you what a setting is now. The [0.9 report](docs/reports/inboxpilot-0.9-control-and-health-report.md) shows how well new wordings are understood.
+- **Lowest fit for Ask.** Under **Profile & resumes** you can leave weak matches out of Ask, for example every job below 75. The answer says how many did not pass, and one button shows them. Emails that name you, tests and interviews are always shown.
+- **How the fit score works.** The rules, with your own numbers in them, are under **Profile & resumes**. Ask "why did Contoso get that score?" to see how one job got its score.
+- **ATS score.** Upload a resume, or choose one of yours, and see it the way recruiting software does: a score out of 100, every check behind it, what to fix first, and the name, contact details, headings and skills that were read. Compare it with a job from your mail or one you paste. The file is read on your PC and is not kept.
+- **Light, dark or the same as Windows.** The title bar follows too.
+- **App health.** Live charts show how much of the processor, memory and graphics chip your PC uses and whether your model runs on the graphics chip. Below them you see what went wrong and how long things take. **Save health report** writes one ZIP to send to the developer. It says which part failed and why. It holds no name, address, email, company, resume, letter, question, password or key.
+- **Suggestions from your own questions.** A new chat offers what you ask most. Once you talk, they make room for the conversation.
+
+### Changed
+
+- **Hide history** in Ask puts your earlier chats away and gives the conversation the whole width.
+- **A settings menu behind the gear** holds the appearance, **Accounts & schedules**, **Email workspace**, **Model & setup**, **App health** and updates. The menu at the side keeps what you use every day.
+
+### Not possible by a command
+
+- Accounts, passwords, keys, approving a resume, switching off a check and deleting still stay in your hands.
+
 ## [0.8.1] - 2026-12-28
 
 ### Fixed

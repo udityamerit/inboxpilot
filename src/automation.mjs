@@ -16,11 +16,14 @@ import { ownResume, sortNotes, tidyMatches } from './pipeline/evidence.mjs';
 import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
 import { SCOPES } from './google.mjs';
 import { queueRevoke } from './background.mjs';
-import { note } from './activity.mjs';
-import { isCloudModel } from './cloud.mjs';
+import { listText, note, settingsChanges } from './activity.mjs';
+import { isCloudModel, parseCloudModel } from './cloud.mjs';
 import { jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
 import { ProfileService } from './profile/service.mjs';
-import { hubOf } from './profile/hub.mjs';
+import { hubOf, validateHubForm } from './profile/hub.mjs';
+import { explainFit } from './profile/explain.mjs';
+import { explainResume } from './ats.mjs';
+import { suggestionsFrom } from './ask.mjs';
 import { eligibilityCriteria, checkEligibility, preferenceConflict } from './profile/match.mjs';
 import { quietUntil } from './agent/hours.mjs';
 import { Commands, OPEN as OPEN_COMMANDS, commandsOf, followed } from './agent/commands.mjs';
@@ -148,6 +151,8 @@ export function validateSettings(input, previous) {
     if (!domains || domains.length>50 || domains.some(domain=>!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain)||/^(?:gmail|googlemail|yahoo|outlook|hotmail|live|icloud|proton(?:mail)?)\./.test(domain))) throw new AppError('SETTINGS','Enter job portal domains such as jobs.example.com, separated by commas. Personal mail services cannot be added.');
     settings.jobPortals=[...new Set(domains)];
   }
+  // How InboxPilot looks: light, dark, or the way Windows is set.
+  if ('theme' in input) { if (!['light','dark','system'].includes(input.theme)) throw new AppError('SETTINGS','Choose Light, Dark or Same as Windows.'); settings.theme=input.theme; }
   if ('scanMode' in input) { if (!['important','all'].includes(input.scanMode)) throw new AppError('SETTINGS','Choose Important or All emails.'); settings.scanMode=input.scanMode; }
   try { localClock(Date.now(),settings.timezone); } catch { throw new AppError('TIMEZONE','Enter a valid time zone, such as Asia/Calcutta.'); }
   for (const [key,min,max,label] of [['lookbackDays',1,90,'Initial lookback must be a whole number of days from 1 to 90.'],['reminderMinutes',0,1440,'Reminder time must be a whole number of minutes from 0 to 1440.']]) if (key in input) { if (!Number.isInteger(input[key]) || input[key]<min || input[key]>max) throw new AppError('SETTINGS',label); settings[key]=input[key]; }
@@ -469,7 +474,7 @@ function styleFor(state) {
 }
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); this.commands=new Commands(this); this.routines=new Routines({store,commands:this.commands,outbox:this.outbox,now,ready:state=>readyToSend(state,state.settings,'a routine may send for you')}); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({health:()=>this.health,store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({health:()=>this.health,store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); this.commands=new Commands(this); this.routines=new Routines({store,commands:this.commands,outbox:this.outbox,now,ready:state=>readyToSend(state,state.settings,'a routine may send for you')}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   // The brief: each email with its priority group, in the order it is shown.
@@ -479,6 +484,44 @@ export class Automation {
     const whole=this.store.read(),state=scoped(whole);
     return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.clientId||''})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:text.slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts,suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},running:this.running,progress:this.progress||null,requests:requestsOf(state),routines:this.routines.list(whole),overleaf:state.overleaf||null };
   }
+  // ---------- Settings ----------
+  // Settings and profile facts, from their pages and from a command: checked first, all of them, then stored together.
+  checkSettings(input,state=this.store.read()) {
+    if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!this.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
+    const settings=validateSettings(input,state.settings);
+    if(settings.resumeId&&!state.attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
+    if(anyAutomatic(settings)&&!anyAutomatic(state.settings))readyToSend(state,settings);
+    return settings;
+  }
+  storeSettings(state,settings) {
+    const changes=settingsChanges(state.settings,settings);state.settings=settings;
+    for(const draft of state.drafts)if(draft.status==='outbox'&&draft.mode!=='command'&&modeFor(settings,draft.source)!=='automatic')Object.assign(draft,{status:'review',sendAt:'',held:['You switched applications to Manual before it was sent.']});
+    if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);
+  }
+  async saveSettings(input) { const settings=this.checkSettings(input);await this.store.update(state=>this.storeSettings(state,settings));return {saved:true}; }
+  // What a command changes (agent/settings.mjs patchOf): { settings, hub, profile, after }.
+  async changeSettings({settings={},hub={},profile={},after=[]}) {
+    const state=this.store.read(),any=value=>Object.keys(value).length>0,next=any(settings)?this.checkSettings(settings,state):null;
+    if(any(hub))validateHubForm(hub,state.profile.hub);
+    for(const [key,max,label] of [['name',150,'name'],['email',254,'email'],['identity',100,'student or employee IDs'],['skills',2500,'skills'],['interests',2000,'target roles']])if(key in profile&&(typeof profile[key]!=='string'||profile[key].length>max))throw new AppError('PROFILE',`Your ${label} could not be saved because there is too much text. Shorten it and try again.`);
+    if('name' in profile&&!profile.name.trim())throw new AppError('PROFILE','Say your full name.');
+    if('email' in profile&&!address(profile.email))throw new AppError('PROFILE','Say a valid email address, such as name@example.com.');
+    if('persona' in profile&&!['student','employee','job-seeker'].includes(profile.persona))throw new AppError('PROFILE','Say whether you are a student, employee or job seeker.');
+    for(const run of after)await run(this);
+    if(next||any(hub)||any(profile))await this.store.update(data=>{
+      if(next)this.storeSettings(data,this.checkSettings(settings,data));
+      if(any(hub)||any(profile)){data.profile={...data.profile,...profile,...(any(hub)?{hub:validateHubForm(hub,data.profile.hub)}:{})};note(data,'profile','You changed your profile with a command.');}
+    });
+    return {saved:true};
+  }
+  // The installed model you mean, by its exact name or the start of it.
+  async modelNamed(said) {
+    const value=String(said||'').trim();if(!value||isCloudModel(value)||value===this.store.read().settings.model)return value;
+    let models=[];try{models=(await this.provider.inspect()).models.filter(model=>model.eligible).map(model=>model.name);}catch{models=[];}
+    const plain=name=>name.toLowerCase().replace(/[\s_-]+/g,''),wanted=plain(value),found=models.find(name=>plain(name)===wanted)||models.find(name=>plain(name)===`${wanted}:latest`),near=models.filter(name=>plain(name).startsWith(wanted));
+    if(found)return found;if(near.length===1)return near[0];
+    throw new AppError('MODEL_UNAVAILABLE',near.length?`Which one do you mean: ${near.slice(0,4).join(' or ')}?`:models.length?`${value} is not on this PC. You have ${listText(models.slice(0,6))}. Download another one under Model & setup.`:'InboxPilot found no model on this PC. Set one up under Model & setup.');
+  }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
     await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);dropAccountNotes(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
@@ -487,9 +530,9 @@ export class Automation {
   }
   start() { this.timer=setInterval(()=>this.beat(),30000); this.timer.unref(); this.beat(); this.sender=setInterval(()=>this.pulse(),5000); this.sender.unref(); this.requests.begin().catch(()=>{}); this.commands.begin().catch(()=>{}); }
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
-  beat() { if(!this.beating)this.beating=this.tick().catch(()=>{}).finally(()=>{this.beating=null;}); return this.beating; }
+  beat() { if(!this.beating)this.beating=this.tick().catch(error=>{this.health?.problem('scan','regular check',error);}).finally(()=>{this.beating=null;}); return this.beating; }
   // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
-  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.accountNotes();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(()=>{}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.accountNotes();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(error=>{this.health?.problem('sending','regular check',error);}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
   // An account that was connected again may have the permission an application was waiting for. The data is written only
   // when a line really comes off.
   async accountNotes() { if(this.store.peek(state=>state.drafts.some(draft=>withoutAccountNotes(draft,state.accounts))))await this.store.update(dropAccountNotes); }
@@ -548,6 +591,7 @@ export class Automation {
     await this.store.update(data=>{for(const item of work)if(done.has(item.accountId))for(const key of item.slots)data.slots[key]=true;const cutoff=new Date(this.now()-7*86400000).toISOString().slice(0,10);for(const key of Object.keys(data.slots))if(key.split('|')[1]<cutoff)delete data.slots[key];});
   }
   async accountError(accountId,error) {
+    this.health?.problem('scan','scan',error);
     await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+5*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
     await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.',accountId);
     // Without the personal account nothing can be sent, so Automatic waits for you too.
@@ -584,7 +628,7 @@ export class Automation {
   // Returns one result per account; an account that could not be reached carries `error` and the others go on.
   async scanAccounts(work) {
     if(this.running||this.modelBusy) throw new AppError('BUSY','Another model task is running. The scheduled scan will retry.',409);
-    this.running=true;this.scanning=work.map(item=>item.accountId);
+    this.running=true;this.scanning=work.map(item=>item.accountId);const began=Date.now();
     try {
       const state=this.store.read();setJobPortals(state.settings.jobPortals);
       if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile before scanning.');
@@ -613,13 +657,14 @@ export class Automation {
         }
         catch(error){if(item.queued&&error.code==='GOOGLE_API'){this.progress.done++;await dequeue(item.id);continue;}throw error;}
         try {
-          const shown=await this.processMessage(accountId,message,plan.drafting,PRIORITY[plan.reasons.get(item.id)]??PRIORITY.mail); plan.handled++;
+          const from=Date.now(),shown=await this.processMessage(accountId,message,plan.drafting,PRIORITY[plan.reasons.get(item.id)]??PRIORITY.mail); plan.handled++;this.health?.time('email',Date.now()-from);
           // A likely scam is held back under Filtered instead of the brief; it counts as read.
           await this.store.update(data=>{data.processed[key]=shown?new Date(this.now()).toISOString():{filtered:true,at:new Date(this.now()).toISOString()};});
         } catch(error) {
           // An offline service or an exhausted model quota affects every email: stop and retry later instead of marking each one failed.
           if(FATAL.includes(error.code))throw error;
           // One malformed email must not block the rest of the inbox. Preserve a visible review item.
+          this.health?.problem('scan','read an email',error);
           const note=error instanceof AppError?error.message:'Processing failed.';
           await this.store.update(data=>{data.processed[key]={error:true,at:new Date(this.now()).toISOString()};const id=hash(accountId+':'+message.id).slice(0,32);const existing=data.alerts.find(entry=>entry.id===id);if(existing){if(!existing.attachmentNotes.includes(note))existing.attachmentNotes.push(note);}else data.alerts.push({id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,category:'general',importance:'high',summary:'This email could not be fully processed. Review the original message.',matches:[],skills:[],resumeSuggestions:[],attachmentNotes:[note],links:[],read:false});});
         }
@@ -629,7 +674,7 @@ export class Automation {
       const letters=plans.reduce((sum,plan)=>sum+plan.drafting.length,0);
       if(letters) {
         this.progress={accountId:work.length===1?work[0].accountId:'all',phase:'drafting',done:0,total:letters};const written=[];
-        try{for(const plan of plans)for(const write of plan.drafting){this.halt();try{const draft=await write();if(draft){plan.drafted++;written.push(draft.id);}}catch(error){await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.',plan.accountId);}this.progress.done++;}
+        try{for(const plan of plans)for(const write of plan.drafting){this.halt();try{const from=Date.now(),draft=await write();if(draft){plan.drafted++;written.push(draft.id);this.health?.time('letter',Date.now()-from);}}catch(error){this.health?.problem('letters','write an application',error);await this.audit('draft-error',error instanceof AppError?error.message:'An application draft could not be prepared.',plan.accountId);}this.progress.done++;}
         // The time to cancel starts when every letter is written, with one notice for all of them.
         }finally{for(const id of written)await this.outbox.exclusive(id,()=>this.outbox.settle(id,{tell:false})).catch(()=>{});await this.outbox.announceAll(written);}
       }
@@ -642,6 +687,7 @@ export class Automation {
         await this.audit('scan',plan.live?`New mail: sorted ${plan.checked} and read ${plan.handled} in full.`:mode==='important'?`Sorted ${plan.checked} new messages and read ${plan.handled} important ones in full${more?'; another page is queued':''}.`:`Scanned ${plan.handled} new messages${more?'; another page is queued':''}.`,plan.accountId);
         results.push({accountId:plan.accountId,handled:plan.handled,more,mode,checked:plan.checked,skipped:plan.skipped,drafted:plan.drafted});
       }
+      this.health?.time('scan',Date.now()-began);
       return work.map(item=>results.find(result=>result.accountId===item.accountId)).filter(Boolean);
     } finally {this.running=false;this.scanning=null;this.progress=null;this.halted=false;}
   }
@@ -1150,12 +1196,16 @@ export class Automation {
       const command=result.commandId&&commandsOf(data).find(item=>item.id===result.commandId);if(command)command.conversationId=id;
       data.conversations=data.conversations.slice(-50);
     });
-    return {conversationId:id,answer:replies.at(-1),conversations:this.conversations(),commands:this.commands.list().commands,...(result.moved?{moved:true}:{})};
+    return {conversationId:id,answer:replies.at(-1),conversations:this.conversations(),suggestions:this.suggestions(),commands:this.commands.list().commands,...(result.moved?{moved:true}:{}),...(result.settings||result.commandId&&commandsOf(this.store.read()).find(item=>item.id===result.commandId)?.set?{settings:true}:{})};
   }
   conversations() { return pruneConversations(scoped(this.store.read()).conversations||[],this.now()).slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)); }
+  // What a new chat offers, from what you asked before.
+  suggestions() { return suggestionsFrom(this.conversations(),this.now()); }
+  explainFit(state,company) { return explainFit(state,company); }
+  explainResume(state,id) { return explainResume(state,id); }
   async deleteConversation(id) {
     await this.store.update(data=>{data.conversations=(data.conversations||[]).filter(item=>item.id!==id);});
-    return {conversations:this.conversations()};
+    return {conversations:this.conversations(),suggestions:this.suggestions()};
   }
   async remind() {
     const state=this.store.read();if(!state.settings.notifications)return;

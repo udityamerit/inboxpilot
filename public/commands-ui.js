@@ -29,8 +29,17 @@
     return list;
   }
   const OUTCOMES = { sent: () => 'Sent', going: item => item.sendAt ? `Goes out at ${clock(item.sendAt)}` : 'On its way', held: item => item.why || 'Waits for you', uncertain: item => item.why, gone: item => item.why || 'Removed', added: () => 'Added' };
+  // Settings as they are and as they would be, with what each change allows.
+  function changesOf(command) {
+    const wrap = node('div', undefined, 'ask-table-wrap'), table = node('table', undefined, 'ask-table command-list'), head = node('tr'), body = node('tbody');
+    for (const column of ['Setting', 'Now', 'New', 'What it allows']) head.append(node('th', column));
+    table.append(node('thead')); table.tHead.append(head);
+    for (const item of command.list) { const row = node('tr'); for (const cell of [item.title, item.from, item.to, item.why || '']) row.append(node('td', cell)); body.append(row); }
+    table.append(body); wrap.append(table); return wrap;
+  }
   // The list you confirm: company, role, address and resume, exactly as they would be sent.
   function listOf(command) {
+    if (command.what === 'settings') return changesOf(command);
     const calendar = command.what === 'calendar', open = command.status === 'confirm', wrap = node('div', undefined, 'ask-table-wrap'), table = node('table', undefined, 'ask-table command-list'), head = node('tr');
     for (const column of [...(calendar ? ['Event', 'When'] : ['Company', 'Role', 'Goes to', 'Resume']), open ? '' : 'Status']) head.append(node('th', column));
     table.append(node('thead')); table.tHead.append(head);
@@ -79,7 +88,9 @@
   }
   function buttonsOf(command) {
     const row = node('div', undefined, 'command-actions'), count = command.list.length, calendar = command.what === 'calendar';
-    if (command.status === 'confirm') {
+    if (command.status === 'confirm' && command.what === 'settings') {
+      row.append(button('Yes, change it', () => act('/api/commands/confirm', { id: command.id, seal: command.seal }, true), ''), button('Leave it as it is', () => act('/api/commands/decline', { id: command.id })));
+    } else if (command.status === 'confirm') {
       // The seal says which list you saw. When anything on it changed, the service shows it again instead of sending.
       row.append(button(calendar ? count === 1 ? 'Add it' : `Add all ${count}` : count === 1 ? 'Send it' : `Send all ${count}`, () => act('/api/commands/confirm', { id: command.id, seal: command.seal }, true), ''));
       row.append(button(calendar ? 'Don’t add' : 'Don’t send', () => act('/api/commands/decline', { id: command.id })));
@@ -96,16 +107,24 @@
     const wasOpen = card.querySelector('details')?.open; card.replaceChildren(); card.dataset.status = command.status; card.dataset.mark = JSON.stringify(command);
     const single = command.steps.length === 1 && !GOING.includes(command.status) && command.steps[0].state !== 'failed';
     if (!single) card.append(stepsOf(command));
-    if (command.status === 'confirm') card.append(node('p', command.what === 'calendar' ? 'Add these to your calendar? Say “yes, add them” or press the button.' : 'Send these from your personal Gmail? Read the list, then say “yes, send them” or press the button.', 'command-ask'));
+    if (command.status === 'confirm') card.append(node('p', command.what === 'settings' ? 'This lets InboxPilot do more by itself. Shall it change? Say “yes, change it” or press the button.' : command.what === 'calendar' ? 'Add these to your calendar? Say “yes, add them” or press the button.' : 'Send these from your personal Gmail? Read the list, then say “yes, send them” or press the button.', 'command-ask'));
     if (command.list.length && (command.status === 'confirm' || command.confirmed)) card.append(listOf(command));
     // The buttons belong to the list, so they stand right under it.
     const buttons = buttonsOf(command); if (buttons && command.status === 'confirm') card.append(buttons);
     if (command.waits?.length && ['confirm', 'sending', 'done'].includes(command.status)) card.append(notes('Not on the list; waits for you', command.waits, (entry, item) => { entry.append(node('strong', named(item)), document.createTextNode(`: ${item.why} `)); if (!item.gone) entry.append(button('Read', () => openApplication(item.id), 'text-button')); }));
     if (!GOING.includes(command.status) && command.status !== 'confirm' && command.report) card.append(node('p', command.report, 'command-report'));
+    if (command.set?.length) card.append(setOf(command.set));
     if (command.letter) card.append(letterOf(command.letter));
     const jobs = !ACTIVE.includes(command.status) && command.jobs.length ? jobsOf(command, !command.steps.some(step => step.label === 'Write the letters')) : null; if (jobs) card.append(jobs);
     if (buttons && command.status !== 'confirm') card.append(buttons);
     if (wasOpen && card.querySelector('details')) card.querySelector('details').open = true;
+  }
+  // What was changed, and a way to the page where it stands.
+  function setOf(set) {
+    const box = node('div', undefined, 'command-set'), pages = [...new Map(set.filter(item => item.page).map(item => [item.page, item.pageName])).entries()];
+    for (const item of set) { const line = node('p'); line.append(node('strong', item.label), node('span', item.from, 'was'), node('span', '→', 'arrow'), node('span', item.to, 'now')); line.querySelector('.arrow').setAttribute('aria-label', 'is now'); box.append(line); }
+    for (const [page, name] of pages) box.append(button(`Open ${name}`, async () => showPage(page), 'text-button'));
+    return box;
   }
   function letterOf(letter) {
     const box = node('div', undefined, 'ask-card'); box.append(node('h4', letter.subject), node('p', letter.body, 'letter-text'), button('Open it under Applications', () => openApplication(letter.id), 'text-button')); return box;
@@ -126,9 +145,11 @@
     for (const command of commands) if (before.has(command.id) && before.get(command.id) !== command.status) settled(command);
     renderRunning(); schedule();
   }
+  // Settings that a command changed show everywhere at once: in the forms, the theme, voice and the updates.
+  window.settingsChanged = async () => { await loadAutomation(true); window.refreshVoice?.(); window.refreshUpdates?.(); };
   function toQuestion(card) { const log = el('ask-log'), question = card.querySelector('.command-ask'); if (question) log.scrollTop += question.getBoundingClientRect().top - log.getBoundingClientRect().top - 8; }
   function settled(command) {
-    if (!ACTIVE.includes(command.status)) loadAutomation(false);
+    if (command.set?.length && !ACTIVE.includes(command.status)) window.settingsChanged(); else if (!ACTIVE.includes(command.status)) loadAutomation(false);
     if (el('ask-view').hidden && command.status === 'confirm') notify('Your list is ready. Open Ask to read and confirm it.');
     if (!GOING.includes(command.status)) say(command);
   }
@@ -137,7 +158,7 @@
   async function act(path, body, speak = false) {
     window.quiet?.();
     const result = await api(path, body); if (speak && result.text) notify(result.text);
-    take(result); await loadAutomation(false);
+    take(result); if (result.settings) await window.settingsChanged(); else await loadAutomation(false);
     // Undoing a change of account brings the other account's conversations back.
     if (result.moved) document.dispatchEvent(new Event('account-chosen'));
   }
@@ -177,6 +198,7 @@
     if (!aloud.has(command.id) || aloud.get(command.id) === command.status) return;
     aloud.set(command.id, command.status);
     if (command.status !== 'confirm') { window.readAloud?.(command.report); return; }
+    if (command.what === 'settings') { window.readAloud?.(`${command.list.map(item => `${item.title}: from ${item.from} to ${item.to}.`).join(' ')} To change it, say: yes, change it.`); return; }
     const items = command.list.map((item, index) => `${index + 1}: ${named(item)}.`).join(' ');
     window.readAloud?.(command.what === 'calendar' ? `${plural(command.list.length, 'event')} to add. ${items} To add them, say: yes, add them.` : `${plural(command.list.length, 'application is', 'applications are')} ready to send. ${items} The addresses and resumes are on the screen. To send them, say: yes, send them.`);
   }

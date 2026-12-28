@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Automation } from '../src/automation.mjs';
 import { MemoryStore } from '../src/store.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { CLOUD_PROVIDERS } from '../src/cloud.mjs';
@@ -8,7 +9,7 @@ import { listText, settingsChanges } from '../src/activity.mjs';
 function engine(state = {}) {
   const store = new MemoryStore();
   store.data = { ...store.data, ...state };
-  return { store, running: false, google: { revoke: async () => false }, cloud: { models: async () => [{ id: 'model-a' }], cache: new Map(), cooldown: new Map(), configured: () => [] } };
+  return { __proto__: Automation.prototype, store, running: false, google: { revoke: async () => false }, cloud: { models: async () => [{ id: 'model-a' }], cache: new Map(), cooldown: new Map(), configured: () => [] } };
 }
 const activity = engine => engine.store.read().audit.map(entry => [entry.type, entry.message]);
 

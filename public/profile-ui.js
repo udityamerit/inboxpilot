@@ -65,7 +65,8 @@
   window.fillProfileHub = () => {
     const hub = hubState()?.hub; if (!hub) return;
     const a = hub.academics, p = hub.preferences;
-    for (const [id, value] of [['hub-degree', a.degree], ['hub-branch', a.branch], ['hub-university', a.university], ['hub-graduation', a.graduationYear], ['hub-cgpa', a.cgpa], ['hub-scale', a.cgpaScale || '10'], ['hub-class10', a.class10], ['hub-class12', a.class12], ['hub-backlogs', a.backlogs], ['hub-phone', hub.phone], ['hub-link-github', hub.links.github], ['hub-link-linkedin', hub.links.linkedin], ['hub-link-portfolio', hub.links.portfolio], ['hub-link-leetcode', hub.links.leetcode], ['hub-roles', p.targetRoles.join(', ')], ['hub-domains', p.domains.join(', ')], ['hub-skip', p.skipCompanies.join(', ')], ['hub-never', hub.neverClaim.join(', ')], ['hub-minfit', String(p.minFit)]]) el(id).value = value || '';
+    for (const [id, value] of [['hub-degree', a.degree], ['hub-branch', a.branch], ['hub-university', a.university], ['hub-graduation', a.graduationYear], ['hub-cgpa', a.cgpa], ['hub-scale', a.cgpaScale || '10'], ['hub-class10', a.class10], ['hub-class12', a.class12], ['hub-backlogs', a.backlogs], ['hub-phone', hub.phone], ['hub-link-github', hub.links.github], ['hub-link-linkedin', hub.links.linkedin], ['hub-link-portfolio', hub.links.portfolio], ['hub-link-leetcode', hub.links.leetcode], ['hub-roles', p.targetRoles.join(', ')], ['hub-domains', p.domains.join(', ')], ['hub-skip', p.skipCompanies.join(', ')], ['hub-never', hub.neverClaim.join(', ')], ['hub-minfit', String(p.minFit)], ['hub-askfit', String(p.askMinFit || 75)]]) el(id).value = value || '';
+    el('hub-askfit-on').checked = p.askMinFit > 0; el('hub-askfit-row').hidden = !p.askMinFit;
     // Your resume's GitHub and portfolio links are ready to read, if you want more from them.
     const user = hub.links.github.match(/^https:\/\/(?:www\.)?github\.com\/([\w-]+)\/?$/i)?.[1] || '';
     if (user) el('hub-github').value = user;
@@ -76,9 +77,18 @@
       phone: el('hub-phone').value,
       links: { github: el('hub-link-github').value, linkedin: el('hub-link-linkedin').value, portfolio: el('hub-link-portfolio').value, leetcode: el('hub-link-leetcode').value },
       academics: { degree: el('hub-degree').value, branch: el('hub-branch').value, university: el('hub-university').value, graduationYear: el('hub-graduation').value.trim(), cgpaScale: el('hub-scale').value.trim() || '10', cgpa: el('hub-cgpa').value.trim(), class10: el('hub-class10').value.trim(), class12: el('hub-class12').value.trim(), backlogs: el('hub-backlogs').value.trim() },
-      preferences: { targetRoles: listText(el('hub-roles').value), jobTypes: [el('hub-type-internship').checked ? 'Internship' : '', el('hub-type-fulltime').checked ? 'Full-time' : ''].filter(Boolean), domains: listText(el('hub-domains').value), skipCompanies: listText(el('hub-skip').value), minFit: Number(el('hub-minfit').value) },
+      preferences: { targetRoles: listText(el('hub-roles').value), jobTypes: [el('hub-type-internship').checked ? 'Internship' : '', el('hub-type-fulltime').checked ? 'Full-time' : ''].filter(Boolean), domains: listText(el('hub-domains').value), skipCompanies: listText(el('hub-skip').value), minFit: Number(el('hub-minfit').value), askMinFit: el('hub-askfit-on').checked ? Number(el('hub-askfit').value) : 0 },
       neverClaim: listText(el('hub-never').value),
     });
+  el('hub-askfit-on').onchange = () => { el('hub-askfit-row').hidden = !el('hub-askfit-on').checked; };
+  // How the fit score works, with your own numbers in it.
+  el('fit-rules').addEventListener('toggle', async () => {
+    if (!el('fit-rules').open) return;
+    try {
+      const { rules } = await api('/api/profile/fit-rules', {});
+      el('fit-rules-list').replaceChildren(...rules.map(rule => { const card = document.createElement('article'), title = document.createElement('h3'), list = document.createElement('ul'); title.textContent = rule.title; list.append(...rule.lines.map(line => { const item = document.createElement('li'); item.textContent = line; return item; })); card.append(title, list); return card; }));
+    } catch (error) { notify(friendlyError(error), true); }
+  });
   el('hub-save').onclick = function () { perform(this, async () => { await saveHub(); notify('Education, links and preferences saved.'); }); };
 
   // ---------- Imports and the merge review ----------

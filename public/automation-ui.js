@@ -9,7 +9,7 @@ function downloadData(name,data,mime='text/plain') {
   const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const a=make('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function loadAutomation(fillForms=false) {
-  try {const requests=automationState?.requests;automationState=await api('/api/automation/state');renderAutomation();if(fillForms)fillAutomationForms();announceReady(requests);}
+  try {const requests=automationState?.requests;automationState=await api('/api/automation/state');renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);}
   catch(error){notify(friendlyError(error),true);}
 }
 function populateResumes(select,selectedId='') {
@@ -28,6 +28,7 @@ function renderAutomation() {
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used. Kept only on this PC. Up to 8 MB per file.`;
 }
+window.automationSettings=()=>automationState?.settings;
 const chosenEmail=()=>automationState.accounts.find(account=>account.id===automationState.settings.account)?.email||'';
 function renderScanStatus() {
   const s=automationState;

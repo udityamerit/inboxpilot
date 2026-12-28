@@ -10,19 +10,19 @@ const WORKER = fileURLToPath(new URL('./document-worker.mjs', import.meta.url));
 // Reads a document in the sandboxed reader. A scanned PDF has no text to read: unless `images` is false, its first
 // three pages are drawn as pictures in a second reader, the only one that may load the native canvas library, so a
 // vision model can read them.
-export async function readDocument(name, data, { images = true } = {}) {
-  const parsed = await runReader(name, data);
+export async function readDocument(name, data, { images = true, layout = false } = {}) {
+  const parsed = await runReader(name, data, { layout });
   if (parsed.scanned && images) parsed.images = (await runReader(name, data, { render: true })).images;
   return parsed;
 }
-function runReader(name, data, { render = false } = {}) {
+function runReader(name, data, { render = false, layout = false } = {}) {
   return new Promise((resolve, reject) => {
     const worker=spawnSandboxed(render?[WORKER,'--render']:[WORKER],{render});
     const timer = setTimeout(() => { worker.kill(); reject(new AppError('DOCUMENT_TIMEOUT', 'Document parsing exceeded its time limit. Use a smaller file.')); }, 20000);
     let output='';worker.stdout.on('data',chunk=>{output+=chunk;if(output.length>20*1024**2)worker.kill();});worker.stderr.resume();
     worker.once('error', () => { clearTimeout(timer); reject(new AppError('DOCUMENT_ERROR','The document could not be safely read.')); });
     worker.once('close', code => {clearTimeout(timer);try{const marker=output.lastIndexOf('\nOMDOC:');if(code!==0||marker<0)throw new Error();const value=JSON.parse(output.slice(marker+7));value.error?reject(new AppError('DOCUMENT_ERROR',value.error)):resolve(value);}catch{reject(new AppError('DOCUMENT_ERROR','This file could not be read. Try a smaller file, or export it as a PDF from Word or Google Docs.'));}});
-    worker.stdin.on('error',()=>{});worker.stdin.end(JSON.stringify({name,data}));
+    worker.stdin.on('error',()=>{});worker.stdin.end(JSON.stringify({name,data,layout}));
   });
 }
 // Version 2 keeps PDF and DOCX hyperlinks; older resumes are re-read once at startup.

@@ -12,7 +12,7 @@ export const requestsOf = state => state.requests || [];
 export class Requests {
   // write(alertId, recruiterEmail) writes one application and returns its draft. ready(state) throws what must be put right first.
   // may(state, request) is false while its email belongs to an account you have not chosen: it waits until you do.
-  constructor({ store, now = Date.now, write, ready = () => {}, may = () => true }) { Object.assign(this, { store, now, write, ready, may }); this.stopped = false; this.working = null; }
+  constructor({ store, now = Date.now, write, ready = () => {}, may = () => true, health = null }) { Object.assign(this, { store, now, write, ready, may, health }); this.stopped = false; this.working = null; }
 
   async add(alertId, recruiterEmail = '') {
     const state = this.store.read(), alert = state.alerts.find(item => item.id === alertId);
@@ -59,7 +59,7 @@ export class Requests {
       if (!next) return;
       let error = '';
       try { await this.write(next.alertId, next.recruiterEmail); }
-      catch (failure) { error = failure instanceof AppError ? failure.message : 'InboxPilot could not write this application. Try again.'; }
+      catch (failure) { this.health?.()?.problem('letters', 'write an application', failure); error = failure instanceof AppError ? failure.message : 'InboxPilot could not write this application. Try again.'; }
       await this.store.update(data => {
         if (error) Object.assign(requestsOf(data).find(item => item.id === next.id) || {}, { status: 'failed', error });
         else data.requests = requestsOf(data).filter(item => item.id !== next.id);

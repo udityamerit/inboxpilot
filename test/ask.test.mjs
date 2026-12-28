@@ -121,13 +121,13 @@ test('conversations are kept 30 days, can be deleted, and a failed model leaves 
 
 test('the server routes Ask and Filtered requests to the assistant', async t => {
   const session = new Session(), calls = [];
-  const automation = { running: false, stop: async () => {}, google: { close() {} }, conversations: () => (calls.push('list'), []), store: { read: () => ({ filtered: [] }) }, publicState: () => ({}) };
+  const automation = { running: false, stop: async () => {}, google: { close() {} }, conversations: () => (calls.push('list'), []), suggestions: () => [], store: { read: () => ({ filtered: [] }) }, publicState: () => ({}) };
   const provider = { inspect: async () => ({ state: 'ready', models: [] }), start: async () => ({}) };
   const server = createApp({ provider, session, automation }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`, headers = { 'Content-Type': 'application/json', 'X-App-Token': session.token };
   const list = await fetch(base + '/api/ask/list', { method: 'POST', headers, body: '{}' });
-  assert.equal(list.status, 200);assert.deepEqual(await list.json(), { conversations: [] });
+  assert.equal(list.status, 200);assert.deepEqual(await list.json(), { conversations: [], suggestions: [] });
   const filtered = await (await fetch(base + '/api/filtered/read', { method: 'POST', headers, body: JSON.stringify({ id: 'gone' }) })).json();
   assert.equal(filtered.error.code, 'FILTERED_MISSING', 'reaches the assistant instead of "page does not exist"');
   assert.equal((await fetch(base + '/ask-ui.js')).status, 200);

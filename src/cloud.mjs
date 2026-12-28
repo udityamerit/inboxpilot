@@ -257,7 +257,7 @@ export class CloudProvider {
 
 // Routes "cloud:*" models to hosted providers and everything else to local Ollama.
 export class ModelRouter {
-  constructor({ local, cloud }) { this.local = local; this.cloud = cloud; }
+  constructor({ local, cloud, timed = () => {} }) { this.local = local; this.cloud = cloud; this.timed = timed; }
   async inspect(preferred) {
     const [status, cloud] = await Promise.all([this.local.inspect(isCloudModel(preferred) ? undefined : preferred), this.cloud.catalog()]);
     return { ...status, cloud };
@@ -265,7 +265,10 @@ export class ModelRouter {
   start() { return this.local.start(); }
   download(...args) { return this.local.download(...args); }
   stopOwnedRuntime() { return this.local.stopOwnedRuntime?.(); }
-  generate(options) { return isCloudModel(options.model) ? this.cloud.generate(options) : this.local.generate(options); }
+  async generate(options) {
+    const from = Date.now(), result = await (isCloudModel(options.model) ? this.cloud.generate(options) : this.local.generate(options));
+    this.timed(Date.now() - from); return result;
+  }
   // The knowledge base always embeds on this computer, whichever model writes.
   embeddingModel() { return this.local.embeddingModel ? this.local.embeddingModel() : Promise.resolve(null); }
   embed(options) { return this.local.embed(options); }

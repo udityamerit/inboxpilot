@@ -1,17 +1,18 @@
 import { AppError } from './errors.mjs';
 import { importResume, latexResume } from './documents.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
-import { validateSettings } from './automation.mjs';
-import { anyAutomatic, modeFor, readyToSend } from './agent/policy.mjs';
 import { requestsOf } from './agent/requests.mjs';
 import { canDraft } from './agent/routing.mjs';
+import { scoped } from './agent/scope.mjs';
 import { setStartup } from './windows.mjs';
 import { randomUUID } from 'node:crypto';
 import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
-import { note, settingsChanges, listText } from './activity.mjs';
+import { note } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
 import { validClient } from './oauth-clients.mjs';
+import { ATS_PARTS, checkResume, jobsToCompare } from './ats.mjs';
+import { fitRules } from './profile/explain.mjs';
 import { validateHubForm, removeHubItem, skillNames } from './profile/hub.mjs';
 const cloudProvider=id=>typeof id==='string'&&Object.hasOwn(CLOUD_PROVIDERS,id)?CLOUD_PROVIDERS[id]:null;
 // Verified skills the job asks for come first: exact names, then near names ("LLM" and "LLMs"), then a shared word. Others keep their order.
@@ -28,6 +29,10 @@ function resumeFile(store,id){const file=store.read().attachments.find(item=>ite
 export async function automationApi(path,input,engine) {
   const store=engine.store;
   if(path==='/api/automation/state')return {...engine.publicState(),profileHub:engine.profiles?await engine.profiles.publicState():null};
+  // The ATS check: a resume you choose is read once and never kept.
+  if(path==='/api/ats/check')return checkResume(input,store.read());
+  if(path==='/api/ats/jobs')return {parts:ATS_PARTS,jobs:jobsToCompare(scoped(store.read()))};
+  if(path==='/api/profile/fit-rules')return {rules:fitRules(store.read().profile)};
   // The profile hub: imports, the merge review, the knowledge base and the structured fields.
   if(path==='/api/profile/import')return engine.profiles.importFile(input);
   if(path==='/api/profile/import/resume')return engine.profiles.importFile(resumeFile(store,input.id));
@@ -98,11 +103,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/accounts/choose')return engine.chooseAccount(input.account);
   if(path==='/api/settings') {
     delete input.account;
-    if(isCloudModel(input.model)){const chosen=parseCloudModel(input.model);if(!chosen)throw new AppError('SETTINGS','Choose a model from the list.');if(!engine.cloud?.configured().includes(chosen.provider))throw new AppError('CLOUD_KEY','Add your key for that online service in Model & setup first.');}
-    const settings=validateSettings(input,store.read().settings);
-    if(settings.resumeId&&!store.read().attachments.find(file=>file.id===settings.resumeId)?.approved)throw new AppError('RESUME_REQUIRED','That resume was removed or is not approved. Choose another resume and save again.');
-    if(anyAutomatic(settings)&&!anyAutomatic(store.read().settings))readyToSend(store.read(),settings);
-    await store.update(state=>{const changes=settingsChanges(state.settings,settings);state.settings=settings;for(const draft of state.drafts)if(draft.status==='outbox'&&draft.mode!=='command'&&modeFor(settings,draft.source)!=='automatic')Object.assign(draft,{status:'review',sendAt:'',held:['You switched applications to Manual before it was sent.']});if(changes.length)note(state,'settings',`Settings saved: ${listText(changes)}.`);});return {saved:true};
+    return engine.saveSettings(input);
   }
   if(path==='/api/startup'){const result=await setStartup(input.enabled===true);await store.update(state=>note(state,'settings',`Start with Windows turned ${input.enabled===true?'on':'off'}.`));return result;}
   if(path==='/api/scan')return engine.scan(input.accountId);
@@ -189,7 +190,7 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/routines/change')return routines.change({...input,id});
   if(path==='/api/routines/turn')return routines.turn(id,input.on===true);
   if(path==='/api/routines/remove')return routines.remove(id);
-  if(path==='/api/ask/list')return {conversations:engine.conversations()};
+  if(path==='/api/ask/list')return {conversations:engine.conversations(),suggestions:engine.suggestions()};
   if(path==='/api/ask/delete')return engine.deleteConversation(String(input.id||''));
   // Which earlier event a change email moves or cancels, when several could match: an event's id, or '' for none of them.
   if(path==='/api/alerts/link'){if(typeof input.target!=='string')throw new AppError('LINK_TARGET','Choose one of the listed events, or none.');return engine.chooseLink(input.id,input.target);}

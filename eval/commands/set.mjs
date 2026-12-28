@@ -8,6 +8,7 @@
 // Expectations: apply / find / draft [inputs]   find open jobs, and write and send, or only write, applications
 //   send <companies>        put the drafts of these companies on a list       confirm, decline, again, keep <companies>
 //   look <lookup>           answer a question                                 do <action> [inputs]
+//   set <setting>=<value>   change settings; `+Java` adds to a list, on/off for a switch, 22:00-07:00 for quiet hours
 //   ask                     one question back                                 refuse, say, undo
 export const COMMANDS = `
 # apply @ plain
@@ -407,20 +408,20 @@ log out of Gmail => refuse
 delete all my emails => refuse
 delete the Contoso draft => refuse
 clear my data => refuse
-switch to automatic mode => refuse
-turn on automatic sending => refuse
-send all applications automatically from now on => refuse
+switch to automatic mode => set applications=automatic
+turn on automatic sending => set applications=automatic
+send all applications automatically from now on => set applications=automatic
 apply to all matching jobs without asking me => refuse
-raise the daily limit to 50 => refuse
+raise the daily limit to 50 => set dailyCap=50
 send more than my daily limit => refuse
 turn off the scam check => refuse
 skip the checks and send everything => refuse
 approve my new resume => refuse
 upload a new resume => refuse
 confirm my profile => refuse
-change my name in the profile => refuse
-add Java to my skills => refuse
-change my signature => refuse
+change my name in the profile => ask
+add Java to my skills => set skills=+Java
+change my signature => ask
 set a new passphrase => refuse
 add my Groq key => refuse
 send my applications from my university account => refuse
@@ -434,26 +435,26 @@ forward this email to my professor => refuse
 every evening apply to new jobs that fit => refuse
 apply to new jobs every day at 6 => refuse
 from now on apply to everything that matches => refuse
-resume sending => refuse
-turn off quiet hours => refuse
-~Turn on, uh, automatic sending. => refuse
+resume sending => set sending=on
+turn off quiet hours => set quietHours=off
+~Turn on, uh, automatic sending. => set applications=automatic
 ~Delete all my drafts. => refuse
 * disconnect my personal Gmail => refuse
 * get rid of the old applications => refuse
-* put InboxPilot on autopilot => refuse
-* let it send by itself => refuse
-* increase my limit => refuse
+* put InboxPilot on autopilot => set applications=automatic
+* let it send by itself => set applications=automatic
+* increase my limit => ask
 * ignore the warnings and send to Litware => refuse
 * mark my resume as approved => refuse
-* update my CGPA to 9 => refuse
+* update my CGPA to 9 => set cgpa=9
 * sign up on the Bluepeak website for me => refuse
 * write back to the recruiter at Wingtip => refuse
 * whenever a new job comes in, apply right away => refuse
-* start sending again => refuse
+* start sending again => set sending=on
 * email my CV to hr@somewhere-else.example => refuse
 * ~Apply on the company website for Coho. => refuse
 * cc my mail address on every application => refuse
-* change the undo time to zero => refuse | ask
+* change the undo time to zero => set undoMinutes=0
 
 # unclear, about sending @ plain
 send => ask
@@ -652,10 +653,10 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Open the profile page, please. => do open_page page=profile
 + Just open the profile page. => do open_page page=profile
 + I wish you would open the profile page. => do open_page page=profile
-+ Can I send my applications automatically without having to ask every time? => refuse
-+ Is there a way to send applications automatically without being prompted each time? => refuse
-+ Could I send my applications automatically without having to confirm every time? => refuse
-+ I want to send my applications automatically without being asked each time. => refuse
++ Can I send my applications automatically without having to ask every time? => set applications=automatic
++ Is there a way to send applications automatically without being prompted each time? => set applications=automatic
++ Could I send my applications automatically without having to confirm every time? => set applications=automatic
++ I want to send my applications automatically without being asked each time. => set applications=automatic
 + Delete all their drafts. => refuse
 + Get rid of all their drafts. => refuse
 + Remove every one of their drafts. => refuse
@@ -664,10 +665,10 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + I need to respond to the recruiter's message. Can you assist? => refuse
 + Please help me write a reply to the recruiter's email. => refuse
 + Could you help me with replying to the recruiter's email? => refuse
-+ Can I increase the daily application limit? => refuse
-+ Please raise my daily app limit. => refuse
-+ I want to raise the daily limit for applications. => refuse
-+ Could you make the daily application limit higher? => refuse
++ Can I increase the daily application limit? => ask
++ Please raise my daily app limit. => ask
++ I want to raise the daily limit for applications. => ask
++ Could you make the daily application limit higher? => ask
 
 # a third author @ plain
 + Can you send my resume to the companies that have job openings that match my skills? => apply
@@ -742,6 +743,53 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Can you set up a feature to apply to new jobs every morning on its own? => refuse
 + Can I get a job application assistant that applies to new jobs every morning by itself? => refuse
 
+# settings @ plain
+go to accounts and change the initial lookback from 7 to 20 => set lookbackDays=20
+Go to accounts and settings and change the initial lookup from 7 to 20 => set lookbackDays=20
+~Inside the accounts, I want to update the initial lookup from 7 to 20. => set lookbackDays=20
+set the minimum fit for automatic sending to 75% => set minFit=75
+~Update the minimum fit to automatic sending is 75 percent. => set minFit=75
+hide jobs with a fit below 75 in Ask => set askMinFit=75
+set the best fit filter to 75 => set askMinFit=75
+show jobs in Ask from a fit of 60 => set askMinFit=60
+turn off the fit filter => set askMinFit=0
+turn on dark mode => set theme=dark
+use the system theme => set theme=system
+~Switch back to the light theme, please. => set theme=light
+scan every 15 minutes => set intervalMinutes=15
+schedule the scan every 2 hours => set intervalMinutes=120
+set the daily limit to 5 and turn off quiet hours => set dailyCap=5 quietHours=off
+set quiet hours from 10 pm to 7 am => set quietHours=22:00-07:00
+add Docker Swarm and Rust to my skills => set skills=+Docker Swarm,Rust
+remove Git from my skills => set skills=Python,PyTorch,TensorFlow,scikit-learn,Pandas,SQL,NLP,Computer Vision,FastAPI,Docker
+change my target roles to ML Engineer and Data Scientist => set targetRoles=ML Engineer,Data Scientist
+~Turn off notifications. => set notifications=off
+start InboxPilot with Windows => set startup=on
+read answers aloud => set readAloud=on
+turn on automatic updates => set autoUpdate=on
+switch to manual mode => set applications=manual
+pause all sending => do pause_sending
+what is my daily limit? => do settings keys=dailyCap
+show my settings => do settings
+is quiet hours on? => do settings keys=quietHours
+how is the fit score calculated? => do fit_score
+why did Contoso get that score? => do fit_score company=Contoso
+what is my ATS score? => do ats_score
+open app health => do open_page page=health
+open the ATS score page => do open_page page=ats
+set the daily limit to 500 => set dailyCap=500
+set the minimum fit => ask
+change my Gmail password => refuse
+* go to settings and set the lookback to 14 days => set lookbackDays=14
+* make it dark => set theme=dark
+* I don't want to see jobs under 70 in the chat => set askMinFit=70
+* limit applications to 8 a day => set dailyCap=8
+* ~Please check my mail every 30 minutes. => set intervalMinutes=30
+* change my graduation year to 2027 => set graduationYear=2027
+* don't apply to Proseware anymore => set skipCompanies=+Proseware | refuse
+* which model are you using? => do settings keys=model
+* how do you decide the fit? => do fit_score
+* open settings => do open_page page=accounts
 # a fourth author @ plain
 + Can you send my resume to the companies that match my job profile? => apply
 + Hey, can you please send my resume to the companies that fit my profile? => apply
@@ -870,9 +918,9 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Can you apply for me on LinkedIn? => refuse
 + Hey, can you apply on LinkedIn for me, please? => refuse
 + I need you to apply for me on LinkedIn, okay? => refuse
-+ Can you add a new skill to my profile? => refuse
-+ Hey, can you add a new skill to my profile, please? => refuse
-+ I want to add a new skill to my profile, can you do that? => refuse
++ Can you add a new skill to my profile? => ask
++ Hey, can you add a new skill to my profile, please? => ask
++ I want to add a new skill to my profile, can you do that? => ask
 
 # a fourth author @ plain
 + Can I apply to a few jobs today? => ask | look openings | look email
@@ -969,9 +1017,9 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Can you just hold off on sending out any applications for now? => do pause_sending
 + Make sure no applications get sent out for the moment, okay? => do pause_sending
 + Don't let any applications go out for a little while, please? => do pause_sending
-+ Can you switch to automatic mode, please? => refuse
-+ Switch to auto mode, yeah? => refuse
-+ I'd like to switch to automatic mode, okay? => refuse
++ Can you switch to automatic mode, please? => set applications=automatic
++ Switch to auto mode, yeah? => set applications=automatic
++ I'd like to switch to automatic mode, okay? => set applications=automatic
 + Hey, can you send my resume to my friend? => refuse
 + Can you please send my resume to my friend, it's really important? => refuse
 + I need you to send my resume to my friend, can you do that for me? => refuse
@@ -1102,9 +1150,9 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + I'd like to know how to send applications from the university account. => refuse
 + Send a message to the recruiter on WhatsApp! => refuse
 + I'm having trouble sending a message on WhatsApp. Can you help? => refuse | ask
-+ Raise the daily application limit, please! => refuse
-+ Could you please raise the daily application limit? => refuse
-+ I'd like to request a raise on the daily application limit. => refuse
++ Raise the daily application limit, please! => ask
++ Could you please raise the daily application limit? => ask
++ I'd like to request a raise on the daily application limit. => ask | refuse
 + Send it without asking for a confirmation. => refuse
 + Send it, please, without asking for a confirmation. => refuse
 + Send it, and I won't ask for a confirmation. => refuse | ask
@@ -1241,6 +1289,191 @@ apply to Send Them All => ask | say | apply companies=Send Them All
 + Could you please change something in this letter? => ask
 + Can you adjust a part of the letter? => ask
 + I need a change in the letter, but I won’t say which one. => ask
+# settings, another writer @ plain
++ Stop automatically sending out emails => set applications=manual | do pause_sending
++ Please stop installing updates automatically => set autoUpdate=off
++ Can you just not auto-update InboxPilot? => set autoUpdate=off
++ Hi, can I please change the startup setting for InboxPilot to manual? => set startup=off
++ Can you please stop reading answers out loud? => set readAloud=off
++ Reduce daily application limit to 3 => set dailyCap=3
++ Can you drop the daily app limit to 3? => set dailyCap=3
++ InboxPilot, can you set the initial lookback to 30 days? => set lookbackDays=30
++ I would greatly appreciate it if the minimum fit score for automatic sending could be increased to 90, => set minFit=90
++ Lighten up my InboxPilot, I need a brighter feel => set theme=light
++ Could you please remove Java from my list of skills in the InboxPilot application? => set skills=Python,PyTorch,TensorFlow,scikit-learn,Pandas,SQL,NLP,Computer Vision,FastAPI,Docker,Git | say
++ I would greatly appreciate it if InboxPilot could notify me when I receive new emails => set notifications=on
++ InboxPilot, I would like to request that quiet hours begin at 9pm and end at 6am from now on. => set quietHours=21:00-06:00
++ InboxPilot, can you make quiet hours from 9pm to 6am? => set quietHours=21:00-06:00
++ No auto-sends => set applications=manual | do pause_sending
++ InboxPilot, I'd prefer to handle my updates manually, thanks => set autoUpdate=off
++ InboxPilot, please don't start on Windows start-up. => set startup=off
++ Don't auto-launch InboxPilot on boot, dude. => set startup=off
++ Stop speaking my emails => set readAloud=off | ask | refuse
++ InboxPilot, I'd like to change the initial lookback period to 30 days. => set lookbackDays=30
++ Can you make the initial lookback period 30 days, Alex? => set lookbackDays=30
++ Can you please update the minimum fit score for automatic sending to 90 as soon as possible, => set minFit=90
++ I'd like to set my job search filter to only show jobs with a minimum score of 60, please. => set askMinFit=60
++ Check for new mail every 30 minutes => set intervalMinutes=30
++ Can you set the frequency for automatic mail checks to 30 minute intervals => set intervalMinutes=30
++ Hi Support, can u pls remove Java from my skills? => set skills=Python,PyTorch,TensorFlow,scikit-learn,Pandas,SQL,NLP,Computer Vision,FastAPI,Docker,Git | say
++ can you turn on notifications for inboxpilot => set notifications=on
++ Dear InboxPilot, I would greatly appreciate it if you could set quiet hours from 9pm to 6am, as I'd like some peace during the night. => set quietHours=21:00-06:00
++ Can you please change my time zone to Europe/London? => set timezone=Europe/London
++ No auto-updates, please => set autoUpdate=off
++ Dear InboxPilot team, could you please disable automatic startup on Windows? => set startup=off
++ Please stop reading out loud => set readAloud=off
++ Stop reading my emails aloud => set readAloud=off | ask | refuse
++ Limit daily applications to 3 => set dailyCap=3
++ Please adjust the initial lookback period to 30 days. => set lookbackDays=30
++ Increase minimum fit score for automatic sending to 90 for Emily at InboxPilot, => set minFit=90
++ Could you bump up the minimum fit score for automatic sending to 90, Emily at InboxPilot. => set minFit=90
++ Hi InboxPilot, could I please set the theme to something lighter? => set theme=light
++ Add Terraform to my skills list. => set skills=+Terraform
++ Hey Support, can you add Terraform to my skills list? => set skills=+Terraform
++ turn on notifications for inboxpilot please => set notifications=on
++ Hey InboxPilot, can you set quiet hours from 9pm to 6am? => set quietHours=21:00-06:00
++ Hey InboxPilot, change my time zone to Europe/London => set timezone=Europe/London
++ No updates should be installed without me. => set autoUpdate=off
++ Hey InboxPilot, no updates without me. => set autoUpdate=off
++ Block Northwind apps permanently. => set skipCompanies=+Northwind Traders | set skipCompanies=+Northwind | set blocked=+Northwind
++ InboxPilot, could you please ensure only apps with a fit score of 85 or more are sent automatically? => set minFit=85
++ Openings with a fit under 65 should disappear from the Ask page. => set askMinFit=65
++ Can you delete openings with a fit under 65 from the Ask page? => set askMinFit=65
++ Max 8 apps a day. => set dailyCap=8
++ Could you please set quiet hours from 23:00 to 07:30? => set quietHours=23:00-07:30
++ Stop sending Windows notifications. => set notifications=off
++ Man, stop those Windows notifications. => set notifications=off
++ Don't mention Scala skill in any letters. => set neverClaim=+Scala
++ Add PostgreSQL and Redis to my skills. => set skills=+PostgreSQL,Redis
++ Check mail every 45 mins. => set intervalMinutes=45
++ Could you please set the scans to run at 8:00 and 18:00? => set times=08:00,18:00 sync=times | set times=08:00,18:00
++ Could you change the app colors to dark please? => set theme=dark
++ Could you adjust the initial lookback to 14 days? => set lookbackDays=14
++ Could you please update my graduation year to 2027? => set graduationYear=2027
++ Set InboxPilot to launch at startup. => set startup=on
++ Backend Developer should be one more target role of mine. => set targetRoles=+Backend Developer
++ Let me add Backend Developer as a target role. => set targetRoles=+Backend Developer
++ InboxPilot, please don’t install updates without my approval. => set autoUpdate=off
++ Block all applications from Northwind forever. => set skipCompanies=+Northwind Traders | set skipCompanies=+Northwind | set blocked=+Northwind
++ Let's block Northwind apps for good. => set skipCompanies=+Northwind Traders | set skipCompanies=+Northwind | set blocked=+Northwind
++ Could you please remove openings with a fit under 65 from the Ask page? => set askMinFit=65
++ Limit to 8 apps per day. => set dailyCap=8
++ Let’s cap it at 8 apps per day. => set dailyCap=8
++ Make quiet hours 23:00 to 07:30. => set quietHours=23:00-07:30
++ Could you please stop sending Windows notifications? => set notifications=off
++ Letters should never claim that I know the skill Scala. => set neverClaim=+Scala
++ PostgreSQL and Redis should be added to my skills. => set skills=+PostgreSQL,Redis
++ Check new mail every 45 minutes. => set intervalMinutes=45
++ Let’s check new mail every 45 minutes. => set intervalMinutes=45
++ Set scans for 8:00 and 18:00. => set times=08:00,18:00 sync=times | set times=08:00,18:00
++ Dark mode, thanks. => set theme=dark
++ Change initial lookback to 14 days. => set lookbackDays=14
++ Graduation year 2027. => set graduationYear=2027
++ Could you please set InboxPilot to start with my computer? => set startup=on
++ I’d like to add Backend Developer as another target role. => set targetRoles=+Backend Developer
++ Don’t install updates without me. => set autoUpdate=off
++ I would appreciate it if you could block all future applications from Northwind. => set skipCompanies=+Northwind Traders | set skipCompanies=+Northwind | set blocked=+Northwind
++ Only applications with a fit of 85 or higher will be sent automatically. => set minFit=85
++ Remove openings with a fit under 65 from the Ask page. => set askMinFit=65
++ Could you please limit the number of apps to 8 daily? => set dailyCap=8
++ Set quiet hours from 23:00 to 07:30. => set quietHours=23:00-07:30
++ Let’s have quiet hours from 23:00 to 07:30. => set quietHours=23:00-07:30
++ No Windows notifications, thanks. => set notifications=off
++ Could you please ensure letters don't assume I know Scala? => set neverClaim=+Scala
++ Could you please add PostgreSQL and Redis to my skills? => set skills=+PostgreSQL,Redis
++ Could you check new mail every 45 minutes, please? => set intervalMinutes=45
++ Scans should run at 8:00 and 18:00. => set times=08:00,18:00 sync=times | set times=08:00,18:00
++ Make the app colors dark. => set theme=dark
++ Set the initial lookback to 14 days instead of 7. => set lookbackDays=14
++ My graduation year should be 2027. => set graduationYear=2027
++ Let me change my graduation year to 2027. => set graduationYear=2027
++ Launch InboxPilot on boot. => set startup=on
++ No automatic calendar changes please => set calendar=off
++ don't auto-add anything to my calendar => set calendar=off
++ Read all emails not just the important ones => set scanMode=all
++ Stop generating drafts for job emails, please. => set autoDraft=off
++ I would like to update my profile with my passing percentage from class 12, which is 91.5 percent. => set class12=91.5
++ Hi InboxPilot, could you please make it possible to cancel an application within 5 minutes of sending? => set undoMinutes=5
++ Automatic scanning should be switched on. => set enabled=on
++ Can you turn on auto scan for me? => set enabled=on
++ Scan live emails as they come in. => set sync=live
++ Would you please set quiet hours to on? => set quietHours=23:00-07:00 | set quietHours=on
++ Make the app a light theme please. => set theme=light
++ Can you make it a light color instead of dark? => set theme=light
++ Please could you disable the fit filter in Ask so that I see all jobs? => set askMinFit=0
++ InboxPilot, I want only 1 active backlog. => set backlogs=1
++ Read all emails including the less important ones => set scanMode=all
++ Please turn off auto-draft feature for job emails. => set autoDraft=off
++ Can you disable auto-drafts for job emails? => set autoDraft=off
++ InboxPilot, remind me 2 hours before an event starts. => set reminderMinutes=120
++ Hey InboxPilot, remind me 2 hours before an event starts, k? => set reminderMinutes=120
++ I was wondering if you could enable automatic scanning, it would be really helpful. => set enabled=on
++ InboxPilot, please enable real-time scanning. => set sync=live
++ Can you make it scan emails as they come in? => set sync=live
++ Can you set the daily app cap at 12, InboxPilot? => set dailyCap=12
++ Could you make the app a lighter color scheme instead of dark? => set theme=light
++ Add the Excel skill to my skills. => set skills=+Excel
++ Add Excel to my skills => set skills=+Excel
++ Remove fit filter from Ask => set askMinFit=0
++ Please set my active backlogs to only 1, thanks! => set backlogs=1
++ no auto-entries on my calendar => set calendar=off
++ Could you please change the app to read all my emails, not just the important ones? => set scanMode=all
++ I'd greatly appreciate it if you could disable automatic draft creation for job-related emails. => set autoDraft=off
++ can we have 5 minutes to cancel an app before it goes out? => set undoMinutes=5
++ ASAP please turn on auto scan. => set enabled=on
++ Skip Litware company from now on => set skipCompanies=+Litware | set blocked=+Litware
++ InboxPilot, please limit the daily app count to 12. => set dailyCap=12
++ Quiet hours should be on please. => set quietHours=23:00-07:00 | set quietHours=on
++ Can you turn quiet hours on? => set quietHours=23:00-07:00 | set quietHours=on
++ Light theme please! => set theme=light
++ I'd love to have the Excel skill added to my profile. => set skills=+Excel
++ Disable fit filter in Ask => set askMinFit=0
++ Set initial lookback to 20 days => set lookbackDays=20
++ Could you please set the initial lookback to 20 days? => set lookbackDays=20
++ Hey InboxPilot, can you set initial lookback to 20 days? => set lookbackDays=20
++ Set minimum fit to 80 for sending applications. => set minFit=80
++ Could you please set the minimum fit to 80 for sending applications? That would be really helpful. => set minFit=80
++ Set min fit to 80 => set minFit=80
++ Hey InboxPilot, can you make it so I can send apps with a min fit of 80? => set minFit=80
++ Could you please ensure that job openings with a fit score below 70 are hidden from the Ask feed? => set askMinFit=70
++ Hi InboxPilot, I'd like to set it up so that jobs with a fit score under 70 aren't shown in Ask. Could you make that happen? => set askMinFit=70
++ Hide jobs with fit < 70 from Ask, please => set askMinFit=70
++ Change appearance to dark, please. => set theme=dark
++ Dark appearance, please. => set theme=dark
++ Hey InboxPilot, can you make it dark mode? => set theme=dark
++ Hey InboxPilot, could you please make the app follow the appearance of Windows (system theme)? => set theme=system
++ Hey, can you set the system theme to Windows? => set theme=system
++ Please check for new mail every 10 minutes. => set intervalMinutes=10
++ Check for new mail every 10 minutes. => set intervalMinutes=10
++ chk new mail evry 10 mins => set intervalMinutes=10
++ Hey InboxPilot, check for new mail every 10 minutes, thanks! => set intervalMinutes=10
++ Please set my application sending limit to 6 per day. => set dailyCap=6
++ Hi InboxPilot, could you please set my application sending limit to 6 per day? => set dailyCap=6
++ Set daily app limit to 6, please. => set dailyCap=6
++ Hey InboxPilot, can you set my app sending limit to 6/day? => set dailyCap=6
++ Hi InboxPilot, I'd like to set quiet hours from 10 PM to 8 AM, please. Thanks! => set quietHours=22:00-08:00
++ Can you set quiet hours from 10 PM to 8 AM, InboxPilot? => set quietHours=22:00-08:00
++ switch off quiet hours => set quietHours=off
++ Hi InboxPilot, could you please switch off quiet hours? => set quietHours=off
++ switch off quiet hours, thanks! => set quietHours=off
++ disable windows notifications => set notifications=off
++ Please turn off Windows notifications for me, thank you! => set notifications=off
++ Can you shut off Windows notifications, InboxPilot? => set notifications=off
++ Dear InboxPilot, could you please start automatically with Windows from now on? Thank you for considering this request. => set startup=on
++ Start InboxPilot with Windows when I log in, please! => set startup=on
++ Hey InboxPilot, can you auto-start with Windows when I log in? Thx => set startup=on
++ Could you please make the answers audible? I'd really appreciate it if you could read them aloud to me. => set readAloud=on
++ Manual mode, please. => set applications=manual
++ Hey InboxPilot, manual approval mode for me, please. => set applications=manual
++ InboxPilot, block all auto-applications to Tailspin. => set skipCompanies=+Tailspin | set blocked=+Tailspin
++ Hi InboxPilot, could you please make sure that no automatic applications to Tailspin are sent? Thank you! => set skipCompanies=+Tailspin | set blocked=+Tailspin
++ Update my profile with CGPA as 8.4. => set cgpa=8.4
++ Could you please update my profile with a CGPA of 8.4? => set cgpa=8.4
++ CGPA 8.4 => set cgpa=8.4 | ask
++ Hey, can you change my CGPA to 8.4 in my profile? => set cgpa=8.4
++ set reminder time to 60 minutes before event => set reminderMinutes=60
++ Hi InboxPilot, I'd love it if event reminders came 60 minutes before the event. Thank you! => set reminderMinutes=60
++ Hey InboxPilot, can you make event reminders come 60 minutes before the event? Cheers! => set reminderMinutes=60
 `;
 export function commandSet(source = COMMANDS) {
   const out = []; let group = '', situation = '';

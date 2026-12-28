@@ -14,11 +14,12 @@ import { active, sameCompany } from '../pipeline/link.mjs';
 import { PRIORITY } from '../pipeline/model-queue.mjs';
 import { hubOf } from '../profile/hub.mjs';
 import { preferenceConflict, sameRole } from '../profile/match.mjs';
-import { PAGES, checkPlan, checkStep, jobKey, kindOf, lookupOf } from './actions.mjs';
+import { PAGES, asksFirst, checkPlan, checkStep, jobKey, kindOf, lookupOf } from './actions.mjs';
 import { applyLink, commandContext, findJobs } from './jobs.mjs';
 import { APPLIED_DAYS, SEND_GAP, named, sentToday } from './policy.mjs';
 import { listHash, sendingState } from './outbox.mjs';
 import { ALL, chosenAccount, scoped } from './scope.mjs';
+import { SETTINGS, checkChanges, patchOf, settingOf, showSetting, undoOf } from './settings.mjs';
 import { pickActions, readCommand } from './understand.mjs';
 
 export const MOST = 10;                       // applications in one command
@@ -40,17 +41,25 @@ const kept = items => {
 // The steps shown for a plan, each with the function that does it.
 const LABELS = {
   look: 'Look it up', scan: 'Read new mail', find: 'Find open jobs', compare: 'Compare them with your profile and resume', write: 'Write the letters',
-  check: 'Check each one', confirm: 'You confirm the list', send: 'Send them, each with its time to cancel', add: 'Add to your calendar', letter: 'Change the letter',
+  check: 'Check each one', confirm: 'You confirm the list', send: 'Send them, each with its time to cancel', add: 'Add to your calendar', letter: 'Change the letter', set: 'Change the settings',
 };
 const stage = (id, label = LABELS[id], data = {}) => ({ id, label, state: 'waiting', result: '', ...data });
-function stagesOf(plan) {
+// What a list of each kind is for, in words.
+const LISTS = {
+  send: { item: 'application', yes: 'To send them, say “yes, send them”', none: 'Nothing was sent. The drafts stay in your Gmail and under Applications.', closed: 'You did not confirm the list. Nothing was sent; the drafts wait under Applications.', lapsed: 'You did not confirm the list within a day. Nothing was sent; the drafts wait under Applications.' },
+  calendar: { item: 'event', yes: 'To add them, say “yes, add them”', none: 'Nothing was added to your calendar.', closed: 'You did not confirm the list. Nothing was added to your calendar.', lapsed: 'You did not confirm the list within a day. Nothing was added.' },
+  settings: { item: 'change', yes: 'To change it, say “yes, change it”', none: 'Nothing was changed.', closed: 'You did not confirm the change. Nothing was changed.', lapsed: 'You did not confirm the change within a day. Nothing was changed.' },
+};
+const listOf = command => LISTS[command?.what] || LISTS.send;
+function stagesOf(plan, first = () => false) {
   const out = [];
   for (const { action, args } of plan) {
-    if (lookupOf(action) || ['applications', 'profile'].includes(action)) out.push(stage('look', LABELS.look, { action, args }));
+    if (kindOf(action) === 'look') out.push(stage('look', LABELS.look, { action, args }));
     else if (action === 'find_jobs') out.push(stage('find', LABELS.find, { args }), stage('compare'));
     else if (action === 'write_drafts') out.push(stage('write'), ...(plan.some(item => item.action === 'send_applications') ? [] : [stage('check')]));
     else if (action === 'send_applications') out.push(stage('check', LABELS.check, args.drafts ? { args } : {}), stage('confirm', LABELS.confirm, { what: 'send' }), stage('send'));
     else if (action === 'add_calendar') out.push(stage('confirm', LABELS.confirm, { what: 'calendar', args }), stage('add'));
+    else if (action === 'change_setting') out.push(...(first({ action, args }) ? [stage('confirm', 'You confirm the change', { what: 'settings', args })] : []), stage('set', args.changes.length === 1 ? 'Change the setting' : LABELS.set, { args }));
     else if (action === 'change_letter') out.push(stage('letter', LABELS.letter, { args }));
     else if (action === 'scan') out.push(stage('scan'));
     else out.push(stage('do', { choose_account: 'Switch account', choose_resume: 'Attach the resume', mark_reviewed: 'Mark as reviewed', open_page: 'Open the page', pause_sending: 'Pause sending', cancel_application: 'Hold it back', stop_command: 'Stop' }[action], { action, args }));
@@ -107,10 +116,10 @@ export class Commands {
       case 'question': return { reply: { topic: 'question', text: found.text, options: found.options || [], ...(waiting && found.list ? { commandId: waiting.id } : {}) } };
       case 'refused': return { reply: { topic: 'refused', text: found.text, ...(found.page ? { page: found.page, pageName: PAGES[found.page] } : {}) } };
       case 'say': return { reply: { topic: 'said', text: found.text, ...(found.page ? { page: found.page, pageName: PAGES[found.page] } : {}) } };
-      case 'undo': { const { moved, ...reply } = await this.undoLast(conversationId, messages); return { ...(moved ? { moved } : {}), reply }; }
-      case 'again': return { reply: this.listReply(waiting, `${found.why ? `${found.why} ` : ''}To ${waiting.what === 'calendar' ? 'add them, say “yes, add them”' : 'send them, say “yes, send them”'} or press the button.`) };
-      case 'decline': await this.decline(waiting.id); return { reply: { topic: 'said', text: waiting.what === 'calendar' ? 'Nothing was added to your calendar.' : 'Nothing was sent. The drafts stay in your Gmail and under Applications.' } };
-      case 'narrow': { const left = await this.narrow(waiting.id, found.keep); return { reply: this.listReply(left, `${plural(left.list.length, 'item')} on the list now. To ${left.what === 'calendar' ? 'add them, say “yes, add them”' : 'send them, say “yes, send them”'} or press the button.`) }; }
+      case 'undo': { const { moved, settings, ...reply } = await this.undoLast(conversationId, messages); return { ...(moved ? { moved } : {}), ...(settings ? { settings } : {}), reply }; }
+      case 'again': return { reply: this.listReply(waiting, `${found.why ? `${found.why} ` : ''}${listOf(waiting).yes} or press the button.`) };
+      case 'decline': await this.decline(waiting.id); return { reply: { topic: 'said', text: listOf(waiting).none } };
+      case 'narrow': { const left = await this.narrow(waiting.id, found.keep); return { reply: this.listReply(left, `${plural(left.list.length, 'item')} on the list now. ${listOf(left).yes} or press the button.`) }; }
       case 'confirm':
         // The list on your screen must be the one that stands here.
         if (seen && seen !== waiting.seal) return { reply: this.listReply(waiting, 'The list changed. Read it again, then confirm it.') };
@@ -129,17 +138,25 @@ export class Commands {
       else steps = [];
       if (!steps.length) { const id = await this.record({ text, spoken, conversationId: '', account, plan: [], steps: [{ ...stage('do', 'Switch account'), state: 'done', result: prefix }], status: 'done', undo, report: prefix }); return { moved: true, commandId: id, reply: { topic: 'command', commandId: id, text: prefix } }; }
     }
-    let plan; try { plan = checkPlan(steps, this.store.read()); } catch (error) { return { moved: !!change, reply: { topic: 'said', text: `${prefix} ${words(error)}`.trim() } }; }
+    let plan; try { await this.settle(steps); plan = checkPlan(steps, this.store.read(), this.controls); } catch (error) { return { moved: !!change, reply: { topic: 'said', text: `${prefix} ${words(error)}`.trim() } }; }
     // Questions are answered in the conversation, as Ask always did.
     if (plan.every(item => kindOf(item.action) === 'look')) return { moved: !!change, looks: plan, by: found.by, previous: context.previous, prefix };
     if (plan.some(item => item.action === 'stop_command')) return { moved: !!change, reply: { topic: 'said', text: await this.stopAll() } };
+    // Nothing to change: said at once, without a command in your history.
+    const only = plan.length === 1 && plan[0].action === 'change_setting' ? checkChanges(plan[0].args.changes, this.store.read(), this.controls) : [];
+    if (only.length && only.every(change => change.same)) return { moved: !!change, reply: { topic: 'said', text: `${prefix} ${only.map(item => `${item.label} is ${item.to} already.`).join(' ')}`.trim(), ...(only[0].page ? { page: only[0].page, pageName: PAGES[only[0].page] } : {}) } };
     const missing = this.missing(this.store.read(), plan);
     if (missing) return { moved: !!change, reply: { topic: 'refused', text: `${prefix} ${missing.text}`.trim(), page: missing.page, pageName: PAGES[missing.page] } };
     // A short command is done before the answer appears; a long one goes on in the background.
-    const stages = stagesOf(plan), quick = !stages.some(item => SLOW.has(item.id));
+    const stages = stagesOf(plan, item => asksFirst(item, this.store.read(), this.controls)), quick = !stages.some(item => SLOW.has(item.id));
     const id = await this.record({ text, spoken, conversationId: change ? '' : conversationId, account: chosenAccount(this.store.read()), plan, steps: stages, status: quick ? 'working' : 'waiting', undo, what: stages.find(item => item.what)?.what || '' });
     if (quick) await this.run(id); else this.pump();
     return { moved: !!change, commandId: id, reply: { topic: 'command', commandId: id, text: this.get(id)?.report || '' } };
+  }
+  get controls() { return this.engine.controls || {}; }
+  // A model is one that is on this PC, by the name Ollama gives it: "qwen 3" is asked about, "qwen3:8b" is found.
+  async settle(steps) {
+    for (const item of steps) for (const change of item.action === 'change_setting' ? item.args.changes : []) if (change.key === 'model') change.value = await this.engine.modelNamed(change.value);
   }
   context(state, { conversationId = '', messages = [], spoken = false } = {}) {
     const last = messages.at(-1), answers = messages.filter(item => item.role === 'assistant'), command = last?.commandId ? this.get(last.commandId) : null;
@@ -147,11 +164,11 @@ export class Commands {
     const waiting = commandsOf(state).filter(item => item.status === 'confirm' && item.account === chosenAccount(state) && (item.conversationId === conversationId || answers.some(answer => answer.commandId === item.id))).at(-1);
     const shownBy = [...answers].reverse().map(answer => answer.commandId ? this.get(answer.commandId)?.shown : answer.shown).find(Boolean) || null;
     const previous = last?.topic && !NOT_LOOKED.has(last.topic) ? { topic: last.topic, company: last.company || '', text: messages.at(-2)?.text || '' } : null;
-    return commandContext(state, {
+    return { ...commandContext(state, {
       now: this.now(), spoken, shown: shownBy, previous, asked: last?.topic === 'question' ? { options: last.options || [] } : null,
       running: commandsOf(state).some(item => item.account === chosenAccount(state) && (ACTIVE.has(item.status) || item.status === 'sending')),
       pending: waiting ? { id: waiting.id, what: waiting.what, last: command?.id === waiting.id, items: waiting.list.map(item => ({ ...item, skills: [] })) } : null,
-    });
+    }), state, controls: this.controls };
   }
   // What has to be in place first, or null.
   missing(state, plan) {
@@ -222,6 +239,7 @@ export class Commands {
       await this.finish(id, 'done');
     } catch (error) {
       if (!this.alive(id)) return;
+      this.engine.health?.problem('commands', 'run a command', error);
       await this.change(id, command => { const step = command.steps.find(item => item.state === 'working'); if (step) { step.state = 'failed'; step.result = words(error); } });
       await this.finish(id, 'failed', words(error));
     }
@@ -237,7 +255,7 @@ export class Commands {
   }
   // You may have left the page: a notice says when a list waits for you and when a long command is done.
   long(command) { return this.now() - +new Date(command.at) > 20000; }
-  async tellReady(id) { const command = this.get(id); if (command && this.long(command)) await this.engine.tell(command.what === 'calendar' ? 'A list waits for your OK' : `${plural(command.list.length, 'application is', 'applications are')} ready to send`, 'Open InboxPilot and choose Ask to see the list. Nothing is sent until you confirm it.'); }
+  async tellReady(id) { const command = this.get(id); if (command && this.long(command)) await this.engine.tell(command.what !== 'send' ? 'A list waits for your OK' : `${plural(command.list.length, 'application is', 'applications are')} ready to send`, 'Open InboxPilot and choose Ask to see the list. Nothing is sent until you confirm it.'); }
   async told(id) { const command = this.get(id); if (command?.status === 'done' && this.long(command) && !command.undo?.quiet) await this.engine.tell(command.routine ? `Your routine “${command.routine.name}” is done` : 'Your command is done', command.report); }
 
   // ---------- The steps ----------
@@ -373,6 +391,12 @@ export class Commands {
   }
   async do_confirm(command, index) {
     const { what, args } = command.steps[index];
+    if (what === 'settings') {
+      const list = checkChanges(args.changes, this.store.read(), this.controls).filter(change => !change.same).map(({ key, label, from, to, why, value, before }) => ({ id: key, title: label, from, to, why, hash: hash({ key, value, before: before ?? null }) }));
+      if (!list.length) return { text: 'Nothing to change', end: 'Those settings are that way already.' };
+      await this.change(command.id, item => { item.list = list; item.seal = sealOf(list); });
+      return { waits: true, text: `${and(list.map(item => `${item.title}: ${item.from ? `${item.from} to ` : ''}${item.to}`))}. Nothing is changed until you say so.` };
+    }
     if (what === 'calendar') {
       const state = scoped(this.store.read()), list = args.emails.map(id => state.alerts.find(alert => alert.id === id)).filter(alert => alert?.event?.start && active(alert) && alert.calendarStatus !== 'added').map(alert => ({ id: alert.id, alertId: alert.id, company: alert.company || '', role: '', title: alert.event.title || alert.subject, start: alert.event.start, hash: eventHash(alert) }));
       if (!list.length) return { text: 'Nothing to add', end: 'Those events are on your calendar already.' };
@@ -410,6 +434,22 @@ export class Commands {
     const added = now.list.length - failed.length;
     return { text: `${plural(added, 'event')} added`, end: `${added ? `${plural(added, 'event is', 'events are')} on your calendar.` : 'Nothing was added to your calendar.'}${failed.length ? ` ${failed[0]}` : ''}` };
   }
+  // Settings, as you said them. What the list showed is changed only if nothing else changed it in between.
+  async do_set(command, index) {
+    const { args } = command.steps[index], now = this.get(command.id), asked = now.steps.some(item => item.id === 'confirm' && item.what === 'settings'), state = this.store.read();
+    if (asked && !now.confirmed) throw new AppError('COMMAND_CONFIRM', 'The change was not confirmed, so nothing was changed.');
+    let changes = checkChanges(args.changes, state, this.controls).filter(change => !change.same);
+    if (asked) {
+      const agreed = new Map(now.list.map(item => [item.id, item.hash])); changes = changes.filter(change => agreed.has(change.key));
+      if (changes.some(({ key, value, before }) => agreed.get(key) !== hash({ key, value, before: before ?? null }))) throw new AppError('SETTINGS_CHANGED', 'That setting was changed in the meantime, so InboxPilot left it as it is. Ask again.');
+    }
+    if (!changes.length) return { text: 'Nothing to change', end: 'Those settings are that way already.' };
+    const undo = undoOf(changes, state);
+    await this.engine.changeSettings(patchOf(changes, state));
+    await this.change(command.id, item => { item.undo = undo; item.set = changes.map(({ key, label, from, to, page }) => ({ key, label, from, to, page, pageName: PAGES[page] || '' })); for (const entry of item.list) entry.outcome = 'changed'; });
+    const text = changes.map(({ label, from, to }) => from ? `${label} is now ${to}. Before: ${from}.` : `${label} is now ${to}.`).join(' ');
+    return { text };
+  }
   async do_letter(command, index) {
     const { drafts: [id], how } = command.steps[index].args, preview = await this.engine.previewDraft(id), { draft } = preview, state = this.store.read(), alert = state.alerts.find(item => item.id === draft.alertId);
     if (draft.status !== 'review') throw new AppError('DRAFT_STATE', 'This application does not wait for you any more.');
@@ -431,7 +471,7 @@ export class Commands {
   async do_do(command, index) {
     const { action, args } = command.steps[index], set = undo => this.change(command.id, item => { item.undo = undo; });
     // What it names may have changed since it was planned.
-    checkStep({ action, args }, this.store.read());
+    checkStep({ action, args }, this.store.read(), this.controls);
     if (action === 'mark_reviewed') {
       const before = await this.store.update(state => { const ids = []; for (const alert of state.alerts) if (args.emails.includes(alert.id) && !alert.read) { alert.read = true; ids.push(alert.id); } return ids; });
       if (before.length) await set({ what: 'read', emails: before, label: 'Mark as new again' });
@@ -459,6 +499,9 @@ export class Commands {
     const state = scoped(this.store.read()), context = { now: this.now(), timeZone: state.settings.timezone };
     if (action === 'applications') return this.applications(state, args);
     if (action === 'profile') return this.profile(state);
+    if (action === 'settings') return this.settings(state, args);
+    if (action === 'fit_score') return this.engine.explainFit(state, args.company || '');
+    if (action === 'ats_score') return this.engine.explainResume(state, args.resume || '');
     // A follow-up ("and for Contoso?") takes its day or company from the question before it.
     const question = args.question || text || '', topic = lookupOf(action), own = readQuestion(question, { ...context, previous }, state.alerts).topic === topic;
     let answer = answerQuestion(state, question, own ? { ...context, previous } : { ...context, topic });
@@ -485,6 +528,17 @@ export class Commands {
     return { topic: 'profile', text: `This is what InboxPilot uses for you. You change it under Profile & resumes.`, page: 'profile', pageName: PAGES.profile, cards: [{ title: profile.name, lines: [line('Target roles', profile.interests), line('Skills', profile.skills), `Lowest fit for an application: ${hub.preferences.minFit}`].filter(Boolean) }, { title: plural(approved.length, 'approved resume'), lines: approved.slice(0, 8).map(file => `${file.name}${file.id === state.settings.resumeId ? ' (default)' : ''}`) }] };
   }
 
+  // One setting, or all of them by the page they stand on.
+  settings(state, { keys = [] } = {}) {
+    const known = entry => (!entry.needs || entry.needs(this.controls)) && entry.get(state, this.controls) !== undefined, shown = entry => `${entry.label}: ${showSetting(entry.key, entry.get(state, this.controls), state)}`;
+    if (keys.length) {
+      const entries = keys.map(settingOf).filter(known), page = entries.find(entry => entry.page)?.page;
+      if (entries.length) return { topic: 'settings', text: `${entries.map(shown).join('. ')}.`, ...(page ? { page, pageName: PAGES[page] } : {}) };
+    }
+    const groups = [['Scanning and notices', ['enabled', 'sync', 'lookbackDays', 'scanMode', 'timezone', 'model', 'notifications', 'reminderMinutes', 'calendar']], ['Applications', ['applications', 'recruiter', 'placement', 'minFit', 'dailyCap', 'undoMinutes', 'quietHours', 'autoDraft', 'resumeId']], ['Ask and appearance', ['askMinFit', 'theme', 'readAloud', 'autoUpdate']]];
+    return { topic: 'settings', text: 'These are your settings now. Change one by saying it, for example “set the daily limit to 20”.', page: 'accounts', pageName: PAGES.accounts, cards: groups.map(([title, own]) => ({ title, lines: own.map(settingOf).filter(entry => entry && known(entry)).map(shown) })) };
+  }
+
   // ---------- Your list ----------
   listReply(command, text) { return { topic: 'command', commandId: command.id, text }; }
   waiting(id) {
@@ -497,16 +551,16 @@ export class Commands {
   async confirm(id, seal, by = 'on the screen') {
     const command = this.waiting(id), state = this.store.read(), sending = sendingState(state);
     if (!seal || seal !== command.seal) throw new AppError('COMMAND_LIST_CHANGED', 'The list changed. Read it again, then confirm it.');
-    if (command.what !== 'calendar' && (sending.paused || sending.auto)) throw new AppError('SENDING_PAUSED', 'Sending is paused. Choose Resume sending first, then confirm the list.');
+    if (command.what === 'send' && (sending.paused || sending.auto)) throw new AppError('SENDING_PAUSED', 'Sending is paused. Choose Resume sending first, then confirm the list.');
     await this.change(id, (item, data) => {
       item.status = 'working'; item.confirmed = { at: this.stamp(), by, seal };
-      const step = item.steps.find(entry => entry.id === 'confirm'); step.state = 'done'; step.result = `You confirmed ${plural(item.list.length, item.what === 'calendar' ? 'event' : 'application')}`;
-      note(data, 'command', `You confirmed a list ${by}: ${item.list.map(entry => entry.title || `${named(entry.role, entry.company)} (${entry.to})`).join('; ')}`.slice(0, 1500), this.stamp(), item.account === ALL ? null : [item.account]);
+      const step = item.steps.find(entry => entry.id === 'confirm'); step.state = 'done'; step.result = `You confirmed ${plural(item.list.length, listOf(item).item)}`;
+      note(data, 'command', `You confirmed a list ${by}: ${item.list.map(entry => item.what === 'settings' ? `${entry.title} to ${entry.to}` : entry.title || `${named(entry.role, entry.company)} (${entry.to})`).join('; ')}`.slice(0, 1500), this.stamp(), item.account === ALL ? null : [item.account]);
     });
     // Putting them in the outbox takes a few Gmail calls: done now, so that the answer says what is true.
     await this.run(id);
     const done = this.get(id), going = done.list.filter(item => item.outcome === 'going'), held = done.list.filter(item => item.outcome === 'held');
-    if (done.what === 'calendar') return done.report;
+    if (done.what !== 'send') return done.report;
     const minutes = state.settings.undoMinutes;
     return going.length ? `${plural(going.length, 'application goes', 'applications go')} out${minutes ? `, the first in ${plural(minutes, 'minute')}` : ' now'}. You can stop ${going.length === 1 ? 'it' : 'them'} until then.${held.length ? ` ${kept(held)}` : ''}` : done.report;
   }
@@ -514,10 +568,10 @@ export class Commands {
   async narrow(id, keep) {
     const command = this.waiting(id);
     if (!Array.isArray(keep) || !keep.length || keep.some(item => !command.list.some(entry => entry.id === item))) throw new AppError('COMMAND_LIST', 'Choose at least one item of the list.');
-    await this.change(id, item => { const out = item.list.filter(entry => !keep.includes(entry.id)); item.list = item.list.filter(entry => keep.includes(entry.id)); item.seal = sealOf(item.list); item.out = [...(item.out || []), ...out]; const step = item.steps.find(entry => entry.id === 'confirm'); step.result = plural(item.list.length, item.what === 'calendar' ? 'event' : 'application'); });
+    await this.change(id, item => { const out = item.list.filter(entry => !keep.includes(entry.id)); item.list = item.list.filter(entry => keep.includes(entry.id)); item.seal = sealOf(item.list); item.out = [...(item.out || []), ...out]; const step = item.steps.find(entry => entry.id === 'confirm'); step.result = plural(item.list.length, listOf(item).item); });
     return this.get(id);
   }
-  async decline(id) { const command = this.waiting(id); await this.finish(id, 'stopped', command.what === 'calendar' ? 'You did not confirm the list. Nothing was added to your calendar.' : 'You did not confirm the list. Nothing was sent; the drafts wait under Applications.'); return { stopped: true }; }
+  async decline(id) { const command = this.waiting(id); await this.finish(id, 'stopped', listOf(command).closed); return { stopped: true }; }
   // A letter or a resume on a waiting list was changed: the list shows it as it is now, judged again.
   async refreshLists(draftId) {
     for (const command of commandsOf(this.store.read()).filter(item => item.status === 'confirm' && item.what === 'send' && item.list.some(entry => entry.id === draftId))) {
@@ -564,6 +618,12 @@ export class Commands {
     const { undo } = command; let text = '', moved = false;
     if (undo.what === 'account') { await this.engine.chooseAccount(this.store.read().accounts.some(account => account.id === undo.account) ? undo.account : ALL); text = 'Your earlier account is chosen again.'; moved = true; }
     else if (undo.what === 'read') { await this.store.update(state => { for (const alert of state.alerts) if (undo.emails.includes(alert.id)) alert.read = false; }); text = `${plural(undo.emails.length, 'email')} marked as new again.`; }
+    else if (undo.what === 'settings') {
+      const state = this.store.read(), now = undo.changes.filter(change => { const entry = settingOf(change.key), current = entry?.get(state, this.controls); return entry && (current === undefined || JSON.stringify(current) === JSON.stringify(change.set)); });
+      if (!now.length) throw new AppError('COMMAND_UNDO', 'That setting was changed again since, so InboxPilot left it as it is.');
+      const patch = patchOf(now, state); for (const [key, value] of Object.entries(undo.extra || {})) (key in state.settings ? patch.settings : patch.profile)[key] = value;
+      await this.engine.changeSettings(patch); text = `${and(now.map(change => `${settingOf(change.key).label} is ${showSetting(change.key, change.value, this.store.read())}`))} again.`;
+    }
     else if (undo.what === 'letter' || undo.what === 'resume') {
       const { draft } = await this.engine.previewDraft(undo.draft);
       if (draft.status !== 'review') throw new AppError('COMMAND_UNDO', 'This application does not wait for you any more, so it cannot be changed.');
@@ -583,7 +643,7 @@ export class Commands {
       text = `${plural(gone, 'draft')} removed.${kept ? ` ${plural(kept, 'was', 'were')} kept, because you changed ${kept === 1 ? 'it' : 'them'}.` : ''}`;
     }
     await this.change(id, (item, state) => { item.undone = true; note(state, 'command', `Undone: ${text}`, this.stamp(), item.account === ALL ? null : [item.account]); });
-    return { text, moved };
+    return { text, moved, ...(undo.what === 'settings' ? { settings: true } : {}) };
   }
   async undoLast(conversationId, messages) {
     const state = this.store.read(), ids = new Set(messages.map(item => item.commandId).filter(Boolean)), found = commandsOf(state).filter(item => item.account === chosenAccount(state) && (item.conversationId === conversationId || ids.has(item.id)) && this.canUndo(item)).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
@@ -598,7 +658,7 @@ export class Commands {
     if (!this.store.peek(state => commandsOf(state).some(item => ['confirm', 'sending'].includes(item.status)))) return;
     const state = this.store.read(), drafts = new Map(state.drafts.map(draft => [draft.id, draft]));
     for (const command of commandsOf(state)) {
-      if (command.status === 'confirm' && this.now() - +new Date(command.updatedAt) > LIST_HOURS * 60 * MINUTE) await this.finish(command.id, 'lapsed', command.what === 'calendar' ? 'You did not confirm the list within a day. Nothing was added.' : 'You did not confirm the list within a day. Nothing was sent; the drafts wait under Applications.');
+      if (command.status === 'confirm' && this.now() - +new Date(command.updatedAt) > LIST_HOURS * 60 * MINUTE) await this.finish(command.id, 'lapsed', listOf(command).lapsed);
       if (command.status !== 'sending') continue;
       const list = followed(command.list, drafts);
       const count = outcome => list.filter(item => item.outcome === outcome).length, index = command.steps.findIndex(item => item.id === 'send'), left = count('going');

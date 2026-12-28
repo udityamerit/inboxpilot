@@ -14,7 +14,10 @@ import { GoogleClient } from './google.mjs';
 import { GmailRest } from './mail/gmail-rest.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
-import { notifyWindows } from './windows.mjs';
+import { notifyWindows, setStartup } from './windows.mjs';
+import { note } from './activity.mjs';
+import { HealthLog, areaOf, usageOf } from './health.mjs';
+import { Metrics } from './metrics.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
 import { MAX_SECONDS, SAMPLE_RATE, VoiceService } from './voice.mjs';
@@ -35,6 +38,9 @@ const staticFiles = new Map([
   ['/ask-ui.js', ['ask-ui.js', 'text/javascript; charset=utf-8']],
   ['/profile-ui.js', ['profile-ui.js', 'text/javascript; charset=utf-8']],
   ['/commands-ui.js', ['commands-ui.js', 'text/javascript; charset=utf-8']],
+  ['/ats-ui.js', ['ats-ui.js', 'text/javascript; charset=utf-8']],
+  ['/health-ui.js', ['health-ui.js', 'text/javascript; charset=utf-8']],
+  ['/theme.js', ['theme.js', 'text/javascript; charset=utf-8']],
   ['/voice-ui.js', ['voice-ui.js', 'text/javascript; charset=utf-8']],
   ['/voice-capture.js', ['voice-capture.js', 'text/javascript; charset=utf-8']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
@@ -102,7 +108,21 @@ async function lockApi(path, req, lock, url) {
   return null;
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, voice = null } = {}) {
+// App health (health.mjs): the live charts, what was recorded, and the report to share. It works while InboxPilot is
+// locked too, then without the amounts.
+async function healthApi(path, req, health, metrics, automation) {
+  const state = automation?.store.read(), model = state?.settings.model || '', facts = async () => ({ settings: state?.settings || {}, usage: state ? usageOf(state) : {}, live: await metrics.read(model).catch(() => null) });
+  if (req.method === 'GET' && path === '/api/health') return health.publicState();
+  if (req.method === 'GET' && path === '/api/health/live') return metrics.read(model);
+  if (req.method !== 'POST') return null;
+  const input = await readJson(req, 2000);
+  if (path === '/api/health/page') { health.page(input); return { noted: true }; }
+  if (path === '/api/health/report') return { name: `InboxPilot-health-${new Date().toLocaleDateString('sv')}.zip`, data: health.zip(await facts()).toString('base64') };
+  if (path === '/api/health/clear') return health.clear();
+  return null;
+}
+
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, voice = null, health = new HealthLog({ version: VERSION }), metrics = new Metrics({ provider }) } = {}) {
   let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
@@ -155,6 +175,11 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         if (result) return json(200, result);
         throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
       }
+      if (url.pathname === '/api/health' || url.pathname.startsWith('/api/health/')) {
+        const result = await healthApi(url.pathname, req, health, metrics, automation);
+        if (result) return json(200, result);
+        throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
+      }
       // While locked, nothing that uses your data answers; checking for updates still works.
       if (lock?.locked && !url.pathname.startsWith('/api/update')) throw new AppError('LOCKED', 'InboxPilot is locked. Enter your passphrase to open it.', 423);
       // Something you did in the window counts as use, for locking after minutes without use.
@@ -178,13 +203,14 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         return json(200, await updates.requestInstall());
       }
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
-      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|commands|routines|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
-        const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume'].includes(url.pathname)?12*1024**2:40000);
+      if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|ats|commands|routines|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
+        const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume','/api/ats/check'].includes(url.pathname)?12*1024**2:40000);
         if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw busyError();
         const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
         active++;
         try {
-          const result=await automationApi(url.pathname,input,automation);
+          const from=Date.now(),result=await automationApi(url.pathname,input,automation);
+          if(url.pathname==='/api/ask')health.time('ask',Date.now()-from);
           // Emergency stop also locks your data, as soon as this answer and a scan's current step are finished.
           if(url.pathname==='/api/sending/stop')result.locking=lockSoon();
           return json(200,result);
@@ -232,6 +258,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       json(404, { error: { code: 'NOT_FOUND', message: 'This page does not exist.' } });
     } catch (error) {
       // Unexpected failures go to the service log (the launcher window, or the desktop app's service.log) so they can be reported; the page gets a plain message.
+      const path = String(req.url || '').split('?')[0]; health.problem(areaOf(path), path, error);
       if (!(error instanceof AppError)) console.error(`Unexpected error on ${String(req.url || '').split('?')[0]}:`, error);
       const message = plainMessage(error instanceof AppError ? error.message : '');
       if (error instanceof AppError && message !== error.message) console.error(`Not shown to you as written: ${error.message}`);
@@ -244,8 +271,8 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
   // A scan, a model task or a request that changes data is under way: locking waits for it.
   server.isBusy = () => busy || active > 0 || !!automation?.running || !!automation?.modelBusy || !!automation?.requests?.busy || !!automation?.commands?.busy;
   // Unlocking attaches the scanner and the model router that use the data; locking takes them away again.
-  server.attach = services => { ({ automation = null, voice = null } = services); if (services.provider) provider = services.provider; };
-  server.on('close', () => {updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();voice?.stop();}provider.stopOwnedRuntime?.();});
+  server.attach = services => { ({ automation = null, voice = null } = services); if (services.provider) { provider = services.provider; metrics.attach(provider); } };
+  server.on('close', () => {metrics.close();updates?.stop();lock?.stop();if(!lock){automation?.stop();automation?.google.close();voice?.stop();}provider.stopOwnedRuntime?.();});
   return server;
 }
 
@@ -281,6 +308,7 @@ const problemToDesktop = message => process.stdout.write(`problem:${words(messag
 const showLink = link => process.stdout.write(`Open InboxPilot: ${link}\n(The link works once, within 2 minutes. Run the same command again for a new one.)\n`);
 
 async function main() {
+  const began = Date.now();
   installLogRedaction();
   const egress = installEgressGate();
   const desktop = process.argv.includes('--desktop'), open = !desktop && process.argv.includes('--open');
@@ -312,6 +340,9 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  const health = new HealthLog({ file: join(dataDirectory, 'health.json'), version: VERSION });
+  // Writes down a sudden end before the program goes down; what happens next stays the same.
+  process.on('uncaughtExceptionMonitor', error => health.crash(error));
   const vault = await openVault(dataDirectory);
   const local = new OllamaProvider(), session = new Session();
   let server = null;
@@ -322,7 +353,7 @@ async function main() {
     open: async () => {
       const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
       try {
-        const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud }), google = new GoogleClient(store);
+        const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud, timed: ms => health.time('answer', ms) }), google = new GoogleClient(store);
         // What stops automatic sending: a connection to a site InboxPilot does not use, or an audit log that does not add up.
         const security = accepted => {
           const blocked = egress.entries.findLast(entry => entry.blocked), site = blocked && { code: `site:${blocked.at}`, reason: `InboxPilot stopped a connection to ${blocked.host}, a site it does not use. Look at Network activity under Model & setup, then resume.` };
@@ -331,11 +362,15 @@ async function main() {
           return broken && !accepted.includes(broken.code) ? broken : null;
         };
         const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyPerson, security });
+        automation.health = health;
         await automation.initialize();
         automation.start();
         const jobs = backgroundJobs({ store, google });
+        jobs.onProblem = error => health.problem('google', 'background task', error);
         jobs.start();
         const voice = new VoiceService({ store, cloud });
+        // Settings that live outside the stored settings, so that a command can change them too (agent/settings.mjs).
+        automation.controls = { voice, updates, startup: async enabled => { await setStartup(enabled); await store.update(state => note(state, 'settings', `Start with Windows turned ${enabled ? 'on' : 'off'}.`)); } };
         server?.attach({ automation, provider, voice });
         if (store.migrated) console.log(`Your data moved to ${dataDirectory}. The old files are kept in ${store.migrated.backup}.`);
         return { store, automation, provider, voice, close: async () => {
@@ -351,7 +386,7 @@ async function main() {
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
   const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
   await lock.start();
-  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock });
+  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, health });
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
@@ -372,6 +407,7 @@ async function main() {
   console.log(`InboxPilot is running at ${url}`);
   console.log(desktop ? 'Opened by the InboxPilot desktop app; closing the app stops this service unless it runs in the background.' : 'Keep this window open or enable Start with Windows. Press Ctrl+C to stop.');
   console.log(lock.locked ? 'Your data is locked. Enter your passphrase in the InboxPilot window to open it.' : 'Your data is stored encrypted for this Windows account.');
+  health.started(Date.now() - began);
   updates.start();
   // The browser gets a one-time link; the page exchanges it for the session secret.
   if (open) openInBrowser(`${url}/#claim=${session.claim()}`);
@@ -384,6 +420,7 @@ async function main() {
     server.close();
     lock.close().catch(error => console.error(`Could not close your data cleanly: ${error.code || error.message}`));
     removeServiceFile(dataDirectory);
+    health.stopped();
     // Normally the process ends by itself once open work finishes; this only covers a stuck request.
     setTimeout(() => process.exit(0), 5000).unref();
   };

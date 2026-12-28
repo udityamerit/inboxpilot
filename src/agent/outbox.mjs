@@ -39,8 +39,8 @@ export class Outbox {
   // recheck(draft): the letter checks on a changed text, as notes. tell(title, body, extra): a notification.
   // security(accepted): a security warning as { code, reason }, or null. It stops automatic sending until you resume, which
   // accepts that warning by its code.
-  constructor({ store, mail, now = Date.now, recheck = async () => [], tell = async () => {}, security = () => null }) {
-    Object.assign(this, { store, mail, now, recheck, tell, security });
+  constructor({ store, mail, now = Date.now, recheck = async () => [], tell = async () => {}, security = () => null, health = null }) {
+    Object.assign(this, { store, mail, now, recheck, tell, security, health });
     this.locks = new Map();
     this.lastSync = 0;
     this.stopped = false;
@@ -341,7 +341,7 @@ export class Outbox {
     });
     let sent;
     try { sent = payload.gmailId ? await this.mail.sendDraft(payload.accountId, payload.gmailId) : await this.mail.send(payload.accountId, payload.raw, payload.threadId); }
-    catch (error) { return this.failed(id, error, from, mode); }
+    catch (error) { this.health?.()?.problem('sending', 'send an application', error); return this.failed(id, error, from, mode); }
     await this.finish(id, sent.id, mode);
     return { sent: true };
   }

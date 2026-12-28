@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudProvider, ModelRouter, freeModels, jsonText, parseCloudModel } from '../src/cloud.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
+import { Automation } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 
 const KEY = 'sk-or-v1-0123456789abcdef0123456789';
@@ -92,7 +93,7 @@ test('keys need consent, are verified before saving and never leave the server',
   const { fetchImpl } = fakeFetch(url => url.endsWith('/models') ? (url.includes('groq') ? { status: 401, json: { error: { message: 'Invalid API Key' } } } : { status: 200, json: openrouterModels }) : answer('{}'));
   const store = storeWith({});
   const cloud = new CloudProvider({ store, fetchImpl });
-  const engine = { store, cloud };
+  const engine = { __proto__: Automation.prototype, store, cloud };
   await assert.rejects(automationApi('/api/cloud/save', { provider: 'openrouter', apiKey: KEY, consent: false }, engine), { code: 'CLOUD_CONSENT' });
   await assert.rejects(automationApi('/api/cloud/save', { provider: 'groq', apiKey: 'gsk_0123456789abcdef0123456789', consent: true }, engine), /rejected this key/);
   const saved = await automationApi('/api/cloud/save', { provider: 'openrouter', apiKey: KEY, consent: true }, engine);
@@ -154,7 +155,7 @@ test('a chosen model is tried first and a failure moves on to the next strongest
 test('a specific cloud model can be saved for scanning and keeps its provider key in use', async () => {
   const { fetchImpl } = fakeFetch(() => ({ status: 200, json: openrouterModels }));
   const store = storeWith({ openrouter: { apiKey: KEY, consent: true } });
-  const engine = { store, cloud: new CloudProvider({ store, fetchImpl }) };
+  const engine = { __proto__: Automation.prototype, store, cloud: new CloudProvider({ store, fetchImpl }) };
   await automationApi('/api/settings', { model: 'cloud:openrouter/meta-llama/llama-3.3-70b-instruct:free' }, engine);
   assert.equal(store.read().settings.model, 'cloud:openrouter/meta-llama/llama-3.3-70b-instruct:free');
   await assert.rejects(automationApi('/api/settings', { model: 'cloud:openrouter/bad model' }, engine), { code: 'SETTINGS' });

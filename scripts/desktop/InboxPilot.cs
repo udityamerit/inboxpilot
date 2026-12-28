@@ -60,6 +60,14 @@ namespace InboxPilotDesktop
         [DllImport("user32.dll")] public static extern bool FlashWindowEx(ref FLASHWINFO info);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
+        // A dark or a light title bar. The number for it is 20, and was 19 in the first versions of Windows 10 that had it.
+        public static void DarkTitle(IntPtr window, bool dark)
+        {
+            int value = dark ? 1 : 0;
+            try { if (DwmSetWindowAttribute(window, 20, ref value, 4) != 0) DwmSetWindowAttribute(window, 19, ref value, 4); } catch { }
+        }
         [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 
         // WinForms on .NET Framework reports 96 DPI unless an app.config opts in to per-monitor DPI, so the scale
@@ -147,9 +155,10 @@ namespace InboxPilotDesktop
 
     static class Colors
     {
-        public static readonly Color Background = Color.FromArgb(243, 246, 248);
-        public static readonly Color Ink = Color.FromArgb(23, 63, 80);
-        public static readonly Color Muted = Color.FromArgb(88, 112, 123);
+        // The page tells which theme it shows; the window starts in the one it had last.
+        public static bool Dark;
+        public static Color Background { get { return Dark ? Color.FromArgb(17, 26, 31) : Color.FromArgb(243, 246, 248); } }
+        public static Color Muted { get { return Dark ? Color.FromArgb(155, 176, 186) : Color.FromArgb(88, 112, 123); } }
     }
 
     static class Log
@@ -459,6 +468,8 @@ namespace InboxPilotDesktop
         public MainWindow(bool devtools)
         {
             this.devtools = devtools;
+            try { using (var key = Registry.CurrentUser.OpenSubKey(SettingsKey)) Colors.Dark = key != null && Equals(key.GetValue("Theme"), "dark"); } catch { }
+            HandleCreated += delegate { Native.DarkTitle(Handle, Colors.Dark); };
             SuspendLayout();
             Text = "InboxPilot";
             Icon = Resources.AppIcon(32);
@@ -636,6 +647,16 @@ namespace InboxPilotDesktop
             string message;
             try { message = e.TryGetWebMessageAsString(); } catch { return; }
             if (message == "focus") ShowOnTop();
+            if (message == "theme:dark" || message == "theme:light") ShowTheme(message == "theme:dark");
+        }
+
+        void ShowTheme(bool dark)
+        {
+            if (Colors.Dark == dark) return;
+            Colors.Dark = dark;
+            BackColor = splash.BackColor = web.DefaultBackgroundColor = Colors.Background;
+            Native.DarkTitle(Handle, dark);
+            try { using (var key = Registry.CurrentUser.CreateSubKey(SettingsKey)) key.SetValue("Theme", dark ? "dark" : "light"); } catch { }
         }
 
         void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)

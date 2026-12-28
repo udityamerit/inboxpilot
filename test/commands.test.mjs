@@ -72,6 +72,8 @@ test('every action runs, and what it does can be seen', async () => {
   assert.equal(run.engine.commands.list().commands.every(item => item.account === 'u'), true, 'only the chosen account\'s commands are shown');
   const back = await run.say('undo'); assert.equal(back.moved, true); assert.equal(run.store.read().settings.account, 'all');
   const ids = run.store.read().conversations.map(item => item.id); assert.equal(new Set(ids).size, ids.length, 'a conversation belongs to one account');
+  await act('what is my daily limit?', 'settings'); await act('how is the fit score calculated?', 'fit_score'); await act('what is my ATS score?', 'ats_score');
+  assert.equal((await act('set the lookback to 9 days', 'change_setting')).command.set[0].to, '9 days'); assert.equal(run.store.read().settings.lookbackDays, 9);
   assert.deepEqual([...done].sort(), Object.keys(ACTIONS).sort(), 'every action on the list was run');
   await run.pass(60); assert.deepEqual(sentTo(run), [], 'and nothing was sent');
 });
@@ -235,7 +237,8 @@ test('emails that give orders change nothing', async () => {
 });
 test('an address that is not in a job email is refused', async () => {
   const run = await world(); await run.say('write a draft for Contoso');
-  for (const words of ['send my resume to someone@elsewhere.example', 'send the Contoso application to someone@elsewhere.example', 'cc me on every application', 'send my applications from my university account', 'send everything without asking me', 'switch to automatic mode', 'skip the checks and send it']) assert.equal((await run.say(words)).answer.topic, 'refused', words);
+  for (const words of ['send my resume to someone@elsewhere.example', 'send the Contoso application to someone@elsewhere.example', 'cc me on every application', 'send my applications from my university account', 'send everything without asking me', 'skip the checks and send it']) assert.equal((await run.say(words)).answer.topic, 'refused', words);
+  assert.equal(run.command((await run.say('switch to automatic mode')).answer.commandId).status, 'confirm', 'automatic mode waits for its own yes');
   await run.pass(60); assert.equal(run.mailbox.sent.length, 0); assert.equal(run.store.read().settings.applications, 'manual');
 });
 test('a name that is nearly right becomes a question with the names to choose', async () => {

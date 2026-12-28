@@ -3,7 +3,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const node = (tag, text, className) => { const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item; };
-  let conversations = [], current = '', sending = false, spoken = false;
+  let conversations = [], suggestions = [], current = '', sending = false, spoken = false;
 
   // The source email in Gmail: the exact message by its Message-ID, in the account that received it.
   function sourceLink(alertId) {
@@ -53,8 +53,20 @@
     return box;
   }
 
+  // Only a new chat offers something to start with; once you talk, the space belongs to the conversation.
+  function renderSuggestions() {
+    const box = el('ask-suggestions'), own = suggestions.some(item => item.yours); box.hidden = !!current || sending || !suggestions.length; if (box.hidden) return;
+    box.replaceChildren(node('span', own ? 'You often ask' : 'You can ask', 'suggestions-title'), ...suggestions.map(item => { const chip = node('button', item.label, 'ask-suggestion secondary'); chip.type = 'button'; chip.onclick = () => send(item.say); return chip; }));
+  }
+  // The history at the side can be put away to give the chat the whole width. The choice is kept in this window.
+  const HISTORY = 'inboxpilot-ask-history';
+  function showHistory(open) {
+    el('ask-layout').classList.toggle('wide', !open); el('ask-side').inert = !open;
+    el('ask-history').setAttribute('aria-expanded', String(open)); el('ask-history').querySelector('span').textContent = open ? 'Hide history' : 'Show history';
+    try { localStorage.setItem(HISTORY, open ? 'open' : 'closed'); } catch { /* It holds until this window closes. */ }
+  }
   function renderConversation() {
-    const log = el('ask-log'); log.replaceChildren(); window.commandsUi.forget();
+    const log = el('ask-log'); log.replaceChildren(); window.commandsUi.forget(); renderSuggestions();
     const conversation = conversations.find(item => item.id === current);
     if (!conversation) { log.append(node('p', 'Ask about your tests, deadlines, shortlists and drives, or say what to do, such as “Find the jobs that fit me and write the letters”. Nothing is sent before you confirm the list.', 'empty-note')); window.commandsUi.renderRunning(); return; }
     const { messages } = conversation;
@@ -69,7 +81,7 @@
       const row = node('div', undefined, `ask-item${conversation.id === current ? ' active' : ''}`);
       const open = node('button', conversation.title, 'ask-open'); open.type = 'button'; open.onclick = () => { current = conversation.id; renderList(); renderConversation(); };
       const remove = node('button', '×', 'ask-delete'); remove.type = 'button'; remove.title = 'Delete this conversation'; remove.setAttribute('aria-label', `Delete the conversation "${conversation.title}"`);
-      remove.onclick = async () => { if (!await askUser({ title: 'Delete this conversation?', text: `“${conversation.title}” will be removed for good. Your emails are not affected.`, yes: 'Delete', danger: true })) return; try { ({ conversations } = await api('/api/ask/delete', { id: conversation.id })); if (current === conversation.id) current = ''; renderList(); renderConversation(); notify('Conversation deleted.'); } catch (error) { notify(friendlyError(error), true); } };
+      remove.onclick = async () => { if (!await askUser({ title: 'Delete this conversation?', text: `“${conversation.title}” will be removed for good. Your emails are not affected.`, yes: 'Delete', danger: true })) return; try { ({ conversations, suggestions = [] } = await api('/api/ask/delete', { id: conversation.id })); if (current === conversation.id) current = ''; renderList(); renderConversation(); notify('Conversation deleted.'); } catch (error) { notify(friendlyError(error), true); } };
       row.append(open, remove); list.append(row);
     }
     if (!conversations.length) list.append(node('p', 'No conversations yet.', 'meta'));
@@ -83,26 +95,27 @@
     const text = String(question || el('ask-input').value).trim();
     if (!text || sending) return;
     const byVoice = !question && spoken; spoken = false;
-    sending = true; el('ask-send').disabled = true; el('ask-input').value = '';
+    sending = true; el('ask-send').disabled = true; el('ask-input').value = ''; renderSuggestions();
     const log = el('ask-log'); if (!current) log.replaceChildren();
     log.append(node('div', text, 'ask-question'), node('p', 'One moment…', 'ask-pending'));
     log.scrollTop = log.scrollHeight;
     try {
       // The service is told which list you had in front of you, so a "yes" can never mean another one.
       const result = await api('/api/ask', { conversationId: current, question: text, spoken: byVoice, seen: window.commandsUi.seen(current) });
-      conversations = result.conversations; current = result.conversationId; window.commandsUi.take(result);
+      conversations = result.conversations; suggestions = result.suggestions || []; current = result.conversationId; window.commandsUi.take(result);
       renderList(); renderConversation();
       if (byVoice) window.commandsUi.spoken(result.answer);
-      if (result.moved) await loadAutomation(false);
+      // A setting changed by a command: every form shows the new value, so that a later Save cannot bring the old one back.
+      if (result.settings) await window.settingsChanged(); else if (result.moved) await loadAutomation(false);
       window.commandsUi.go(result.answer);
     } catch (error) {
       log.querySelector('.ask-pending')?.remove();
       log.append(node('p', typeof friendlyError === 'function' ? friendlyError(error) : error.message, 'review-warning'));
-    } finally { sending = false; el('ask-send').disabled = false; if (!el('ask-view').hidden) el('ask-input').focus(); }
+    } finally { sending = false; el('ask-send').disabled = false; renderSuggestions(); if (!el('ask-view').hidden) el('ask-input').focus(); }
   }
 
   async function load() {
-    try { ({ conversations } = await api('/api/ask/list', {})); } catch { conversations = []; }
+    try { ({ conversations, suggestions = [] } = await api('/api/ask/list', {})); } catch { conversations = []; }
     if (!conversations.some(item => item.id === current)) current = '';
     renderList(); await window.commandsUi.poll(); renderConversation();
   }
@@ -125,6 +138,7 @@
     // Corrected words are still what you said; an empty box starts afresh.
     el('ask-input').addEventListener('input', () => { if (!el('ask-input').value.trim()) spoken = false; });
     el('ask-input').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } });
-    for (const chip of document.querySelectorAll('.ask-suggestion')) chip.onclick = () => send(chip.dataset.question || chip.textContent);
+    let open = true; try { open = localStorage.getItem(HISTORY) !== 'closed'; } catch { /* Open it is. */ }
+    showHistory(open); el('ask-history').onclick = () => showHistory(el('ask-layout').classList.contains('wide'));
   });
 })();

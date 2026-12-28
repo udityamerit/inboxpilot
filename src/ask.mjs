@@ -9,6 +9,7 @@ import { toUtc } from './pipeline/dates.mjs';
 import { companyKey, sameCompany } from './pipeline/link.mjs';
 import { senderRole } from './pipeline/rules.mjs';
 import { address } from './mail.mjs';
+import { hubOf } from './profile/hub.mjs';
 
 const DAY = 86400000;
 const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fourteen: 14, thirty: 30 };
@@ -113,6 +114,21 @@ const usable = alert => !alert.genuine;
 const ofCompany = (company, ...names) => !company || names.some(name => sameCompany(name, company));
 const sourceOf = alert => ({ alertId: alert.id, subject: alert.subject });
 
+// ---------- Your lowest fit ----------
+// Jobs that scored below the fit you set (Profile & resumes) are left out of the answers, and the answer says how many. A
+// job without a score stays, and so does one you asked for by its company. "Show the ones left out" lists only those.
+const LEFT_OUT = /\b(?:left out|leave out|hidden|filtered out|(?:did not|didn't|do not|don't|not) pass(?:ed)?|below (?:my|the) (?:lowest |minimum )?(?:fit|score|filter|limit))\b/, ANY_FIT = /\b(?:whatever (?:the|their|its) (?:fit|score)|regardless of (?:the |their )?(?:fit|score)|any fit|without the (?:fit )?filter|ignore (?:the |my )?(?:fit|filter)|even (?:if|the ones) (?:they|that) (?:don't|do not) fit)\b/;
+function fitFilter(state, ask) {
+  const least = hubOf(state.profile).preferences.askMinFit, scoreOf = post => Number.isFinite(post?.match?.score) ? post.match.score : null, below = post => { const score = scoreOf(post); return score !== null && score < least; };
+  if (!least || ask.company || ANY_FIT.test(ask.text)) return { least: 0, below: () => false, mail: () => false, only: false };
+  const applied = new Set(state.drafts.filter(draft => ['sent', 'outbox', 'sending', 'uncertain'].includes(draft.status)).map(draft => draft.alertId));
+  // A job email is left out when every job in it is below; one that names you, has an event or that you applied to stays.
+  const mail = alert => alert.category === 'job' && !alert.event && !applied.has(alert.id) && !(alert.matches || []).some(match => match.confidence === 'exact-id' || match.source) && (alert.openings?.length ? alert.openings.every(below) : below(alert));
+  return { least, below, mail, only: LEFT_OUT.test(ask.text) };
+}
+const leftOutLine = (count, least, [one, many]) => count ? ` ${plural(count, [one, many])} below your lowest fit of ${least} ${count === 1 ? 'is' : 'are'} left out.` : '';
+const SHOW_LEFT_OUT = label => [{ label: 'Show the ones left out', say: `Show the openings that were left out${label ? ` ${label}` : ''}` }];
+
 function events(state, ask, { now, timeZone }) {
   const range = ask.range || { from: now - 2 * 3600000, to: now + 14 * DAY, label: 'in the next two weeks' };
   const names = ask.kinds.length === 1 ? KIND_NAMES[ask.kinds[0]] : ['event', 'events'];
@@ -142,17 +158,18 @@ function events(state, ask, { now, timeZone }) {
 
 function deadlines(state, ask, { now, timeZone }) {
   const range = ask.range || { from: now, to: now + 7 * DAY, label: 'in the next 7 days' };
-  const rows = [];
+  const rows = [], filter = fitFilter(state, ask); let low = 0;
   for (const alert of state.alerts.filter(usable)) {
-    const items = [...(alert.deadline ? [{ deadline: alert.deadline, what: alert.subject, company: alert.company }] : []), ...(alert.openings || []).filter(opening => opening.deadline).map(opening => ({ deadline: opening.deadline, what: `${opening.role || 'Opening'}${opening.company ? ` at ${opening.company}` : ''}`, company: opening.company }))];
+    const items = [...(alert.deadline ? [{ deadline: alert.deadline, what: alert.subject, company: alert.company, low: filter.mail(alert) }] : []), ...(alert.openings || []).filter(opening => opening.deadline).map(opening => ({ deadline: opening.deadline, what: `${opening.role || 'Opening'}${opening.company ? ` at ${opening.company}` : ''}`, company: opening.company, low: filter.below(opening) }))];
     for (const item of items) {
       const at = +new Date(item.deadline.at);
       if (at < range.from || at >= range.to || !ofCompany(ask.company, item.company, alert.company)) continue;
+      if (item.low) { low++; continue; }
       rows.push({ at, cells: [format(at, timeZone, item.deadline.timeGiven !== false), item.what, item.company || '', timeLeft(at - now)], ...sourceOf(alert) });
     }
   }
   rows.sort((a, b) => a.at - b.at);
-  const text = rows.length ? `${plural(rows.length, ['deadline', 'deadlines'])} ${range.label}. The first is ${rows[0].cells[1]}, due ${rows[0].cells[0]}.` : `No deadlines found ${range.label}.${lastCheckText(state, timeZone)}`;
+  const text = rows.length ? `${plural(rows.length, ['deadline', 'deadlines'])} ${range.label}. The first is ${rows[0].cells[1]}, due ${rows[0].cells[0]}.${leftOutLine(low, filter.least, ['job', 'jobs'])}` : `No deadlines found ${range.label}.${leftOutLine(low, filter.least, ['job', 'jobs']) || lastCheckText(state, timeZone)}`;
   return { text, table: { columns: ['Due', 'What', 'Company', 'Time left'], rows } };
 }
 
@@ -170,12 +187,13 @@ function agenda(state, ask, context) {
 
 // The newest emails on your brief, the most important first within each day.
 function latest(state, ask, { now, timeZone }) {
+  const filter = fitFilter(state, ask);
   const range = ask.range || { from: now - 3 * DAY, to: now + DAY, label: 'in the last 3 days' }, weight = { high: 0, normal: 1, low: 2 };
   const day = alert => format(alert.receivedAt, timeZone, false);
-  const mail = state.alerts.filter(alert => usable(alert) && received(alert, range) && ofCompany(ask.company, alert.company)).sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt));
+  const all = state.alerts.filter(alert => usable(alert) && received(alert, range) && ofCompany(ask.company, alert.company)), mail = all.filter(alert => !filter.mail(alert)).sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt)), low = all.length - mail.length;
   const days = [...new Set(mail.map(day))], shown = [...mail].sort((a, b) => days.indexOf(day(a)) - days.indexOf(day(b)) || (weight[a.importance] ?? 1) - (weight[b.importance] ?? 1)).slice(0, 8);
   const high = mail.filter(alert => alert.importance === 'high').length;
-  const text = mail.length ? `${plural(mail.length, ['email', 'emails'])} on your brief ${range.label}${high ? `, ${high} of high importance` : ''}.${mail.length > shown.length ? ` Here are ${shown.length} of them.` : ''}` : `Nothing new on your brief ${range.label}.${lastCheckText(state, timeZone)}`;
+  const text = mail.length ? `${plural(mail.length, ['email', 'emails'])} on your brief ${range.label}${high ? `, ${high} of high importance` : ''}.${mail.length > shown.length ? ` Here are ${shown.length} of them.` : ''}${leftOutLine(low, filter.least, ['job email', 'job emails'])}` : `Nothing new on your brief ${range.label}.${leftOutLine(low, filter.least, ['job email', 'job emails']) || lastCheckText(state, timeZone)}`;
   return { text, cards: shown.map(alert => ({ title: alert.subject, lines: [alert.summary || '', `From ${alert.from} · ${format(alert.receivedAt, timeZone)}`].filter(Boolean), ...sourceOf(alert) })), ...(/\bsummar|catch me up/.test(ask.text) ? { found: shown } : {}) };
 }
 
@@ -197,22 +215,26 @@ function shortlists(state, ask, { now, timeZone }) {
 
 function drives(state, ask, { now, timeZone }) {
   const range = ask.range || { from: now - 7 * DAY, to: now + DAY, label: 'in the last 7 days' };
-  const onlyEligible = /\beligible\b/.test(ask.text) && !/\bnot eligible\b/.test(ask.text), best = /\b(?:best|top|suits?|suitable|match(?:es|ing)?|fits?|right for me|for me)\b/.test(ask.text);
-  const rows = []; let left = 0;
+  const onlyEligible = /\beligible\b/.test(ask.text) && !/\bnot eligible\b/.test(ask.text), best = /\b(?:best|top|suits?|suitable|match(?:es|ing)?|fits?|right for me|for me)\b/.test(ask.text), filter = fitFilter(state, ask);
+  const rows = []; let left = 0, low = 0, passed = 0;
   for (const alert of state.alerts.filter(alert => usable(alert) && received(alert, range))) {
     const posts = alert.openings?.length ? alert.openings : alert.category === 'job' && (alert.company || alert.role) ? [{ company: alert.company, role: alert.role, fit: alert.importance === 'high' ? 'strong' : alert.importance === 'low' ? 'weak' : '', deadline: alert.deadline, match: alert.match, eligibilityCheck: alert.eligibilityCheck }] : [];
     for (const post of posts) {
       if (!ofCompany(ask.company, post.company, alert.company)) continue;
       const can = post.eligibilityCheck?.status || alert.eligibilityCheck?.status || '', score = Number.isFinite(post.match?.score) ? post.match.score : null;
       if (onlyEligible && can === 'not-eligible') { left++; continue; }
+      if (filter.below(post)) { low++; if (!filter.only) continue; } else { passed++; if (filter.only) continue; }
       rows.push({ recruiter: post.recruiterEmail && alert.openings?.length ? post.recruiterEmail : '', at: +new Date(alert.receivedAt), score: score ?? { strong: 80, some: 50, weak: 20 }[post.fit] ?? 0, strong: post.fit === 'strong', can, cells: [post.company || alert.company || '', post.role || '', `${post.fit ? `${post.fit[0].toUpperCase()}${post.fit.slice(1)}` : 'Not judged'}${score === null ? '' : ` (${score})`}`, { eligible: 'Yes', 'not-eligible': 'No' }[can] || 'Not known', post.deadline?.at ? format(post.deadline.at, timeZone, post.deadline.timeGiven !== false) : ''], ...sourceOf(alert) });
     }
   }
   rows.sort((a, b) => (best ? b.score - a.score : 0) || b.at - a.at);
   const strong = rows.filter(row => row.strong).length, sure = rows.filter(row => row.can === 'eligible').length;
   const others = left ? ` ${plural(left, ['other', 'others'])} asked for something your profile does not meet.` : '';
+  // "Of 100 openings, 25 reach your lowest fit of 75. The other 75 are left out."
+  if (filter.only) return { text: rows.length ? `${plural(rows.length, ['opening', 'openings'])} ${range.label} ${rows.length === 1 ? 'is' : 'are'} below your lowest fit of ${filter.least}. You change that number under Profile & resumes, or here: “show jobs in Ask from a fit of 60”.` : `No opening ${range.label} is below your lowest fit of ${filter.least}.`, table: { columns: ['Company', 'Role', 'Fit', 'Eligible', 'Apply by'], rows } };
+  if (low && !onlyEligible) return { text: rows.length ? `Of ${low + passed} openings ${range.label}, ${passed} ${passed === 1 ? 'reaches' : 'reach'} your lowest fit of ${filter.least}${strong ? `, ${strong} a strong fit for your profile` : ''}. The other ${low} did not pass and ${low === 1 ? 'is' : 'are'} left out.` : `None of the ${plural(low, ['opening', 'openings'])} ${range.label} reaches your lowest fit of ${filter.least}, so ${low === 1 ? 'it is' : 'they are'} left out.`, table: { columns: ['Company', 'Role', 'Fit', 'Eligible', 'Apply by'], rows }, options: SHOW_LEFT_OUT(range.label) };
   const text = !rows.length ? `No openings${onlyEligible && left ? ' you are eligible for' : ''} found ${range.label}.${others || lastCheckText(state, timeZone)}`
-    : onlyEligible ? `You are eligible for ${sure} of ${plural(rows.length + left, ['opening', 'openings'])} ${range.label}.${rows.length > sure ? ` ${rows.length - sure} did not say enough to be sure.` : ''}${others}`
+    : onlyEligible ? `You are eligible for ${sure} of ${plural(rows.length + left, ['opening', 'openings'])} ${range.label}.${rows.length > sure ? ` ${rows.length - sure} did not say enough to be sure.` : ''}${others}${leftOutLine(low, filter.least, ['opening', 'openings'])}`
       : `${plural(rows.length, ['opening', 'openings'])} ${range.label}${strong ? `, ${strong} a strong fit for your profile` : ''}.`;
   return { text, table: { columns: ['Company', 'Role', 'Fit', 'Eligible', 'Apply by'], rows } };
 }
@@ -238,13 +260,14 @@ function replies(state, ask, { now, timeZone }) {
 
 // Everything else: the emails on your brief that share the most words with the question.
 function search(state, ask, question, { timeZone }) {
+  const filter = fitFilter(state, ask);
   const words = [...new Set(String(question).toLowerCase().split(/[^a-z0-9.+#]+/).filter(word => word.length > 2 && !STOP.has(word)))];
-  const scored = state.alerts.filter(usable).map(alert => {
+  let low = 0; const scored = state.alerts.filter(usable).map(alert => {
     const hay = `${alert.subject} ${alert.summary || ''} ${alert.company || ''} ${alert.role || ''} ${alert.from}`.toLowerCase();
     return { alert, score: words.filter(word => hay.includes(word)).length + (ask.company && sameCompany(alert.company, ask.company) ? 2 : 0) };
-  }).filter(item => item.score > 0 && (!ask.range || received(item.alert, ask.range))).sort((a, b) => b.score - a.score || +new Date(b.alert.receivedAt) - +new Date(a.alert.receivedAt)).slice(0, 8);
+  }).filter(item => item.score > 0 && (!ask.range || received(item.alert, ask.range)) && !(filter.mail(item.alert) && ++low)).sort((a, b) => b.score - a.score || +new Date(b.alert.receivedAt) - +new Date(a.alert.receivedAt)).slice(0, 8);
   const cards = scored.map(({ alert }) => ({ title: alert.subject, lines: [alert.summary || '', `From ${alert.from} · ${format(alert.receivedAt, timeZone)}`].filter(Boolean), ...sourceOf(alert) }));
-  return { text: cards.length ? `${plural(cards.length, ['email', 'emails'])} on your brief ${cards.length === 1 ? 'matches' : 'match'}.` : `Nothing on your brief matches that.${lastCheckText(state, timeZone)} Try “tests this week”, “deadlines in the next 2 days” or “which lists name me”.`, cards, found: scored.map(item => item.alert) };
+  return { text: cards.length ? `${plural(cards.length, ['email', 'emails'])} on your brief ${cards.length === 1 ? 'matches' : 'match'}.${leftOutLine(low, filter.least, ['job email', 'job emails'])}` : `Nothing on your brief matches that.${leftOutLine(low, filter.least, ['job email', 'job emails']) || lastCheckText(state, timeZone)} Try “tests this week”, “deadlines in the next 2 days” or “which lists name me”.`, cards, found: scored.map(item => item.alert) };
 }
 
 // The answer to a question: { topic, text, table?: { columns, rows }, cards?, found? }. Rows and cards carry the alertId
@@ -267,4 +290,30 @@ export async function modelSentence(provider, model, question, found, timeZone) 
   let text = '';
   try { text = JSON.parse(result.text).answer; } catch { text = ''; }
   return String(text || '').replace(/\s+/g, ' ').replace(/[*_`#]/g, '').trim().slice(0, 600);
+}
+
+// ---------- Suggestions for a new chat ----------
+// What you ask most, and asked lately, from your own conversations: only questions and orders that make sense again on
+// another day. The rest is filled up with what people usually ask.
+export const SUGGESTIONS = [
+  { label: 'Jobs that fit me', say: 'Find the open jobs that fit my profile' }, { label: 'My day', say: 'What do I have today?' }, { label: 'Tests this week', say: 'Tests this week' }, { label: 'New shortlists', say: 'Which lists name me?' },
+  { label: 'Deadlines in the next 2 days', say: 'Deadlines in the next 2 days' }, { label: 'New openings', say: 'Openings in the last 7 days' }, { label: 'Replies to my applications', say: 'Did any recruiter reply to my applications?' }, { label: 'Apply to jobs that fit me', say: 'Apply to the open jobs that fit my profile' },
+];
+const POINTS = /\b(?:it|its|them|they|these|those|this one|that one|that list|the list|the (?:first|second|third|last|other) (?:one|two|three)?|number \d+|above|same|again|left out)\b/i, ONCE = /^(?:yes|no|ok|okay|sure|stop|undo|cancel|pause|resume|set|change|turn|switch|enable|disable|add|remove|delete|open|go|make|rewrite|shorten|mark|use|attach|hi|hello|thanks?|and|also|what about|how about)\b/i, DATED = /\b\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b|\b20\d\d\b/i;
+const SMALL = new Set('a an the my me i for of to in on do does did have has is are any please show list tell give what which can you will this that new open and with find'.split(' '));
+const keyOf = text => [...new Set(String(text).toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(word => word && !SMALL.has(word)).map(word => word.replace(/s$/, '')))].sort();
+const alike = (a, b) => { const shared = a.filter(word => b.includes(word)).length; return shared > 0 && shared / Math.max(a.length, b.length) >= 0.6; };
+export function suggestionsFrom(conversations, now, most = 6) {
+  const asked = [];
+  for (const { messages = [], updatedAt } of conversations || []) messages.forEach((message, index) => {
+    const text = String(message.text || '').replace(/\s+/g, ' ').trim(), answer = messages[index + 1];
+    if (message.role !== 'user' || text.length < 6 || text.length > 80 || ['refused', 'question', 'said'].includes(answer?.topic) || ONCE.test(text) || POINTS.test(text) || DATED.test(text) || /[@\n]|https?:/.test(text)) return;
+    const key = keyOf(text); if (!key.length) return;
+    const age = Math.max(0, now - (+new Date(message.at || updatedAt) || 0)) / DAY, weight = 0.5 + 0.5 ** (age / 10), known = asked.find(item => alike(item.key, key));
+    if (!known) { asked.push({ key, text, at: message.at || updatedAt || '', weight, times: 1 }); return; }
+    known.weight += weight; known.times++; if (String(message.at || updatedAt || '') >= known.at) Object.assign(known, { text, at: message.at || updatedAt || '' });
+  });
+  const own = asked.sort((a, b) => b.weight - a.weight || b.at.localeCompare(a.at)).slice(0, most).map(item => ({ label: `${item.text[0].toUpperCase()}${item.text.slice(1)}`, say: item.text, yours: true, key: item.key }));
+  for (const item of SUGGESTIONS) if (own.length < most && !own.some(other => alike(other.key, keyOf(item.say)))) own.push({ ...item, key: keyOf(item.say) });
+  return own.map(({ key, ...item }) => item);
 }

@@ -207,6 +207,7 @@
     return voices.find(voice => voice.default) || voices.find(voice => voice.lang === navigator.language) || voices[0] || null;
   }
   function quiet() { try { window.speechSynthesis?.cancel(); } catch { /* Nothing is being read. */ } }
+  window.refreshVoice = () => load();
   window.quiet = quiet;
   window.readAloud = text => {
     const voice = state?.readAloud && !session ? voiceForReading() : null; if (!voice || !text) return;
@@ -230,7 +231,7 @@
       else if (event.key === 'Escape') quiet();
     });
     // Leaving Ask turns the microphone off.
-    for (const tab of document.querySelectorAll('nav .nav-button')) if (tab.id !== 'ask-tab') tab.addEventListener('click', () => { discard(false); quiet(); });
+    document.addEventListener('view-shown', event => { if (event.detail !== 'ask') { discard(false); quiet(); } });
     window.addEventListener('pagehide', () => { discard(false); quiet(); });
     // Windows names its voices a moment after the page opens.
     window.speechSynthesis?.addEventListener?.('voiceschanged', () => { if (state) render(); });
