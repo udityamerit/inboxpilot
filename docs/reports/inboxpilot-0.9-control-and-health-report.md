@@ -103,7 +103,7 @@ There is no official ATS score. Every recruiting product reads and ranks in its 
 | Experience and results | 20 | Results with numbers, points that begin with a verb, dates in one style, length |
 | Keywords | 25 | With a job: the skills it asks for and its title. Without: enough skills, shown in your work, and your target role |
 
-The page shows every check, what to fix first with the points it brings, and what the software read. Two test resumes with the same kind of content show the effect of the layout: 97 for one column compared with a job, 37 for two columns with tables.
+The page shows every check, what to fix first with the points it brings, and what the software read. Two invented resumes show the range. A complete one in one column got 95. A thin one in two columns got 37: the columns cost it 6 points, and missing contact details, unusual headings, no results and few keywords cost the rest.
 
 The same file always gets the same score, because no model takes part. The file is read on your PC and not kept.
 
