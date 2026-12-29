@@ -276,11 +276,16 @@ function renderDrafts() {
   const root=$('drafts-list');if(editing(root))return;
   root.replaceChildren();
   if(!automationState.drafts.length){root.append(make('p','Job applications will appear here after scanning. Upload and approve a resume to enable attachments.','empty-note'));return;}
-  for(const draft of draftsInOrder().slice(0,100))root.append(draftCard(draft));
+  // What was sent is only under Applications, in Sent.
+  const open=draftsInOrder().filter(GROUPS.all[1]);
+  if(!open.length){root.append(make('p',NOTHING_OPEN,'empty-note'));return;}
+  for(const draft of open.slice(0,100))root.append(draftCard(draft));
 }
 // The Applications page: the same cards, with the letter to read and Approve & send on the card itself.
-const GROUPS={all:['All',()=>true],review:['Waiting for you',draft=>['review','uncertain'].includes(draft.status)&&!draft.unwritten],outbox:['Going out',draft=>['outbox','sending'].includes(draft.status)],writing:['Being written',draft=>draft.status==='review'&&!!draft.unwritten],sent:['Sent',draft=>draft.status==='sent']};
+// One that was sent is only in Sent, never among those still to send.
+const GROUPS={all:['Not sent yet',draft=>draft.status!=='sent'],review:['Waiting for you',draft=>['review','uncertain'].includes(draft.status)&&!draft.unwritten],outbox:['Going out',draft=>['outbox','sending'].includes(draft.status)],writing:['Being written',draft=>draft.status==='review'&&!!draft.unwritten],sent:['Sent',draft=>draft.status==='sent']};
 let applicationsGroup='all';
+const NOTHING_OPEN='Nothing is left to send. The applications you sent are under Applications, in Sent.';
 function renderApplications() {
   const root=$('applications-list'),requests=automationState.requests||[],drafts=draftsInOrder(),sending=automationState.sending||{};
   const count=name=>drafts.filter(GROUPS[name][1]).length+(['all','writing'].includes(name)?requests.length:0);
@@ -290,7 +295,7 @@ function renderApplications() {
   if(editing(root))return;
   const shown=drafts.filter(GROUPS[applicationsGroup][1]).slice(0,200).map(draft=>draftCard(draft,true)),line=['all','writing'].includes(applicationsGroup)?requests.map(requestCard):[];
   root.replaceChildren(...line,...shown);
-  if(!root.children.length)root.append(make('p',{all:'No applications yet. Choose Draft application on a job in Daily assistant, or let a scan prepare them.',review:'Nothing waits for you.',outbox:'Nothing is about to go out.',writing:'No application is being written.',sent:'No application has been sent yet.'}[applicationsGroup],'empty-note'));
+  if(!root.children.length)root.append(make('p',{all:drafts.length?NOTHING_OPEN:'No applications yet. Choose Draft application on a job in Daily assistant, or let a scan prepare them.',review:'Nothing waits for you.',outbox:'Nothing is about to go out.',writing:'No application is being written.',sent:'No application has been sent yet.'}[applicationsGroup],'empty-note'));
 }
 function requestCard(request) {
   const failed=request.status==='failed',card=make('article',undefined,`record ${failed?'failed':'writing'}`),place=waitingRequests().indexOf(request);card.dataset.id=request.id;
@@ -348,7 +353,8 @@ function draftCard(draft,page=false) {
   const missing=draft.status==='review'?draft.unwritten:null;
   card.append(make('span',missing?letterNow(draft)?'being written':missing.next?'letter to be written':'no letter yet':label,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to||'no recipient yet'}`,'meta'));
   const files=draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name).filter(Boolean),lacks=!files.length&&['review','outbox'].includes(draft.status)&&!draft.strangeFiles?.length;
-  card.append(make('p','Resume: '+(files.join(', ')||(draft.status==='sent'&&draft.lostResume?`${draft.lostResume.name} (no longer in InboxPilot)`:draft.strangeFiles?.join(', ')||'none attached yet'))));
+  const sentWith=draft.status!=='sent'?'':draft.lostResume?`${draft.lostResume.name} (no longer in InboxPilot)`:draft.attachmentIds.length?'sent with the email (the file is no longer in InboxPilot)':'';
+  card.append(make('p','Resume: '+(files.join(', ')||sentWith||draft.strangeFiles?.join(', ')||(draft.status==='sent'?'none':'none attached yet'))));
   if(lacks)card.append(lineWithWay(automationState.attachments.some(file=>file.approved&&file.mimeType!=='application/x-tex')?'Your resume is being attached. This takes a moment.':'Add your resume under Profile & resumes. InboxPilot then attaches it here by itself.','review-warning',here));
   if(draft.status==='sent')card.append(make('p',`Sent ${dateText(draft.sentAt)}${draft.sentFrom==='gmail'?' by you, from Gmail':draft.approval?.mode==='rule'?' automatically':' with your approval'}.`,'meta'));
   if(draft.bounced)card.append(make('p',`Not delivered: ${draft.bounced.why}. ${draft.bounced.next}`,'review-warning'));
@@ -618,6 +624,10 @@ $('open-overleaf').onclick=function(){perform(this,async()=>{const result=await 
 // Opened from a notice about one application: show its card.
 document.addEventListener('open-application',async event=>{
   applicationsGroup='all';showView('applications');await loadAutomation(false);
+  if(automationState.drafts.find(draft=>draft.id===event.detail)?.status==='sent'){
+    if(editing($('applications-list'))){notify('That application was sent. Close the letter you are editing, then choose Sent.');return;}
+    applicationsGroup='sent';renderApplications();
+  }
   const card=[...$('applications-list').children].find(item=>item.dataset.id===event.detail);if(!card){const text=elsewhereText().trim();if(text)notify(text);return;}
   bringIntoView(card);
 });

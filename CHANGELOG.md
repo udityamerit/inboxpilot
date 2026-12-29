@@ -4,10 +4,15 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [0.11.5] - 2026-12-29
 
+### Changed
+
+- **Applications you sent are only in the Sent list.** They no longer stand among those that wait for you, under Applications and in Daily assistant. The first list under Applications is now called **Not sent yet**.
+
 ### Fixed
 
 - **A letter is written again only for the job it answers.** In 0.11.4, an application from an early version that answers one of several jobs in the same email could get a letter for another of those jobs. Such letters go back to the one before by themselves, here and in Gmail. Where InboxPilot cannot tell which job a letter is for, it leaves the letter alone.
 - **A letter no longer copies bullet points of your resume word for word**, and a name the model garbled ("BM2 T" for "BM25") is found. Such a letter is written again before it reaches you, also when it already waits for you.
+- An application that was sent no longer says "none attached yet" when its resume was removed from InboxPilot later.
 
 ## [0.11.4] - 2026-12-29
 
