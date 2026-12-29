@@ -1,5 +1,6 @@
 import { AppError } from './errors.mjs';
 import { cleanResumeText } from './profile-extract.mjs';
+import { shortLinks, signOff, signatureProblem, splitSignature } from './signature.mjs';
 
 // Gmail's plain-text part hard-wraps lines; rebuild paragraphs and inline "<url>" links.
 export function unwrap(text) {
@@ -57,7 +58,7 @@ export function learnStyle(messages, { excluded = [] } = {}) {
   letters.sort((a, b) => Number(b.full) - Number(a.full) || a.issues - b.issues || Number(b.hasAttachment) - Number(a.hasAttachment) || String(b.sentAt).localeCompare(String(a.sentAt)));
   const chosen = letters.slice(0, 3), latest = [...chosen].sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)))[0]?.body || '', closingAt = latest.search(CLOSING);
   const signature = closingAt >= 0 ? latest.slice(closingAt).split('\n\n')[0].split('\n').slice(0, 8).join('\n').trim() : '';
-  return { examples: chosen.map(({ words, full, issues, hasAttachment, ...letter }) => letter), signature: signature.slice(0, 800) };
+  return { examples: chosen.map(({ words, full, issues, hasAttachment, ...letter }) => letter), signature: shortLinks(signature).slice(0, 800) };
 }
 
 const instructions = name => `You write a job application email for ${name || 'the candidate'}, in their own voice.
@@ -185,40 +186,43 @@ export function checkLetter(letter, { sources, examples, jobText, candidate = nu
 export function letterFacts({ profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [] }) {
   // References learned before the logistics rule are cleaned here too.
   const examples = (style.examples || []).slice(0, 2).map(example => ({ ...example, body: withoutLogistics(example.body) }));
-  const sign = (signature || style.signature || `Best regards,\n${profile.name}`).trim();
+  // `full` is what the model sees; `sign` ends the letter, with its links written short.
+  const own = signature || style.signature || '', full = signOff(own, profile.name), sign = shortLinks(full);
   // The resume's hyperlinks travel separately so a long resume cannot push them out of the prompt.
   const [resumeBody, linkBlock = ''] = cleanResumeText(resumeText).split(/\n+Document links\n/);
   const resume = resumeBody.slice(0, 7000), resumeLinks = linkBlock.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 40), jobText = `${job.subject}\nFrom: ${job.from}\nReceived: ${humanDate(job.receivedAt)}\n${String(job.text).slice(0, 6000)}`;
-  const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, sign].join('\n');
-  return { examples, sign, resume, resumeLinks, jobText, check: letter => checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim }) };
+  const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, full, sign].join('\n'), ends = { signature: own, name: profile.name };
+  const check = letter => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
+  return { examples, full, sign, ends, resume, resumeLinks, jobText, check };
 }
 
 // The model's answer as a letter: { letter, body, signed(text) }, without its own closing; `signed` ends a text with yours.
-function readLetter(text, sign) {
+function readLetter(text, sign, ends) {
   let letter; try { letter = JSON.parse(text); } catch { throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.'); }
   if (typeof letter?.body !== 'string' || typeof letter.subject !== 'string' || letter.body.trim().length < 200) throw new AppError('DRAFT_INVALID', 'The AI model did not write a complete letter.');
   let body = letter.body.replace(/\r/g, '').replace(/\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
-  // Always end with the person's own signature, exactly once.
+  // Always end with the person's own signature, exactly once, also when the model wrote it without a closing line.
   const closingAt = body.search(CLOSING);
   if (closingAt >= 0) body = body.slice(0, closingAt).trim();
+  body = splitSignature(body, ends).main.trim();
   return { letter, body, signed: value => `${value}\n\n${sign}`.slice(0, 12000) };
 }
 
 export async function writeApplication({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', signal, evidence = [], neverClaim = [] }) {
-  const { examples, sign, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
+  const { examples, full, sign, ends, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
   const messages = [
     { role: 'system', content: instructions(profile.name) },
     { role: 'user', content: JSON.stringify({
       // Profile lines about joining dates or work locations would invite exactly the talk the letter must avoid.
       candidate: { name: profile.name, email: profile.email, persona: profile.persona, verifiedSkills: profile.skills, projectsAndExperience: profile.projects, interests: String(profile.interests || '').split('\n').filter(line => !LOGISTICS.test(line) && !/\b(?:remote|hybrid)\b/i.test(line)).join('\n') },
-      resume, resumeLinks, signature: sign, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40),
+      resume, resumeLinks, signature: full, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40),
       pastApplicationsForStyleOnly: examples.map(example => example.body.slice(0, 2600)),
       today: humanDate(new Date().toISOString()), jobEmail: jobText, jobKind: jobKind(jobText), extractedFromJobEmail: { company: alert.company, role: alert.role, recruiterEmail: alert.recruiterEmail, requiredSkills: alert.skills },
     }) },
   ];
   const ask = async list => {
     const result = await provider.generate({ model, schema, signal, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
-    const { letter, body, signed } = readLetter(result.text, sign);
+    const { letter, body, signed } = readLetter(result.text, sign, ends);
     // A plain, consistent subject line: "Application for <Role> - <Name>".
     const modelSubject = letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim();
     const subject = (/^Application for .+ - .+/i.test(modelSubject) ? modelSubject : `Application for ${alert.role || 'the opportunity'} - ${profile.name}`).slice(0, 300);
@@ -242,18 +246,18 @@ export async function writeApplication({ provider, model, profile, resumeText = 
 // A letter changed the way you asked ("make it shorter", "mention my Tracker project"). It is held to the same checks as any
 // other letter; returns { body, notes, model }. The subject stays as it was.
 export async function reviseLetter({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [], letter, how }) {
-  const { sign, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
-  const closingAt = letter.body.search(CLOSING), current = (closingAt >= 0 ? letter.body.slice(0, closingAt) : letter.body).trim(), length = (current.match(/\S+/g) || []).length;
+  const { full, sign, ends, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
+  const closingAt = letter.body.search(CLOSING), current = splitSignature(closingAt >= 0 ? letter.body.slice(0, closingAt) : letter.body, ends).main.trim(), length = (current.match(/\S+/g) || []).length;
   const shorter = /\b(?:short\w*|brief\w*|concise|trim|cut|tight\w*|crisp)\b/i.test(how), target = shorter ? Math.max(135, Math.round(length * 0.65)) : 0;
   const messages = [
     { role: 'system', content: instructions(profile.name) },
-    { role: 'user', content: JSON.stringify({ candidate: { name: profile.name, verifiedSkills: profile.skills, projectsAndExperience: profile.projects }, resume, resumeLinks, signature: sign, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40), jobEmail: jobText, jobKind: jobKind(jobText) }) },
+    { role: 'user', content: JSON.stringify({ candidate: { name: profile.name, verifiedSkills: profile.skills, projectsAndExperience: profile.projects }, resume, resumeLinks, signature: full, profileEvidence: evidence.slice(0, 4).map(text => String(text).slice(0, 900)), neverClaim: neverClaim.slice(0, 40), jobEmail: jobText, jobKind: jobKind(jobText) }) },
     { role: 'assistant', content: JSON.stringify({ subject: letter.subject, body: current }) },
     { role: 'user', content: `${profile.name} asks you to change this letter: ${JSON.stringify(String(how).slice(0, 500))}\nMake that change and keep everything else as it was.${target ? ` Write about ${target} words, and never fewer than 125.` : ''} Every rule above still applies: no pay, duration, place, availability or dates, and no questions. Return the same JSON with subject and body.` },
   ];
   const ask = async list => {
     const result = await provider.generate({ model, schema, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
-    const { body, signed } = readLetter(result.text, sign), whole = signed(body), notes = check({ subject: letter.subject, body: whole });
+    const { body, signed } = readLetter(result.text, sign, ends), whole = signed(body), notes = check({ subject: letter.subject, body: whole });
     const clean = signed(withoutLogistics(body)), left = clean === whole ? notes : check({ subject: letter.subject, body: clean });
     return { ...(left.length < notes.length ? { body: clean, notes: left } : { body: whole, notes }), all: notes, model: result.model, raw: result.text };
   };

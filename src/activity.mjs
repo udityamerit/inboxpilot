@@ -31,7 +31,7 @@ export function settingsChanges(before, after) {
   if (before.calendar !== after.calendar) changes.push(`calendar events turned ${onOff(after.calendar)}`);
   if (differs('keepDays')) changes.push(`what was read from mail is kept for ${after.keepDays} days`);
   if (before.model !== after.model) changes.push(after.model ? `scanning model changed to ${after.model}` : 'scanning model cleared');
-  if (before.resumeId !== after.resumeId) changes.push('default resume changed');
+  if (before.resumeId !== after.resumeId || (before.resumePick || 'always') !== (after.resumePick || 'always')) changes.push(after.resumePick === 'closest' ? 'each application gets the resume closest to the job' : 'default resume changed');
   if (before.template !== after.template || before.signature !== after.signature) changes.push('letter template changed');
   return changes;
 }

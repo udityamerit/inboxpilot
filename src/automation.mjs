@@ -13,7 +13,9 @@ import { contentKey } from './pipeline/copies.mjs';
 import { answeredBy, inOrder, priorityOf } from './pipeline/priority.mjs';
 import { bounceOf, bounceSummary } from './pipeline/bounce.mjs';
 import { ownResume, sortNotes, tidyMatches } from './pipeline/evidence.mjs';
-import { chooseResume, identityMatches, readDocument, refreshResumeText } from './documents.mjs';
+import { chooseResume, identityMatches, importResume, readDocument, refreshResumeText } from './documents.mjs';
+import { mainResume, renewalOf, renewedBody, signatureKey, upgradeResumes, upgradeSignature, usable, useResume } from './agent/resumes.mjs';
+import { shortLinks, signLetter } from './signature.mjs';
 import { SCOPES } from './google.mjs';
 import { queueRevoke } from './background.mjs';
 import { listText, note, settingsChanges } from './activity.mjs';
@@ -34,12 +36,13 @@ import { Routines, routinesOf } from './agent/routines.mjs';
 import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
 import { anyAutomatic, decide, dropAccountNotes, emailChecks, markLinks, modeFor, readyToSend, ruleHash, sentToday, sourceOf, withoutAccountNotes } from './agent/policy.mjs';
 import { Outbox, sendingState } from './agent/outbox.mjs';
-import { askedSubject, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
+import { askedSubject, canDraft, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
 
 const str = { type:'string' }, arr = { type:'array',items:str };
 // Failures that would repeat for every email in the scan.
 // Live sync asks Gmail for new mail this often (plan 6.2: every 1 to 2 minutes).
 const LIVE_EVERY = 90000;
+const RENEW_RETRY = 120000;   // applications Gmail did not take are brought up to date again after this
 // What was read from mail is looked over this often for what is past your limit (retention.mjs). Your writing style is
 // learned again a few days before its limit, while the account it came from is connected.
 const TIDY_EVERY = 3600000, STYLE_AHEAD = 3, STYLE_RETRY = 12 * 3600000, TELL_AHEAD = 14 * 86400000;
@@ -142,7 +145,7 @@ export function upgradeSettings(state) {
 export function validateSettings(input, previous) {
   const settings = { ...previous };
   for (const key of ['enabled','calendar','notifications','autoDraft','automaticCloud']) if (key in input) { if (typeof input[key] !== 'boolean') throw new AppError('SETTINGS','That setting could not be saved. Refresh the page and try again.'); settings[key]=input[key]; }
-  for (const [key,max] of [['model',200],['query',400],['timezone',80],['resumeId',100],['template',3000],['signature',800]]) if (key in input) { if (typeof input[key] !== 'string' || input[key].length>max) throw new AppError('SETTINGS',`Your ${{model:'model',query:'Gmail search scope',timezone:'time zone',resumeId:'default resume',template:'application template',signature:'signature'}[key]} could not be saved because there is too much text. Shorten it and save again.`); settings[key]=input[key]; }
+  for (const [key,max] of [['model',200],['query',400],['timezone',80],['resumeId',100],['template',3000],['signature',800]]) if (key in input) { if (key==='signature'&&typeof input.signature==='string') input={...input,signature:shortLinks(input.signature)}; if (typeof input[key] !== 'string' || input[key].length>max) throw new AppError('SETTINGS',`Your ${{model:'model',query:'Gmail search scope',timezone:'time zone',resumeId:'default resume',template:'application template',signature:'signature'}[key]} could not be saved because there is too much text. Shorten it and save again.`); settings[key]=input[key]; }
   if ('times' in input) {
     // Accept 7:00 as well as 07:00; store the padded form the scheduler compares against.
     const times=Array.isArray(input.times)?input.times.map(time=>typeof time==='string'&&/^\d:\d\d$/.test(time.trim())?'0'+time.trim():typeof time==='string'?time.trim():time):[];
@@ -160,6 +163,9 @@ export function validateSettings(input, previous) {
   }
   // How InboxPilot looks: light, dark, or the way Windows is set.
   if ('theme' in input) { if (!['light','dark','system'].includes(input.theme)) throw new AppError('SETTINGS','Choose Light, Dark or Same as Windows.'); settings.theme=input.theme; }
+  // One resume for every application, or the approved one closest to each job.
+  if ('resumePick' in input) { if (!['always','closest'].includes(input.resumePick)) throw new AppError('SETTINGS','Choose a resume from the list.'); settings.resumePick=input.resumePick; }
+  else if ('resumeId' in input && input.resumeId!==previous.resumeId) settings.resumePick=input.resumeId?'always':'closest';
   if ('scanMode' in input) { if (!['important','all'].includes(input.scanMode)) throw new AppError('SETTINGS','Choose Important or All emails.'); settings.scanMode=input.scanMode; }
   try { localClock(Date.now(),settings.timezone); } catch { throw new AppError('TIMEZONE','Enter a valid time zone, such as Asia/Calcutta.'); }
   for (const [key,min,max,label] of [['lookbackDays',1,KEEP_MAX,`Initial lookback must be a whole number of days from 1 to ${KEEP_MAX}.`],['keepDays',KEEP_MIN,KEEP_MAX,`InboxPilot can keep what it read from your mail for ${KEEP_MIN} to ${KEEP_MAX} days.`],['reminderMinutes',0,1440,'Reminder time must be a whole number of minutes from 0 to 1440.']]) if (key in input) { if (!Number.isInteger(input[key]) || input[key]<min || input[key]>max) throw new AppError('SETTINGS',label); settings[key]=input[key]; }
@@ -494,7 +500,7 @@ export class Automation {
   publicState() {
     // Every list holds only what belongs to the account you chose; the accounts themselves are listed to choose from.
     const whole=this.store.read(),state=scoped(whole);
-    return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.earlier?'':oauth?.clientId||'',earlierApp:!!oauth?.earlier})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:String(text||'').slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts.map(forPage),suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),limits:Object.fromEntries(whole.accounts.map(account=>[account.id,this.mail?.spent?.(account.id)||'']).filter(([,why])=>why)),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},googleRules:{on:!!this.mail?.strict?.(),paused:whole.accounts.some(account=>account.enabled!==false&&this.mail?.strict?.()&&account.mcp?.ready===false)},running:this.running,progress:this.progress||null,requests:requestsOf(state),routines:this.routines.list(whole),overleaf:state.overleaf||null };
+    return { profile:state.profile,settings:{...state.settings,account:chosenAccount(whole)},elsewhere:elsewhere(whole),accounts:whole.accounts.map(({tokens,oauth,...account})=>({...account,personalClient:oauth?.earlier?'':oauth?.clientId||'',earlierApp:!!oauth?.earlier})),attachments:state.attachments.map(({data,text,...file})=>({...file,textPreview:String(text||'').slice(0,1200)})),alerts:this.brief(state),filtered:(state.filtered||[]).slice(-200),drafts:state.drafts.map(forPage),suggestions:state.suggestions,audit:state.audit.slice(-100).reverse(),oauthConfigured:!!state.oauth.clientId,clientId:state.oauth.clientId||'',authError:this.google?.lastAuthError||'',style:styleFor(whole),limits:Object.fromEntries(whole.accounts.map(account=>[account.id,this.mail?.spent?.(account.id)||'']).filter(([,why])=>why)),cloud:this.cloud?.publicState()||[],storageBytes:state.attachments.reduce((sum,file)=>sum+file.size,0),storageLimit:100*1024**2,sending:{...sendingState(state),today:sentToday(whole.drafts,this.now(),state.settings.timezone),quietUntil:quietUntil(this.now(),state.settings),automatic:anyAutomatic(state.settings)},googleRules:{on:!!this.mail?.strict?.(),paused:whole.accounts.some(account=>account.enabled!==false&&this.mail?.strict?.()&&account.mcp?.ready===false)},running:this.running,progress:this.progress||null,renewing:this.stale().length,requests:requestsOf(state),routines:this.routines.list(whole),overleaf:state.overleaf||null };
   }
   // ---------- Settings ----------
   // Settings and profile facts, from their pages and from a command: checked first, all of them, then stored together.
@@ -536,7 +542,7 @@ export class Automation {
   }
   async audit(type,message,accountId='') { await this.store.update(state=>note(state,type,message,new Date(this.now()).toISOString(),accountId?[accountId]:null)); }
   async initialize() {
-    await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);dropAccountNotes(state);for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
+    await this.store.update(state=>{upgradeSettings(state);upgradeCards(state);upgradeReading(state,new Date(this.now()).toISOString());upgradeNames(state);dropAccountNotes(state);upgradeSignature(state);upgradeResumes(state,new Date(this.now()).toISOString());for(const draft of state.drafts) if(draft.status==='sending') draft.status='uncertain';});
     // Older resumes were read without their hyperlinks; re-read them in the background.
     this.refreshing=refreshResumeText(this.store).catch(()=>{});
   }
@@ -544,7 +550,7 @@ export class Automation {
   // One check at a time; stop() waits for the one under way, so locking never closes the data in the middle of a write.
   beat() { if(!this.beating)this.beating=this.tick().catch(error=>{this.health?.problem('scan','regular check',error);}).finally(()=>{this.beating=null;}); return this.beating; }
   // The outbox has a clock of its own, so an application goes out, or can be cancelled, while a long scan is running.
-  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.tidy();await this.accountNotes();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();})().catch(error=>{this.health?.problem('sending','regular check',error);}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
+  pulse() { if(!this.pulsing)this.pulsing=(async()=>{await this.releaseNotices();await this.tidy();await this.accountNotes();await this.outbox.sync();await this.outbox.deliver();await this.commands.tend();await this.routines.tick();this.freshen();})().catch(error=>{this.health?.problem('sending','regular check',error);}).finally(()=>{this.pulsing=null;}); return this.pulsing; }
   // An account that was connected again may have the permission an application was waiting for. The data is written only
   // when a line really comes off.
   async accountNotes() { if(this.store.peek(state=>state.drafts.some(draft=>withoutAccountNotes(draft,state.accounts))))await this.store.update(dropAccountNotes); }
@@ -570,7 +576,7 @@ export class Automation {
     this.styled=this.now();
     await this.learnStyle(account.id).catch(()=>{});
   }
-  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.requests.stop(); await this.commands.stop(); await this.refreshing; }
+  async stop() { clearInterval(this.timer); clearInterval(this.sender); this.timer=null; this.sender=null; this.outbox.stopped=true; await this.beating; await this.pulsing; await this.renewing; await this.requests.stop(); await this.commands.stop(); await this.refreshing; }
   // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
   async tell(title,body,extra={}) {
     const settings=this.store.read().settings;if(!settings.notifications)return;
@@ -1036,8 +1042,8 @@ export class Automation {
     const state=this.store.read(),settings=state.settings,profile=state.profile;
     const recipient=address(alert.recruiterEmail);
     if(!recipient&&!manual)return null;
-    // The approved resume closest to the job, or your default one.
-    const choice=await this.profiles.chooseResume(state.attachments,{role:alert.role,company:alert.company,skills:alert.skills,text:message.text},settings.resumeId).catch(()=>({file:chooseResume(state.attachments,alert.skills,settings.resumeId),reason:''}));
+    // Your resume for applications, or the approved one closest to the job.
+    const choice=await this.resumeFor(state,{role:alert.role,company:alert.company,skills:alert.skills,text:message.text});
     const resume=choice.file;
     // Emails that failed processing are stored without company or role, so both may be missing.
     const company=String(alert.company||''),role=String(alert.role||'');
@@ -1063,12 +1069,74 @@ export class Automation {
     const checks=!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
     // In Manual mode only what speaks against the email itself is worth a warning.
     const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
-    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:template,attachmentIds:resume?[resume.id]:[],status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
+    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:signLetter(template,{signature:settings.signature||state.style?.signature||'',name:profile.name}),attachmentIds:resume?[resume.id]:[],resumeBy:'app',signedWith:signatureKey(state),status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
     // A scan may have written the same application meanwhile; the first one stays.
     const twin=await this.store.update(data=>{const found=data.drafts.find(same);if(found)return found.id;data.drafts=data.drafts.filter(item=>!(item.misread&&item.status==='review'&&!item.gmail?.id&&item.alertId===alert.id&&item.to===draft.to));data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];return '';});
     if(twin)return this.store.read().drafts.find(item=>item.id===twin);
     await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
     return this.store.read().drafts.find(item=>item.id===draft.id)||draft;
+  }
+  // The resume an application gets: the one that goes with all of them, else the approved one closest to the job.
+  async resumeFor(state,job) {
+    const main=mainResume(state),several=state.attachments.filter(usable).length>1;
+    if(main)return {file:main,reason:several?`${main.name} is attached because it is your resume for applications.`:''};
+    return this.profiles.chooseResume(state.attachments,job,state.settings.resumeId).catch(()=>({file:chooseResume(state.attachments,job.skills,state.settings.resumeId),reason:''}));
+  }
+  // The resume that filled your profile goes with your applications from now on. Other files that can fill a profile, such as
+  // a LinkedIn export or notes, are never sent to anyone. Returns { used, name, why }.
+  async keepResume(input,kind) {
+    const name=String(input.name||'');
+    if(kind!=='resume'||!/\.(?:pdf|docx|txt)$/i.test(name))return {used:false,name,why:'kind'};
+    try{
+      const print=hash(Buffer.from(input.data,'base64')),known=this.store.read().attachments.find(file=>file.sha256===print),id=known?.id||(await importResume({name,data:input.data},this.store)).id;
+      await this.store.update(state=>{if(mainResume(state)?.id===id)return;const file=useResume(state,id);note(state,'resume',`${file.name} filled your profile, so it now goes with your applications.`);});
+      return {used:true,name:known?.name||name};
+    }catch(error){return {used:false,name,why:error instanceof AppError?error.message:'It could not be added to your resumes.'};}
+  }
+  // ---------- Applications that wait ----------
+  // Runs in the background: applications that lack their resume, carry an earlier one, or do not end with your signature.
+  freshen() { if(!this.renewing&&!this.outbox.stopped&&!(this.now()<this.renewAfter)&&this.stale().length)this.renewing=this.renewAll().catch(error=>{this.renewAfter=this.now()+RENEW_RETRY;this.health?.problem('sending','bring applications up to date',error);}).finally(()=>{this.renewing=null;}); return this.renewing||null; }
+  stale() { return this.store.peek(state=>{if(!state.drafts.length)return [];const key=signatureKey(state);return state.drafts.filter(draft=>renewalOf(draft,state,key)).map(draft=>draft.id);}); }
+  async renewAll() {
+    const done={resume:0,signature:0};let name='',failed=0;
+    for(const id of this.stale()) {
+      if(this.outbox.stopped)break;
+      let result;try{result=await this.renewDraft(id);}
+      // One that Gmail does not take is tried again later. After three, Gmail is out of reach and the rest waits as well.
+      catch(error){if(!(error instanceof AppError))throw error;this.renewAfter=this.now()+RENEW_RETRY;if(++failed>2||error.code==='RATE_LIMIT')break;continue;}
+      if(result?.resume){done.resume++;name=result.name;}if(result?.signature)done.signature++;
+    }
+    const count=n=>`${n} waiting application${n===1?'':'s'}`;
+    const lines=[...(done.resume?[`${name} is now attached to ${count(done.resume)}.`]:[]),...(done.signature?[`${count(done.signature)} now ${done.signature===1?'ends':'end'} with your full signature.`]:[])];
+    if(lines.length)await this.audit('draft',lines.join(' '));
+    return done;
+  }
+  renewDraft(id) { return this.outbox.exclusive(id,()=>this.renewNow(id)); }
+  // What Gmail holds is read first, so that a change you made there stays. Then the new version is written to Gmail.
+  async renewNow(id) {
+    const find=()=>{const state=this.store.read(),draft=state.drafts.find(item=>item.id===id);return {state,draft,plan:draft&&renewalOf(draft,state)};};
+    let {state,draft,plan}=find(),seen='';if(!plan)return null;
+    // Most letters end as they should already: noted, with nothing to ask Gmail.
+    if(!plan.resume&&renewedBody(draft,state)===draft.body){await this.outbox.change(id,current=>{current.signedWith=signatureKey(state);});return null;}
+    const account=state.accounts.find(item=>item.id===draft.accountId),reach=!!draft.gmail?.id&&canDraft(account)&&account.enabled!==false;
+    if(reach) {
+      if(this.mail.spent?.(account.id))throw new AppError('RATE_LIMIT','Google allows no more requests today.');
+      seen=await this.outbox.pull(id);if(seen==='gone')return {gone:true};
+      ({state,draft,plan}=find());if(!plan)return {changedInGmail:seen==='changed'};
+    }
+    const alert=state.alerts.find(item=>item.id===draft.alertId),body=plan.signs?renewedBody(draft,state):draft.body;
+    const choice=plan.resume?await this.resumeFor(state,{role:draft.role,company:draft.company,skills:alert?.skills||[],text:alert?.summary||''}):{},file=choice.file||null,key=signatureKey(state);
+    const changed={resume:!!file&&draft.attachmentIds.join()!==file.id,signature:body!==draft.body};
+    await this.outbox.change(id,current=>{
+      current.signedWith=key;if(!changed.resume&&!changed.signature)return;
+      Object.assign(current,{body,approval:null});
+      if(changed.resume){Object.assign(current,{attachmentIds:[file.id],resumeBy:'app',resumeReason:choice.reason||''});delete current.lostResume;current.reviewNotes=(current.reviewNotes||[]).filter(note=>!/^No approved resume matched/.test(note));}
+      // Until Gmail has it too, the version there counts as unfinished: it is written again before it is shown or sent.
+      if(current.gmail?.id)current.gmail={...current.gmail,unfinished:true};
+    });
+    if(changed.resume||changed.signature)await this.outbox.place(id);
+    if(seen==='changed')await this.outbox.settle(id,{keepTime:true});
+    return {...changed,name:file?.name||'',changedInGmail:seen==='changed'};
   }
   // Did you turn this job down in the last 90 days?
   turnedDown(alert,{recruiterEmail,company,role},state) {
@@ -1266,11 +1334,15 @@ export class Automation {
   // A draft as it stands now: read back from Gmail before it is shown.
   async previewDraft(id) {
     let checked='',error='';
+    // One that lacks its resume or its signature gets them before you see it.
+    const renewed=await this.renewDraft(id).catch(()=>null);
     try{checked=await this.outbox.exclusive(id,()=>this.outbox.pull(id));if(checked==='changed')await this.outbox.exclusive(id,()=>this.outbox.settle(id,{keepTime:true}));}
     catch(failure){error=failure instanceof AppError?failure.message:'Gmail could not be reached.';}
     const state=this.store.read(),draft=state.drafts.find(item=>item.id===id);
-    if(!draft)throw new AppError('DRAFT_MISSING',checked==='gone'?'This draft was deleted in Gmail, so it is gone here too.':'Draft not found.');
-    return {draft:forPage(draft),hash:approvalHash(draft,state.attachments),changedInGmail:checked==='changed',...(error?{gmailError:error}:{})};
+    if(!draft)throw new AppError('DRAFT_MISSING',checked==='gone'||renewed?.gone?'This draft was deleted in Gmail, so it is gone here too.':'Draft not found.');
+    // Its resume may have been removed with no other approved yet. It still opens, so that you can read it and choose one.
+    const shown={...draft,attachmentIds:draft.attachmentIds.filter(file=>state.attachments.some(item=>item.id===file))};
+    return {draft:forPage(shown),hash:approvalHash(shown,state.attachments),changedInGmail:checked==='changed'||!!renewed?.changedInGmail,...(error?{gmailError:error}:{})};
   }
   // Your changes in the app: saved here and written to the draft in Gmail.
   updateDraft(input) {
@@ -1285,7 +1357,7 @@ export class Automation {
       }
       await this.outbox.change(input.id,draft=>{
         const to=address(input.to);if(to!==draft.to){draft.threadId='';draft.messageId='';}
-        Object.assign(draft,{to,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,others:[],strangeFiles:[],approval:null,google:null,yours:true});
+        Object.assign(draft,{to,subject:input.subject,body:input.body,attachmentIds:input.attachmentIds,...(input.attachmentIds.join()!==draft.attachmentIds.join()?{resumeBy:'you',resumeReason:''}:{}),others:[],strangeFiles:[],approval:null,google:null,yours:true});
         draft.reviewNotes=(draft.reviewNotes||[]).filter(note=>!/^No recruiter address was found/.test(note)&&!(input.attachmentIds.length&&/^No approved resume matched/.test(note)));
       });
       // The points listed for the letter are those of the text as it reads now.

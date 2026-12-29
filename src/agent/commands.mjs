@@ -17,6 +17,7 @@ import { preferenceConflict, sameRole } from '../profile/match.mjs';
 import { PAGES, asksFirst, checkPlan, checkStep, jobKey, kindOf, lookupOf } from './actions.mjs';
 import { applyLink, commandContext, findJobs } from './jobs.mjs';
 import { APPLIED_DAYS, SEND_GAP, named, sentToday } from './policy.mjs';
+import { mainResume } from './resumes.mjs';
 import { listHash, sendingState } from './outbox.mjs';
 import { ALL, chosenAccount, scoped } from './scope.mjs';
 import { SETTINGS, checkChanges, patchOf, settingOf, showSetting, undoOf } from './settings.mjs';
@@ -525,7 +526,7 @@ export class Commands {
   profile(state) {
     const { profile } = state, hub = hubOf(profile), approved = state.attachments.filter(file => file.approved), line = (name, value) => value ? `${name}: ${String(value).replace(/\s*\n\s*/g, ', ').slice(0, 300)}` : '';
     if (!profile.confirmed) return { topic: 'profile', text: 'Your profile is not confirmed yet. Upload your resume under Profile & resumes and check the facts.', page: 'profile', pageName: PAGES.profile };
-    return { topic: 'profile', text: `This is what InboxPilot uses for you. You change it under Profile & resumes.`, page: 'profile', pageName: PAGES.profile, cards: [{ title: profile.name, lines: [line('Target roles', profile.interests), line('Skills', profile.skills), `Lowest fit for an application: ${hub.preferences.minFit}`].filter(Boolean) }, { title: plural(approved.length, 'approved resume'), lines: approved.slice(0, 8).map(file => `${file.name}${file.id === state.settings.resumeId ? ' (default)' : ''}`) }] };
+    return { topic: 'profile', text: `This is what InboxPilot uses for you. You change it under Profile & resumes.`, page: 'profile', pageName: PAGES.profile, cards: [{ title: profile.name, lines: [line('Target roles', profile.interests), line('Skills', profile.skills), `Lowest fit for an application: ${hub.preferences.minFit}`].filter(Boolean) }, { title: plural(approved.length, 'approved resume'), lines: approved.slice(0, 8).map(file => `${file.name}${file.id === mainResume(state)?.id ? ' (default)' : ''}`) }] };
   }
 
   // One setting, or all of them by the page they stand on.

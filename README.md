@@ -64,10 +64,10 @@ You decide how much happens on its own: calendar events and emails need permissi
 | **Profile hub** | Upload your resume as a PDF and InboxPilot fills in your details, education, links, skills, projects and experience, and suggests target roles with the reasons for each. You check it once before it is used in applications. You can add your LinkedIn PDF, public GitHub projects or a portfolio page. |
 | **Eligibility and fit** | Checks each drive's criteria (CGPA, marks, batch, branch, backlogs) against your education. Scores each job from 0 to 100 with the skills that match, what is missing and the project of yours closest to it. Explains how each score came about, and can leave weak matches out of Ask. |
 | **ATS score** | Reads a resume the way recruiting software does and scores it out of 100, with every check, what to fix first and the keywords of a job you compare it with. Runs in code on your PC, without a model. |
-| **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your approved resume attached. |
+| **Applications in your own voice** | Learns your writing style from applications in your Sent mail and drafts tailored, professional letters for relevant openings, with your resume attached and your signature at the end, exactly once. |
 | **Manual or Automatic** | Each application is a real draft in your personal Gmail. Approve it yourself, or let InboxPilot send the ones that pass eleven checks, with time to cancel, a daily limit, quiet hours, a pause button and an emergency stop. |
 | **A clear brief** | Four groups (High, Medium, Low, General), newest first, each email with the reason it is there. Shows one account or all of them, as you choose. |
-| **Resume library** | Keeps several PDF, DOCX, TXT or LaTeX resumes, attaches the one closest to each job, imports your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
+| **Resume library** | Attaches the resume your profile was filled from to every application. Keeps several PDF, DOCX, TXT or LaTeX resumes, so that you can choose another one or let each application get the one closest to the job. Imports your profile from them and suggests improvements without inventing credentials. Exports LaTeX for Overleaf. |
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
 | **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
 | **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
@@ -136,7 +136,7 @@ From source, InboxPilot runs in your browser: open the address it prints, normal
 ### First run
 
 1. **Model & setup**: pick and test a model. InboxPilot detects Ollama and starts it if it is installed but stopped. Model downloads start only when you request them.
-2. **Profile & resumes**: upload your resume. InboxPilot fills in your profile and suggests target roles. Check the details, correct what is wrong and choose **Everything is correct**; the same resume can then be attached to applications. For better matching, choose **Get better matching** under **What InboxPilot knows about your work** (about 270 MB).
+2. **Profile & resumes**: upload your resume. InboxPilot fills in your profile and suggests target roles. Check the details, correct what is wrong and choose **Everything is correct**; the same resume then goes with your applications, also those that wait already. For better matching, choose **Get better matching** under **What InboxPilot knows about your work** (about 270 MB).
 3. **Accounts & schedules**: connect Gmail ([see below](#connect-gmail)), choose when scans run (Live by default), time zone, model, search scope and permissions, and save. Use **Scan now** for the first run.
 4. Optional: choose **Start with Windows** to scan whenever you are signed in.
 

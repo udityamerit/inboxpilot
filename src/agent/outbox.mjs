@@ -10,7 +10,7 @@
 // Google wrote it, and answered only by your click: InboxPilot never answers it for you, and never sends around it.
 import { AppError } from '../errors.mjs';
 import { note } from '../activity.mjs';
-import { address, approvalHash, hash, letterParts, mimeMessage } from '../mail.mjs';
+import { address, approvalHash, draftText, hash, letterHtml, letterParts, mimeMessage } from '../mail.mjs';
 import { SEND_GAP, blockers, decide, named, sentToday } from './policy.mjs';
 import { canDraft, canSend, isPersonal, sendingAccount } from './routing.mjs';
 import { draftInboxes } from './scope.mjs';
@@ -95,7 +95,8 @@ export class Outbox {
       }
     } catch (error) {
       // A draft that is there but not finished is kept in mind, so that the next try completes that one.
-      await this.change(id, current => { current.gmailError = error instanceof AppError ? error.message : 'Gmail could not be reached.'; if (error.draft) current.gmail = { ...error.draft, unfinished: true, at: this.stamp() }; });
+      // One that still holds the version before is written again before it is shown or sent, so that no old text or resume goes out.
+      await this.change(id, current => { current.gmailError = error instanceof AppError ? error.message : 'Gmail could not be reached.'; if (error.draft) current.gmail = { ...error.draft, unfinished: true, at: this.stamp() }; else if (current.gmail?.id) current.gmail = { ...current.gmail, unfinished: true }; });
       if (error.code === 'AUTH_REVOKED') await this.selfPause('AUTH_REVOKED');
       return false;
     }
@@ -114,14 +115,16 @@ export class Outbox {
     if (found.messageId === draft.gmail.messageId) return 'same';
     // Where the files of a draft cannot be seen, your approved resume is attached to it again, so that nothing else goes out.
     const unseen = found.attachments === null, attachmentIds = unseen ? [...draft.attachmentIds] : [], strangeFiles = [];
+    // A resume you removed from InboxPilot still hangs on the draft in Gmail: that file is known, not a strange one.
+    const removed = draft.lostResume || {}, lost = draft.attachmentIds.find(id => !state.attachments.some(item => item.id === id));
     for (const file of found.attachments || []) {
-      const bytes = file.id ? await this.mail.attachment(account.id, found.messageId, file.id) : null;
-      const own = bytes && state.attachments.find(item => item.approved && item.sha256 === hash(bytes));
-      if (own) attachmentIds.push(own.id); else strangeFiles.push(file.name);
+      const bytes = file.id ? await this.mail.attachment(account.id, found.messageId, file.id) : null, print = bytes && hash(bytes);
+      const own = print && state.attachments.find(item => item.approved && item.sha256 === print);
+      if (own) attachmentIds.push(own.id); else if (lost && print && (print === removed.sha256 || (!removed.sha256 && draft.resumeReason?.replace(/[^a-zA-Z0-9._ -]/g, '_').startsWith(`${file.name} `)))) attachmentIds.push(lost); else strangeFiles.push(file.name);
     }
     const everyone = [...found.to, ...found.cc, ...found.bcc], to = found.to[0] || '';
     const others = [...new Set(everyone.filter(email => email !== to))];
-    const text = plain(found.body) === plain(draft.body) ? draft.body : found.body, subject = found.subject.replace(/[\r\n]+/g, ' ').slice(0, 300);
+    const read = plain(found.body), text = read === plain(draft.body) || read === plain(draftText(letterHtml(draft.body))) ? draft.body : found.body, subject = found.subject.replace(/[\r\n]+/g, ' ').slice(0, 300);
     const same = to === draft.to && !others.length && !strangeFiles.length && subject === draft.subject && text === draft.body && attachmentIds.join() === draft.attachmentIds.join();
     const next = { ...draft, to, others, strangeFiles, subject, body: text, attachmentIds };
     // A letter changed by hand is checked again before it may go out.
@@ -129,6 +132,7 @@ export class Outbox {
     await this.change(id, (current, data) => {
       Object.assign(current, { to, others, strangeFiles, subject, body: text, attachmentIds, gmail: { id: found.id, messageId: found.messageId, threadId: found.threadId, at: this.stamp() } });
       if (same) return;
+      if (attachmentIds.join() !== draft.attachmentIds.join()) current.resumeBy = 'you';
       current.approval = null; current.google = null; current.editedInGmail = this.stamp(); current.yours = true;
       if (notes) { const own = draft.letterNotes || []; current.reviewNotes = [...notes, ...(current.reviewNotes || []).filter(item => !own.includes(item))]; current.letterNotes = notes; }
       note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version${unseen && attachmentIds.length ? ', with your approved resume attached again' : ''}.`, this.stamp(), draftInboxes(data, current));

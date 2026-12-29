@@ -156,7 +156,7 @@ export class ProfileService {
       for (const change of chosen) { const label = change.kind === 'set' ? 'Details' : change.label; groups.set(label, (groups.get(label) || 0) + 1); }
       const state = this.store.read(), missing = completeness(state.profile, { chunks: 1, approvedResumes: 1 }).items.filter(item => !item.done).map(item => item.label);
       return {
-        filled: chosen.length, found: [...groups].map(([label, count]) => ({ label, count })), missing, roles: roles.filter(role => chosen.some(change => change.field === 'targetRoles' && change.proposed === role.title)),
+        kind: read.kind, filled: chosen.length, found: [...groups].map(([label, count]) => ({ label, count })), missing, roles: roles.filter(role => chosen.some(change => change.field === 'targetRoles' && change.proposed === role.title)),
         notes: [...review.notes.filter(note => !/^Left out|^No student or employee ID/.test(note)), ...applied.notes.filter(note => !/Confirm your details/.test(note))], jobTypes: chosen.filter(change => change.field === 'jobTypes').map(change => change.proposed), complete: !!structured || !!read.model,
         review: rest.length ? this.remember({ ...saved, id: randomUUID(), createdAt: this.now(), changes: rest, notes: ['These differ from what you already have. Tick the ones you want to use instead.'] }) : null,
       };

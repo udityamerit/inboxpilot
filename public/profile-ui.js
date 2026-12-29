@@ -155,7 +155,6 @@
 
   // ---------- Your resume fills your profile ----------
   const STEPS = { reading: 'Reading your resume…', roles: 'Working out which roles suit you…', saving: 'Filling in your profile…' };
-  let lastFile = null;
   async function toBase64(file) {
     const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';
     for (let i = 0; i < bytes.length; i += 65536) binary += String.fromCharCode(...bytes.subarray(i, i + 65536));
@@ -177,6 +176,9 @@
     }
     if (result.jobTypes.length) root.append(make('p', `Looking for: ${result.jobTypes.map(type => type === 'Internship' ? 'internships' : 'full-time jobs').join(' and ')}. Change this under Education, links and preferences.`));
     if (result.missing.length) root.append(make('p', `Not in your resume, so left empty: ${result.missing.join(', ')}. Add them below if you can; many drives ask for them.`));
+    if (result.resume?.used) root.append(make('p', `${result.resume.name} goes with your applications from now on. You can choose another one under Resumes to attach.`));
+    else if (result.resume?.why === 'kind') root.append(make('p', 'This file only fills your profile. It is not sent with your applications; upload your resume as a PDF for that.', 'field-hint'));
+    else if (result.resume?.why) root.append(make('p', `This resume is not attached to your applications yet. ${result.resume.why}`, 'field-hint'));
     for (const line of result.notes) root.append(make('p', line, 'field-hint'));
     root.hidden = false;
   }
@@ -191,9 +193,6 @@
       const result = await api('/api/profile/resume', body);
       await loadAutomation(true);
       showFilled(result); showConfirm();
-      // Offer to attach it, unless this same file is already an approved resume.
-      const known = automationState.attachments.some(file => file.approved);
-      el('resume-attach-row').hidden = !lastFile || /\.(?:tex|md)$/i.test(lastFile.name); el('resume-attach').checked = !known;
       if (result.review) { review = result.review; renderReview(); }
       notify(result.filled ? 'Your profile is filled in. Check it, then choose Everything is correct.' : 'Nothing new was found in this resume.');
     } catch (error) { notify(friendlyError(error), true); el('resume-file-name').textContent = 'PDF or Word, up to 8 MB. You can also drop it here.'; }
@@ -203,27 +202,20 @@
     if (!file) return;
     if (!/\.(?:pdf|docx|txt|tex|md)$/i.test(file.name)) return notify('Choose your resume as a PDF or Word file.', true);
     if (file.size > 8 * 1024 ** 2) return notify('Choose a file smaller than 8 MB.', true);
-    lastFile = { name: file.name, data: await toBase64(file) };
-    await fillFrom(lastFile, file.name);
+    await fillFrom({ name: file.name, data: await toBase64(file) }, file.name);
   }
   el('hub-file').onchange = () => useFile(el('hub-file').files[0]);
   const drop = el('resume-drop');
   for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('over'); });
   for (const type of ['dragleave', 'drop']) drop.addEventListener(type, () => drop.classList.remove('over'));
   drop.addEventListener('drop', event => { event.preventDefault(); useFile(event.dataTransfer?.files?.[0]); });
-  window.fillFromLibrary = (id, name) => { lastFile = null; el('resume-fill-title').scrollIntoView({ behavior: 'smooth', block: 'center' }); return fillFrom({ id }, name); };
+  window.fillFromLibrary = (id, name) => { el('resume-fill-title').scrollIntoView({ behavior: 'smooth', block: 'center' }); return fillFrom({ id }, name); };
   // One choice confirms everything shown in the two forms, with any corrections made there.
   el('resume-correct').onclick = function () { perform(this, async () => {
     await saveHub();
     await api('/api/profile', { ...Object.fromEntries(['name', 'email', 'identity', 'skills', 'projects', 'interests', 'persona'].map(key => [key, el('profile-' + key).value])), confirmed: true });
-    let attached = false;
-    if (lastFile && !el('resume-attach-row').hidden && el('resume-attach').checked) {
-      const added = await api('/api/resumes/upload', { ...lastFile, tags: '' });
-      const file = (await api('/api/automation/state')).attachments.find(item => item.id === added.id);
-      await api('/api/resumes/approve', { id: file.id, sha256: file.sha256, makeDefault: !automationState.attachments.some(item => item.approved) }); attached = true;
-    }
-    lastFile = null; await loadAutomation(true); el('resume-confirm').hidden = true;
-    notify(attached ? 'Your profile is complete, and this resume is ready to attach.' : 'Your profile is confirmed.');
+    await loadAutomation(true); el('resume-confirm').hidden = true;
+    notify(mainResume() ? `Your profile is confirmed. ${mainResume().name} goes with your applications.` : 'Your profile is confirmed.');
   }, false); };
 
   // Pressing the button is what lets InboxPilot open GitHub or your page, once.

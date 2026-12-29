@@ -4,6 +4,21 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
+### Fixed
+
+- **Your resume is attached again.** The resume your profile was filled from now goes with every application. Before, it had to be approved once more by hand, and applications whose earlier resume had been removed stayed without one ("An approved attachment is missing").
+- **Your signature stands at the end of a letter exactly once.** One that starts with your name instead of "Best regards," was not recognised and could appear twice.
+- An application always opens, also when its resume was removed. It then says what to do.
+- When a change could not be written to Gmail, the version before can no longer be sent.
+
+### Changed
+
+- **Applications that wait already are brought up to date by themselves**, in InboxPilot and in your Gmail Drafts: they get your resume and your full signature. What you wrote in a letter, a resume you chose for one application and everything that was sent stay as they are. Nothing is sent by this.
+- **Links in your signature are short and direct.** `https://www.google.com/url?q=http://github.com/…` becomes `github.com/…`. They can be clicked in the letter, and no link-shortening service is used.
+- **Profile & resumes** shows which resume goes with your applications, and **Use for my applications** chooses another one. Under **Application rules** you can still let each application get the resume closest to the job. If you had several approved resumes, that stays as it was.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

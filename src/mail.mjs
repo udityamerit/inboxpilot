@@ -66,6 +66,9 @@ export function parseMessage(message) {
   return { id: message.id, threadId: message.threadId, subject: headers.subject || '(No subject)', from, replyTo, fromName: (headers.from || '').split('<')[0].replaceAll('"','').trim(), messageId: headers['message-id'] || '', receivedAt: new Date(Number(message.internalDate) || Date.now()).toISOString(), text: (bestText(plain.join('\n'), html.join('\n')) || decodeEntities(message.snippet || '')).slice(0, 60000), calendars, attachments };
 }
 
+// A draft's formatted text as plain text. Its links stand between other words, so nothing is put in their place.
+export const draftText = html => stripHtml(String(html).replace(/<\/?a\b[^>]*>/gi, ''));
+
 // Every address in a To, Cc or Bcc line.
 const addresses = value => (String(value || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).map(item => item.toLowerCase());
 // A draft as it stands in Gmail: who it goes to, its text and its files. Text written in Gmail's own editor has a formatted
@@ -79,7 +82,7 @@ export function parseDraft(draft) {
     if (!part.filename && part.body?.data && part.mimeType === 'text/html') html.push(decode(part.body.data));
     for (const child of part.parts || []) walk(child);
   })(message.payload || {});
-  const body = html.length ? stripHtml(html.join('\n')) : plain.join('\n').replace(/\r/g, '').trim();
+  const body = html.length ? draftText(html.join('\n')) : plain.join('\n').replace(/\r/g, '').trim();
   return { id: draft.id, messageId: message.id || '', threadId: message.threadId || '', to: addresses(headers.to), cc: addresses(headers.cc), bcc: addresses(headers.bcc), subject: headers.subject || '', body, attachments: parsed.attachments };
 }
 
@@ -117,31 +120,51 @@ export function safeLinks(text) {
   }).slice(0,5);
 }
 
+const GONE = 'The resume of this application is no longer in InboxPilot. Choose another one first.';
 export function approvalHash(draft, attachments) {
   return hash({ accountId: draft.accountId, to: draft.to, subject: draft.subject, body: draft.body, threadId: draft.threadId, messageId: draft.messageId, ...(draft.gmail?.messageId ? { gmail: draft.gmail.messageId } : {}), attachments: draft.attachmentIds.map(id => {
-    const file = attachments.find(file => file.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'An approved attachment is missing.');
+    const file = attachments.find(file => file.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', GONE);
     return { id, hash: file.sha256, name: file.name };
   }) });
+}
+
+// The letter with links that open with a click, also where they are written short ("GitHub: github.com/asha-verma"). A short
+// one counts only as a whole entry of a line, so that "Node.js" or "socket.io" in a sentence stays a word.
+const escapeHtml = text => text.replace(/[&<>"]/g, sign => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[sign]));
+const LINKS = /(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])|(?<=(?:^|[:|•·])[ \t]*)((?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<>"'|]*[^\s<>"'|.,;:!?)\]])?)(?=[ \t]*(?:$|[|•·]))/gi;
+const PAGE = /(?:^|\W)(?:portfolio|website|web|site|blog|homepage|home page|page|demo|live|link)\s*[:–-]\s*$/i;
+export function letterHtml(body) {
+  const line = text => {
+    let out = '', from = 0;
+    const links = [...text.matchAll(LINKS)], pages = links.some(([shown]) => shown.includes('/'));
+    // A bare name such as Node.js or ASP.NET is a link only where a page is meant: after "Portfolio:", or beside other links.
+    for (const match of links.filter(({ 0: shown, index }) => pages || shown.includes('/') || PAGE.test(text.slice(0, index)))) { const shown = match[0]; out += `${escapeHtml(text.slice(from, match.index))}<a href="${escapeHtml(match[1] ? shown : `https://${shown}`)}">${escapeHtml(shown)}</a>`; from = match.index + shown.length; }
+    return out + escapeHtml(text.slice(from));
+  };
+  return `<div dir="ltr">${String(body).replace(/\r/g, '').split('\n').map(text => `<div>${text.trim() ? line(text) : '<br>'}</div>`).join('')}</div>`;
 }
 
 // The same message in parts, for a gateway that builds it itself. `replyTo` is Gmail's id of the email it answers. The
 // files are checked by mimeMessage(), which is always built first.
 export const letterParts = (draft, attachments, replyTo = '') => ({
-  to: draft.to || '', subject: draft.subject, body: draft.body, replyTo,
+  to: draft.to || '', subject: draft.subject, body: draft.body, html: letterHtml(draft.body), replyTo,
   files: draft.attachmentIds.map(id => attachments.find(file => file.id === id)).map(file => ({ name: file.name.replace(/[^a-zA-Z0-9._ -]/g, '_'), mimeType: file.mimeType, data: file.data })),
 });
 
 // `unfinished` allows a draft without a recipient yet, which Gmail can keep but never send.
 export function mimeMessage(draft, from, attachments, { unfinished = false } = {}) {
   if (!address(from) || (!address(draft.to) && !(unfinished && !draft.to)) || /[\r\n]/.test(draft.subject) || draft.subject.length > 300) throw new AppError('INVALID_RECIPIENT', 'Check the recipient’s email address and the subject, then try again.');
-  const boundary = 'om_' + randomBytes(18).toString('hex');
+  const boundary = 'om_' + randomBytes(18).toString('hex'), versions = 'om_' + randomBytes(18).toString('hex');
   const encoded = value => `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`;
   const wrap = bytes => bytes.toString('base64').match(/.{1,76}/g)?.join('\r\n') || '';
   const lines = [`From: ${from}`, ...(draft.to ? [`To: ${draft.to}`] : []), `Subject: ${encoded(draft.subject)}`, `Message-ID: <${draft.id}@ollama-mail.local>`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`];
   if (/^<[^<>\s]+@[^<>\s]+>$/.test(draft.messageId || '')) lines.push(`In-Reply-To: ${draft.messageId}`, `References: ${draft.messageId}`);
-  lines.push('', `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(draft.body)));
+  // The letter twice, as every email program expects it: as plain text, and with links to click.
+  lines.push('', `--${boundary}`, `Content-Type: multipart/alternative; boundary="${versions}"`, '');
+  for (const [type, text] of [['text/plain', draft.body], ['text/html', letterHtml(draft.body)]]) lines.push(`--${versions}`, `Content-Type: ${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(text)));
+  lines.push(`--${versions}--`, '');
   for (const id of draft.attachmentIds) {
-    const file = attachments.find(item => item.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', 'Selected resume is unavailable.');
+    const file = attachments.find(item => item.id === id); if (!file) throw new AppError('ATTACHMENT_MISSING', GONE);
     const bytes = Buffer.from(file.data, 'base64'); if (hash(bytes) !== file.sha256) throw new AppError('ATTACHMENT_CHANGED', 'The attached resume changed since you approved it, so nothing was sent. Approve the resume again.');
     lines.push(`--${boundary}`, `Content-Type: ${file.mimeType}`, `Content-Disposition: attachment; filename="${file.name.replace(/[^a-zA-Z0-9._ -]/g,'_')}"`, 'Content-Transfer-Encoding: base64', '', wrap(bytes));
   }

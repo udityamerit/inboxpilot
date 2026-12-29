@@ -1,5 +1,6 @@
 import { AppError } from './errors.mjs';
 import { importResume, latexResume } from './documents.mjs';
+import { mainResume, usable, useResume } from './agent/resumes.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
 import { forgetAccount, forgetInLog } from './retention.mjs';
 import { canDraft } from './agent/routing.mjs';
@@ -37,7 +38,7 @@ export async function automationApi(path,input,engine) {
   // The profile hub: imports, the merge review, the knowledge base and the structured fields.
   if(path==='/api/profile/import')return engine.profiles.importFile(input);
   if(path==='/api/profile/import/resume')return engine.profiles.importFile(resumeFile(store,input.id));
-  if(path==='/api/profile/resume')return engine.profiles.fillFromResume(input.id?resumeFile(store,input.id):input);
+  if(path==='/api/profile/resume'){const file=input.id?resumeFile(store,input.id):input,{kind,...filled}=await engine.profiles.fillFromResume(file);return {...filled,resume:await engine.keepResume(file,kind)};}
   if(path==='/api/profile/resume/progress')return {step:engine.profiles.filling?.step||''};
   if(path==='/api/profile/import/github')return engine.profiles.importGitHub(input);
   if(path==='/api/profile/import/portfolio')return engine.profiles.importPortfolio(input);
@@ -139,10 +140,14 @@ export async function automationApi(path,input,engine) {
   }
   if(path==='/api/resumes/upload')return importResume(input,store);
   if(path==='/api/resumes/approve') {
-    await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');file.approved=true;if(input.makeDefault)state.settings.resumeId=file.id;note(state,'resume',`Resume approved for applications: ${file.name}${input.makeDefault?' (default)':''}.`);});return {approved:true};
+    await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!file||file.sha256!==input.sha256)throw new AppError('FILE_CHANGED','Review the current resume before approving it.');const first=(input.makeDefault||state.settings.resumePick!=='closest')&&!mainResume(state)&&(input.makeDefault||!state.attachments.some(usable))&&file.mimeType!=='application/x-tex';file.approved=true;if(first)useResume(state,file.id);note(state,'resume',`Resume approved for applications: ${file.name}${first?' (default)':''}.`);});return {approved:true};
+  }
+  // The approved resume that goes with every application.
+  if(path==='/api/resumes/default') {
+    await store.update(state=>{const file=state.attachments.find(file=>file.id===input.id);if(!usable(file))throw new AppError('RESUME_REQUIRED','Approve this resume first, then make it your default.');useResume(state,file.id);note(state,'resume',`${file.name} now goes with your applications.`);});return {saved:true};
   }
   if(path==='/api/resumes/remove') {
-    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');const file=state.attachments.find(file=>file.id===input.id);state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id)state.settings.resumeId='';if(file)note(state,'resume',`Resume removed from this computer: ${file.name}.`);});return {removed:true};
+    await store.update(state=>{if(state.drafts.some(draft=>draft.attachmentIds.includes(input.id)&&['sending','uncertain'].includes(draft.status)))throw new AppError('FILE_IN_USE','Resolve pending sends before removing this resume.');const file=state.attachments.find(file=>file.id===input.id);state.attachments=state.attachments.filter(file=>file.id!==input.id);if(state.settings.resumeId===input.id)state.settings.resumeId='';if(file)for(const draft of state.drafts)if(draft.attachmentIds.includes(file.id))draft.lostResume={name:file.name,sha256:file.sha256};if(file)note(state,'resume',`Resume removed from this computer: ${file.name}.`);});return {removed:true};
   }
   if(path==='/api/resumes/file') {
     const file=store.read().attachments.find(file=>file.id===input.id);if(!file)throw new AppError('FILE_MISSING','Resume not found.');return {name:file.name,data:file.data,mimeType:file.mimeType};

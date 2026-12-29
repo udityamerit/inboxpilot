@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { AppError } from '../errors.mjs';
-import { address, bare, bestText, stripHtml } from '../mail.mjs';
+import { address, bare, bestText, draftText } from '../mail.mjs';
 import { clientOf } from '../oauth-clients.mjs';
 import { MailGateway } from './gateway.mjs';
 import { KEPT, RequestMeter, costOf } from './meter.mjs';
@@ -257,7 +257,7 @@ export class GmailMcp extends MailGateway {
     const now = await mcp.callTool('get_draft', { draftId: draft.id, messageFormat: 'METADATA_ONLY' });
     return { id: draft.id, messageId: now.messageId || '', threadId: now.threadId || draft.threadId || '', others: [...(now.ccRecipients || []), ...(now.bccRecipients || [])].map(email => address(email) || String(email)) };
   }
-  fields(letter) { return { ...(letter.to ? { to: [letter.to] } : {}), subject: letter.subject, body: letter.body }; }
+  fields(letter) { return { ...(letter.to ? { to: [letter.to] } : {}), subject: letter.subject, body: letter.body, ...(letter.html ? { htmlBody: letter.html } : {}) }; }
   files(letter) { return letter.files.length ? { attachments: letter.files.map(file => ({ filename: file.name, mimeType: file.mimeType, content: file.data })) } : {}; }
 
   async createDraft(accountId, raw, threadId = '', letter = null) {
@@ -282,7 +282,7 @@ export class GmailMcp extends MailGateway {
     const people = list => (list || []).map(email => address(email)).filter(Boolean);
     return {
       id, messageId: found.messageId || '', threadId: found.threadId || '', to: people(found.toRecipients), cc: people(found.ccRecipients), bcc: people(found.bccRecipients), subject: found.subject || '',
-      body: found.htmlBody ? stripHtml(found.htmlBody) : String(found.plaintextBody || '').replace(/\r/g, '').trim(), attachments: null,
+      body: found.htmlBody ? draftText(found.htmlBody) : String(found.plaintextBody || '').replace(/\r/g, '').trim(), attachments: null,
     };
   }
   // Only the drafts asked about are looked at, one small request each.

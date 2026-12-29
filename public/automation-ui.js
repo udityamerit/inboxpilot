@@ -16,8 +16,14 @@ let formsFilled=false;
 const FORMS=['save-profile','hub-save','save-schedule'];
 const lockForms=locked=>{formsFilled=!locked;for(const id of FORMS)$(id).disabled=locked;};
 lockForms(true);
+// While waiting applications get their resume and signature, the page looks again by itself, less often after a minute.
+let renewalWatch=null,renewalLooks=0;
+function watchRenewal() {
+  clearTimeout(renewalWatch);if(!automationState.renewing){renewalLooks=0;return;}
+  renewalWatch=setTimeout(()=>document.hidden?watchRenewal():loadAutomation(false),++renewalLooks>15?30000:4000);
+}
 async function loadAutomation(fillForms=false) {
-  try {const requests=automationState?.requests;automationState=await api('/api/automation/state',undefined,automationState?undefined:AbortSignal.timeout(FIRST_ANSWER));renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);pageReady();}
+  try {const requests=automationState?.requests;automationState=await api('/api/automation/state',undefined,automationState?undefined:AbortSignal.timeout(FIRST_ANSWER));renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);watchRenewal();pageReady();}
   catch(error){
     // Never show empty pages as if nothing were there: say that loading failed, and try again.
     if(!automationState&&error.status!==423){profileNotShown('InboxPilot could not load your profile just now. Nothing was removed. It tries again by itself.');if(!loadAutomation.again)notify(friendlyError(error),true);loadAutomation.again=setTimeout(()=>loadAutomation(true),4000);return;}
@@ -26,10 +32,17 @@ async function loadAutomation(fillForms=false) {
 }
 // One part that cannot be shown must not leave the others empty. What went wrong is noted for App health.
 const showPart=draw=>{try{draw();}catch(error){pageProblem(error);}};
-function populateResumes(select,selectedId='') {
-  select.replaceChildren(new Option('Choose an approved resume',''));
+function populateResumes(select,selectedId='',none='Choose an approved resume') {
+  select.replaceChildren(new Option(none,''));
   for(const file of automationState.attachments.filter(item=>item.approved&&item.mimeType!=='application/x-tex'))select.add(new Option(file.name,file.id));
   select.value=selectedId;
+}
+// The resume that goes with every application, or nothing when each one gets the closest.
+const mainResume=()=>automationState.settings.resumePick==='closest'?null:automationState.attachments.find(file=>file.id===automationState.settings.resumeId&&file.approved&&file.mimeType!=='application/x-tex')||null;
+// The list in Application rules follows what is stored, unless you have just chosen something else there.
+function showDefaultResume(select=$('default-resume')) {
+  const stored=mainResume()?.id||'',picked=select.value!==(select.dataset.stored??select.value)&&automationState.attachments.some(file=>file.id===select.value&&file.approved)?select.value:stored;
+  populateResumes(select,picked,automationState.attachments.some(file=>file.approved)?'The one closest to each job':'No approved resume yet');select.dataset.stored=stored;
 }
 function renderAutomation() {
   const s=automationState;
@@ -108,7 +121,7 @@ function fillAutomationForms() {
   $('application-template').value=s.settings.template;$('application-signature').value=s.settings.signature||'';
   $('rules-applications').value=s.settings.applications||'manual';$('rules-recruiter').value=s.settings.sources?.recruiter||'same';$('rules-placement').value=s.settings.sources?.placement||'same';$('rules-undo').value=s.settings.undoMinutes;$('rules-cap').value=s.settings.dailyCap;
   $('rules-quiet').checked=!!s.settings.quietHours?.on;$('rules-quiet-from').value=s.settings.quietHours?.from||'23:00';$('rules-quiet-to').value=s.settings.quietHours?.to||'07:00';$('rules-only').value=(s.settings.onlyTo||[]).join(', ');$('rules-blocked').value=(s.settings.blocked||[]).join(', ');
-  populateResumes($('default-resume'),s.settings.resumeId);
+  $('default-resume').value='';delete $('default-resume').dataset.stored;showDefaultResume();
   if(s.overleaf){$('overleaf-url').value=s.overleaf.url;$('overleaf-authorized').checked=true;}
   fillModelSelect($('schedule-model'),s.settings.model||selected);
   lockForms(false);
@@ -288,13 +301,15 @@ function draftCard(draft,page=false) {
   const card=make('article',undefined,`record ${draft.status}`),waiting=draft.status==='outbox',stopped=automationState.sending?.paused||automationState.sending?.auto,wait=waiting?minutesTo(draft.sendAt):0;card.dataset.id=draft.id;
   const label=waiting?(stopped?'waits: sending is paused':wait>90?`goes out ${dateText(draft.sendAt)}`:`goes out in ${wait||1} ${wait>1?'minutes':'minute'}`):{review:'waits for you',sending:'sending now',sent:draft.bounced?'not delivered':'sent',uncertain:'not confirmed'}[draft.status]||draft.status;
   card.append(make('span',label,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to||'no recipient yet'}`,'meta'));
-  card.append(make('p','Resume: '+(draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name||'Missing file').join(', ')||'none attached')));
+  const files=draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name).filter(Boolean),lacks=!files.length&&['review','outbox'].includes(draft.status)&&!draft.strangeFiles?.length;
+  card.append(make('p','Resume: '+(files.join(', ')||(draft.status==='sent'&&draft.lostResume?`${draft.lostResume.name} (no longer in InboxPilot)`:draft.strangeFiles?.join(', ')||'none attached yet'))));
+  if(lacks)card.append(make('p',automationState.attachments.some(file=>file.approved&&file.mimeType!=='application/x-tex')?'Your resume is being attached. This takes a moment.':'Add your resume under Profile & resumes. InboxPilot then attaches it here by itself.','review-warning'));
   if(draft.status==='sent')card.append(make('p',`Sent ${dateText(draft.sentAt)}${draft.sentFrom==='gmail'?' by you, from Gmail':draft.approval?.mode==='rule'?' automatically':' with your approval'}.`,'meta'));
   if(draft.bounced)card.append(make('p',`Not delivered: ${draft.bounced.why}. ${draft.bounced.next}`,'review-warning'));
   if(draft.writer)card.append(make('p',`Written for this job in your style by ${draft.writer}`,'meta'));
   if(draft.editedInGmail&&draft.status!=='sent')card.append(make('p',`You changed this draft in Gmail (${dateText(draft.editedInGmail)}). InboxPilot uses that version.`,'meta'));
   if(draft.fit)card.append(make('p',draft.fit.text,'fit-line'));
-  if(draft.resumeReason)card.append(make('p',draft.resumeReason,'meta'));
+  if(draft.resumeReason&&files.length)card.append(make('p',draft.resumeReason,'meta'));
   if(draft.status==='review')for(const why of draft.held||[])card.append(make('p',draft.google?why:`${draft.mode==='automatic'?'Held':'Worth checking'}: ${why}`,'review-warning'));
   if(['review','outbox','uncertain'].includes(draft.status))for(const note of draft.reviewNotes||[])if(!(draft.held||[]).some(why=>why.endsWith(note)))card.append(make('p',note,'review-warning'));
   if(draft.gmailError&&['review','outbox'].includes(draft.status))card.append(make('p',`This draft is not up to date in your Gmail yet. ${draft.gmailError}`,'review-warning'));
@@ -339,19 +354,28 @@ function renderDraftEditor(card,draft,seen) {
   const close=make('button','Close','secondary');close.type='button';close.onclick=()=>{editor.remove();renderDrafts();};actions.append(close);
   editor.append(actions);card.append(editor);
 }
+// The chosen resume as it is saved. The last choice of one is remembered while each application gets the closest.
+function chosenResume() {const id=$('default-resume').value;return $('default-resume').options.length<2?{}:id?{resumeId:id,resumePick:'always'}:{resumePick:'closest'};}
+// What removing a resume means for the applications that wait with it.
+function removalText(file,ready) {
+  const count=automationState.drafts.filter(draft=>['review','outbox'].includes(draft.status)&&draft.attachmentIds.includes(file.id)).length;if(!count)return '';
+  const others=ready-(file.approved?1:0)>0;return ` It is attached to ${count===1?'1 waiting application, which':`${count} waiting applications, which`} ${others?`${count===1?'gets':'get'} your other approved resume instead`:'cannot be sent until you add another resume'}.`;
+}
 function renderResumes() {
   // Keep the settings list in step with the library; a removed resume must not stay selectable.
-  const current=$('default-resume').value,usable=automationState.attachments.some(item=>item.id===current&&item.approved);
-  populateResumes($('default-resume'),usable?current:automationState.settings.resumeId||'');
+  showDefaultResume();
+  const main=mainResume(),ready=automationState.attachments.filter(file=>file.approved&&file.mimeType!=='application/x-tex').length;
+  $('resume-rule').textContent=main?`${main.name} goes with your applications.`:ready?'Each application gets the approved resume closest to the job.':automationState.attachments.length?'No resume is approved yet, so applications have none to attach. Approve one below.':'Upload your resume above. It fills your profile and goes with your applications.';
   const root=$('resumes-list');root.replaceChildren();
   for(const file of automationState.attachments) {
-    const card=make('article',undefined,'record');card.append(make('h3',file.name),make('p',`${file.approved?'Approved for use':'Needs review'} · ${sizeText(file.size)}`,'meta'));
+    const card=make('article',undefined,'record');card.append(make('h3',file.name),make('p',`${file.id===main?.id?'Goes with your applications':file.approved?'Approved for use':'Needs review'} · ${sizeText(file.size)}`,'meta'));
     const preview=make('details');preview.append(make('summary','See the text InboxPilot read'),make('p',file.textPreview,'resume-preview'));card.append(preview);
     const actions=make('div',undefined,'actions');
     actions.append(action('Download / review',async()=>{const result=await api('/api/resumes/file',{id:file.id});const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));downloadData(result.name,bytes,result.mimeType);}));
     if(!file.approved)actions.append(action('Approve this resume',async()=>{await api('/api/resumes/approve',{id:file.id,sha256:file.sha256,makeDefault:!automationState.settings.resumeId&&!automationState.attachments.some(item=>item.approved&&item.mimeType!=='application/x-tex')});notify('Resume approved. It can now be attached to applications.');}));
+    if(file.approved&&file.id!==main?.id&&file.mimeType!=='application/x-tex')actions.append(action('Use for my applications',async()=>{await api('/api/resumes/default',{id:file.id});notify('Your applications go out with this resume now.');}));
     actions.append(action('Fill my profile from this',()=>window.fillFromLibrary(file.id,file.name)));
-    actions.append(action('Remove',async()=>{if(!await askUser({title:'Remove this resume?',text:`${file.name} will be removed from InboxPilot. This cannot be undone.`,yes:'Remove',danger:true}))return;await api('/api/resumes/remove',{id:file.id});notify('Resume removed.');}));card.append(actions);root.append(card);
+    actions.append(action('Remove',async()=>{if(!await askUser({title:'Remove this resume?',text:`${file.name} will be removed from InboxPilot. This cannot be undone.${removalText(file,ready)}`,yes:'Remove',danger:true}))return;await api('/api/resumes/remove',{id:file.id});notify('Resume removed.');}));card.append(actions);root.append(card);
   }
 }
 // Local models plus the top free models of every cloud provider the person has connected and allowed.
@@ -511,7 +535,7 @@ $('connect-personal').onclick=function(){perform(this,()=>startGoogleSignIn({per
 document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});
 function showSyncFields(){$('schedule-interval-row').hidden=$('schedule-sync').value!=='interval';$('schedule-times-row').hidden=$('schedule-sync').value!=='times';}
 $('schedule-sync').onchange=showSyncFields;
-$('save-schedule').onclick=function(){perform(this,async()=>{const chosen=[$('rules-applications').value,$('rules-recruiter').value,$('rules-placement').value];if(chosen.includes('automatic')&&!automationState.sending?.automatic&&!await askAutomatic(Number($('rules-undo').value)))return;if(!await askFewerDays(Number($('schedule-keep').value)))return;await api('/api/settings',{enabled:$('schedule-enabled').checked,sync:$('schedule-sync').value,intervalMinutes:Number($('schedule-interval').value),jobPortals:$('schedule-portals').value.split(',').map(v=>v.trim()).filter(Boolean),times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),keepDays:Number($('schedule-keep').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,resumeId:$('default-resume').value,applications:$('rules-applications').value,sources:{recruiter:$('rules-recruiter').value,placement:$('rules-placement').value},undoMinutes:Number($('rules-undo').value),dailyCap:Number($('rules-cap').value),quietHours:{on:$('rules-quiet').checked,from:$('rules-quiet-from').value,to:$('rules-quiet-to').value},onlyTo:listOf('rules-only'),blocked:listOf('rules-blocked'),automaticCloud:$('rules-cloud').checked,template:$('application-template').value,signature:$('application-signature').value});notify('Schedule and permissions saved.');});};
+$('save-schedule').onclick=function(){perform(this,async()=>{const chosen=[$('rules-applications').value,$('rules-recruiter').value,$('rules-placement').value];if(chosen.includes('automatic')&&!automationState.sending?.automatic&&!await askAutomatic(Number($('rules-undo').value)))return;if(!await askFewerDays(Number($('schedule-keep').value)))return;await api('/api/settings',{enabled:$('schedule-enabled').checked,sync:$('schedule-sync').value,intervalMinutes:Number($('schedule-interval').value),jobPortals:$('schedule-portals').value.split(',').map(v=>v.trim()).filter(Boolean),times:$('schedule-times').value.split(',').map(v=>v.trim()).filter(Boolean),timezone:$('schedule-zone').value.trim(),query:$('schedule-query').value,lookbackDays:Number($('schedule-lookback').value),keepDays:Number($('schedule-keep').value),model:$('schedule-model').value,calendar:$('schedule-calendar').checked,notifications:$('schedule-notifications').checked,reminderMinutes:Number($('reminder-minutes').value),autoDraft:$('auto-draft').checked,...chosenResume(),applications:$('rules-applications').value,sources:{recruiter:$('rules-recruiter').value,placement:$('rules-placement').value},undoMinutes:Number($('rules-undo').value),dailyCap:Number($('rules-cap').value),quietHours:{on:$('rules-quiet').checked,from:$('rules-quiet-from').value,to:$('rules-quiet-to').value},onlyTo:listOf('rules-only'),blocked:listOf('rules-blocked'),automaticCloud:$('rules-cloud').checked,template:$('application-template').value,signature:$('application-signature').value});notify('Schedule and permissions saved.');});};
 $('learn-style').onclick=function(){perform(this,async()=>{const accountId=$('scan-account').value||automationState.accounts[0]?.id;if(!accountId)throw new Error('Connect a Gmail account first.');notify('Reading your Sent mail (read-only)…');const result=updateSignatureFrom(await api('/api/style/learn',{accountId}));notify(`Learned your style from ${result.learned} sent applications. Nothing was sent or changed in Gmail.`);});};
 $('clear-style').onclick=function(){perform(this,async()=>{await api('/api/style/clear',{});notify('Learned style removed from this computer.');});};
 $('enable-startup').onclick=function(){perform(this,async()=>{await api('/api/startup',{enabled:true});notify('InboxPilot will start after you sign in to Windows.');});};

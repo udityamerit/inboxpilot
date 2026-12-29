@@ -5,6 +5,8 @@ import { parseDraft } from '../src/mail.mjs';
 
 const split = (text, mark) => { const at = text.indexOf(mark); return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + mark.length)]; };
 const headersOf = text => text.replace(/\r\n[ \t]+/g, ' ').split('\r\n').filter(Boolean).map(line => { const [name, value] = split(line, ':'); return { name, value: value.trim().replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_, data) => Buffer.from(data, 'base64').toString()) }; });
+// The letter of a message: its plain text, or its formatted version.
+const textOf = (message, type = 'text/plain') => { const all = part => [part, ...(part.parts || []).flatMap(all)]; const found = all(message.payload).filter(part => !part.filename && part.body?.data); return Buffer.from((found.find(part => part.mimeType === type) || (type === 'text/plain' ? found[0] : null))?.body.data || '', 'base64url').toString(); };
 const header = (message, name) => message.payload.headers.find(item => item.name.toLowerCase() === name)?.value || '';
 
 export class SyntheticDrafts {
@@ -14,15 +16,16 @@ export class SyntheticDrafts {
   // The message as Gmail stores it, from the raw text InboxPilot hands over.
   message(raw, threadId = '') {
     const id = `gm-${++this.count}`, [head, body] = split(Buffer.from(raw, 'base64url').toString('latin1'), '\r\n\r\n');
-    const headers = headersOf(head), boundary = headers.find(item => /^content-type$/i.test(item.name))?.value.match(/boundary="([^"]+)"/)?.[1];
-    const parts = body.split(`--${boundary}`).slice(1, -1).map((part, index) => {
-      const [own, data] = split(part.replace(/^\r\n/, ''), '\r\n\r\n'), partHeaders = headersOf(own), type = partHeaders.find(item => /^content-type$/i.test(item.name))?.value.split(';')[0] || '';
+    const headers = headersOf(head), kind = list => list.find(item => /^content-type$/i.test(item.name))?.value || '', boundaryOf = list => kind(list).match(/boundary="([^"]+)"/)?.[1];
+    const partsOf = (text, boundary) => text.split(`--${boundary}`).slice(1, -1).map((part, index) => {
+      const [own, data] = split(part.replace(/^\r\n/, ''), '\r\n\r\n'), partHeaders = headersOf(own), type = kind(partHeaders).split(';')[0];
+      if (type.startsWith('multipart/')) return { mimeType: type, filename: '', body: { size: 0 }, parts: partsOf(data, boundaryOf(partHeaders)) };
       const filename = partHeaders.find(item => /^content-disposition$/i.test(item.name))?.value.match(/filename="([^"]*)"/)?.[1] || '', bytes = Buffer.from(data.replace(/\s/g, ''), 'base64');
       if (!filename) return { mimeType: type, filename: '', body: { data: bytes.toString('base64url'), size: bytes.length } };
       const attachmentId = `${id}:${index}`; this.files.set(attachmentId, bytes);
       return { mimeType: type, filename, body: { attachmentId, size: bytes.length } };
     });
-    return { id, threadId: threadId || `thread-${id}`, payload: { mimeType: 'multipart/mixed', headers, parts } };
+    return { id, threadId: threadId || `thread-${id}`, payload: { mimeType: 'multipart/mixed', headers, parts: partsOf(body, boundaryOf(headers)) } };
   }
   stop(name) { const error = this.fail[name]; if (error) { if (!error.keep) delete this.fail[name]; throw error; } }
   handle(accountId, id) { const found = this.drafts.get(id); return found?.accountId === accountId ? found : null; }
@@ -35,7 +38,7 @@ export class SyntheticDrafts {
   async deleteDraft(accountId, id) { this.calls.delete++; this.stop('deleteDraft'); return !!this.handle(accountId, id) && this.drafts.delete(id); }
   record(accountId, message) {
     const id = `sent-${this.sent.length + 1}`;
-    this.sent.push({ id, threadId: message.threadId, accountId, to: header(message, 'to').toLowerCase(), cc: header(message, 'cc'), subject: header(message, 'subject'), replyTo: header(message, 'in-reply-to'), messageId: header(message, 'message-id'), own: `<${id}@mail.synthetic.test>`, body: Buffer.from(message.payload.parts[0]?.body.data || '', 'base64url').toString(), files: message.payload.parts.filter(part => part.filename).map(part => part.filename), at: this.now() });
+    this.sent.push({ id, threadId: message.threadId, accountId, to: header(message, 'to').toLowerCase(), cc: header(message, 'cc'), subject: header(message, 'subject'), replyTo: header(message, 'in-reply-to'), messageId: header(message, 'message-id'), own: `<${id}@mail.synthetic.test>`, body: textOf(message), html: textOf(message, 'text/html'), files: message.payload.parts.filter(part => part.filename).map(part => part.filename), at: this.now() });
     return { id, threadId: message.threadId };
   }
   async sendDraft(accountId, id) {
