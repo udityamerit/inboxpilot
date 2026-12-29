@@ -1,10 +1,10 @@
 import { AppError } from './errors.mjs';
 import { cleanResumeText } from './profile-extract.mjs';
 import { shortLinks, signOff, signatureProblem, splitSignature } from './signature.mjs';
-import { GRADUATED, HAS_LINK, LACKS, SLOGAN_NAME, aboutTheJob, addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, readAI, repeatedRun, requirements, roleForOne, shows, standsWithout, strangeNames, studying, vocabulary, workFor } from './letter-facts.mjs';
+import { GRADUATED, HAS_LINK, LACKS, SLOGAN_NAME, aboutTheJob, addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, properSubject, readAI, repeatedRun, requirements, roleForOne, shows, smallMistakes, standsWithout, strangeNames, studying, vocabulary, workFor, wrongGreeting } from './letter-facts.mjs';
 
 // Raised when letters are held to more than before: waiting letters are then read once more (agent/letters.mjs).
-export const LETTER_VERSION = 3;
+export const LETTER_VERSION = 4;
 
 // Gmail's plain-text part hard-wraps lines; rebuild paragraphs and inline "<url>" links.
 export function unwrap(text) {
@@ -111,7 +111,7 @@ const CONTENT_STOP = new Set(['would', 'learning', 'learn', 'your', 'their', 'te
 // Facts the letter states must come from the candidate's own material or the job email.
 // `least` is the fewest words that make a full letter. `today` tells whether the degree is still ahead. `strict` holds a letter
 // the model wrote to more: it must say something about this very job.
-export function checkLetter(letter, { sources, examples, jobText, candidate = null, jobSkills = [], neverClaim = [], least = 120, today = null, strict = false, entries = [], resume = '' }) {
+export function checkLetter(letter, { sources, examples, jobText, candidate = null, jobSkills = [], neverClaim = [], least = 120, today = null, strict = false, entries = [], resume = '', company = '' }) {
   // Links the person already shared in their own applications are theirs to reuse.
   // GitHub's owner and repository names ignore case, so a link that differs only in case is the same link; so is one without the last slash.
   const sameLink = url => /^https?:\/\/(?:www\.)?github\.com\//i.test(url) ? url.toLowerCase().replace(/\/+$/, '') : url.replace(/\/+$/, '');
@@ -201,6 +201,9 @@ export function checkLetter(letter, { sources, examples, jobText, candidate = nu
     const strange = strangeNames(main, sources), copied = copiedRun(main, resume);
     if (strange.length) notes.push(`Check the spelling of these names; your resume and the job email do not have them: ${strange.slice(0, 4).join(', ')}.`);
     if (copied) notes.push(`The letter copies your resume word for word: “${copied}”. Say it in your own words, with fewer details.`);
+    const stranger = wrongGreeting(main, company, jobText);
+    if (stranger) notes.push(`The letter is written to ${stranger}, but this job is at ${company}.`);
+    notes.push(...smallMistakes(main, { jobText }));
     if (asksForLinks(jobText) && /https?:\/\//.test(String(sources)) && !HAS_LINK.test(letter.body)) notes.push('The job asks for links to your work, and the letter has none.');
   }
   const seen = new Set(), repeated = sentences(main).map(sentence => sentence.toLowerCase().replace(/\W+/g, ' ').trim()).filter(sentence => sentence.length > 30 && (seen.has(sentence) || !seen.add(sentence)));
@@ -231,14 +234,18 @@ export function letterFacts({ profile, resumeText = '', job, alert, style = {}, 
   // Each job and project of the resume, with what the profile adds about it.
   const more = [String(profile.projects || ''), ...evidence].flatMap(text => String(text).split('\n')), entries = entriesOf(resumeBody).map(entry => ({ ...entry, text: [entry.text, ...more.filter(line => entry.named.test(line))].join('\n') }));
   const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, full, sign].join('\n'), ends = { signature: own, name: profile.name };
-  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
+  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, company: String(alert.company || ''), ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
   // Sentences that claim what the job asks for and your own material does not show are left out, when the letter stands without them.
   const known = vocabulary(candidate, { tools: true }), asked = vocabulary(jobText), asks = requirements(namedSkills(jobText, alert.skills), candidate);
   const claimsTooMuch = sentence => LACKS.test(sentence) || (/\bbe learning\b/i.test(sentence) && knownAlready(sentence, candidate, alert.company).length > 0) || (!/\blearn(?:ing|t)?\b/i.test(sentence) && !aboutTheJob(sentence) && (borrowedClaims(sentence, known, asked, { done: true }).length > 0 || asks.notMet.some(skill => shows(vocabulary(sentence), skill))));
   // The greeting and the first sentence, which names the role, always stay.
   const elsewhere = body => new Set(misplaced(body, entries, asks.met).map(item => item.sentence.trim()));
   const withoutClaims = body => { const wrong = elsewhere(body); return body.split('\n\n').map((paragraph, index) => index < 1 ? paragraph : sentences(paragraph).filter((sentence, at) => (index === 1 && at === 0) || !(claimsTooMuch(sentence) || wrong.has(sentence.trim()))).join(' ')).filter(Boolean).join('\n\n'); };
-  return { examples, full, sign, ends, resume, resumeLinks, jobText, check, withoutClaims, tooMuch: body => { const wrong = elsewhere(body); return sentences(body).filter(sentence => claimsTooMuch(sentence) || wrong.has(sentence.trim())); }, asks, work: entries.length > 1 ? workFor(asks.met, entries) : null };
+  // The letter's own text without the small mistakes code can put right, and with the links a post asks for.
+  const tidy = body => { const text = polish(body, { jobText, resume: !!resumeText }); return asksForLinks(jobText) ? addLinks(text, [...resumeLinks, full].join('\n')) : text; };
+  // The same for a whole letter from before, its signature included.
+  const tidied = body => { const closingAt = body.search(CLOSING); return `${tidy(splitSignature(closingAt >= 0 ? body.slice(0, closingAt) : body, ends).main.trim())}\n\n${sign}`.slice(0, 12000); };
+  return { examples, full, sign, ends, resume, resumeLinks, jobText, check, tidy, tidied, withoutClaims, tooMuch: body => { const wrong = elsewhere(body); return sentences(body).filter(sentence => claimsTooMuch(sentence) || wrong.has(sentence.trim())); }, asks, work: entries.length > 1 ? workFor(asks.met, entries) : null };
 }
 
 // The model's answer as a letter: { letter, body, signed(text) }, without its own closing; `signed` ends a text with yours.
@@ -261,7 +268,7 @@ const NO_LETTER = new Set(['DRAFT_INVALID', 'INCOMPLETE_RESPONSE', 'INVALID_RESP
 
 export async function writeApplication({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', signal, evidence = [], neverClaim = [], timeoutMs = 300_000, today = new Date().toISOString() }) {
   const role = roleForOne(alert.role), company = String(alert.company || '');
-  const { examples, full, sign, ends, resume, resumeLinks, jobText, check, withoutClaims, tooMuch, asks, work } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim, today });
+  const { examples, full, sign, ends, resume, resumeLinks, jobText, check, tidy, withoutClaims, tooMuch, asks, work } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim, today });
   const messages = [
     { role: 'system', content: instructions(profile.name) },
     { role: 'user', content: JSON.stringify({
@@ -271,14 +278,15 @@ export async function writeApplication({ provider, model, profile, resumeText = 
       pastApplicationsForStyleOnly: examples.map(example => example.body.slice(0, 2600)),
       today: humanDate(today), jobEmail: jobText, jobKind: jobKind(jobText), extractedFromJobEmail: { company, role, recruiterEmail: alert.recruiterEmail, requiredSkills: alert.skills },
       requirementsMet: asks.met, requirementsNotMet: asks.notMet, ...(work ? { workToUse: work } : {}), ...(asksForLinks(jobText) ? { asksForLinks: true } : {}),
+      ...(role ? {} : { ifSeveralPositions: 'If the job email offers more than one position, apply only for the one whose requirements the resume meets best, and name that one in the subject and the opening.' }),
     }) },
   ];
   const ask = async (list, numPredict = 1500) => {
     const result = await provider.generate({ model, schema, signal, numCtx: 12288, numPredict, timeoutMs, messages: list });
-    const { letter, body: written, signed } = readLetter(result.text, sign, ends), tidy = text => polish(text, { jobText, resume: !!resumeText }), polished = tidy(written), body = asksForLinks(jobText) ? addLinks(polished, [...resumeLinks, full].join('\n')) : polished;
+    const { letter, body: written, signed } = readLetter(result.text, sign, ends), body = tidy(written);
     // A plain, consistent subject line: "Application for <Role> - <Name>".
     const modelSubject = readAI(letter.subject.replace(/[\r\n]+/g, ' ').replace(/[!]+/g, '').replace(/\s{2,}/g, ' ').trim()), named = /^Application for (?!(?:the )?(?:opportunity|position|role)\b).+ - .+/i.test(modelSubject);
-    const subject = (role ? `Application for ${role} - ${profile.name}` : named ? modelSubject : company ? `Application to ${company} - ${profile.name}` : `Application for the opportunity - ${profile.name}`).slice(0, 300);
+    const subject = properSubject({ subject: !role && named ? modelSubject : `Application for the opportunity - ${profile.name}`, body }, { role, company, name: profile.name }).slice(0, 300);
     // A sentence about pay, place, dates or commitments, or a claim nothing supports, is taken out here, not argued about.
     // Never at the price of a whole paragraph, or of a letter that is then too short: the model is asked to write it better.
     let best = null, firstNotes = null;

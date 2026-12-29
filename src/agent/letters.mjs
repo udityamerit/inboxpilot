@@ -5,14 +5,16 @@
 // sent, and its letter is tried again, first after two minutes, then less and less often.
 //
 // Letters are also held to more as InboxPilot learns (LETTER_VERSION). Those that wait for you are then read once more. One
-// that passes stays as it is; one that does not is written again, and replaced only by a letter with fewer points left. The
-// one before is kept (`earlier`), so you can go back to it. A letter you changed yourself is never touched.
+// that passes stays as it is. Small mistakes, such as a title in capitals, are put right in the letter as it stands. Anything
+// else is written again, and replaced only by a letter with fewer points left. The one before is kept (`earlier`), so you can
+// go back to it. A letter you changed yourself is never touched.
 //
 // This works in the background, one letter at a time and never during a scan. It sends nothing.
 import { AppError } from '../errors.mjs';
 import { note } from '../activity.mjs';
 import { LETTER_VERSION, STRICT, letterFacts, writeApplication } from '../application-writer.mjs';
 import { isCloudModel } from '../cloud.mjs';
+import { properSubject, readAI, titleIn } from '../letter-facts.mjs';
 import { companyName, roleName } from '../pipeline/names.mjs';
 import { PRIORITY } from '../pipeline/model-queue.mjs';
 import { OPEN as OPEN_COMMANDS, commandsOf } from './commands.mjs';
@@ -53,6 +55,19 @@ export function upgradeLetters(state, at) {
 // Version 0.11.4 wrote letters again from the whole email where an application did not say which of its jobs it answers. Such a
 // letter may be for another job in that email, so the one before comes back.
 const forAnotherJob = (draft, alert) => draft.letterVersion === 2 && draft.checkedTo === undefined && !!draft.earlier && !draft.earlier.newer && !!alert?.openings?.length;
+// Where a post offers several positions and InboxPilot read no single role, versions before 0.11.6 could write a letter again
+// for another of them. The application stays with the position it named first, so that letter comes back too.
+function forAnotherPosition(draft, alert) {
+  const { earlier } = draft, job = (alert?.openings || []).find(item => (item.recruiterEmail || '') === (jobAddress(draft, alert) ?? NaN)) || (alert?.openings?.length ? null : alert);
+  if (![2, 3].includes(draft.letterVersion) || !earlier || earlier.newer || !job || roleName(job.role) || roleName(draft.role)) return false;
+  const words = subject => [...new Set(readAI(titleIn(subject)).toLowerCase().match(/[\p{L}\p{N}+#]+/gu) || [])], before = words(earlier.subject), now = words(draft.subject);
+  // "AI Intern" for "AI Interns" is the same position.
+  const same = (one, two) => one.every(word => two.some(other => other === word || other === `${word}s` || word === `${other}s`));
+  return before.length > 0 && now.length > 0 && !same(before, now) && !same(now, before);
+}
+const isCompany = text => /^The letter is written to /.test(text);
+// How far a letter is from right: a wrong company weighs more than anything else.
+const faults = notes => notes.length + (notes.some(isCompany) ? 100 : 0);
 // Says so when a letter names the company of another job in the same email and not its own.
 export function wrongCompany(letter, alert, address) {
   const openings = alert?.openings || [], own = openings.find(item => (item.recruiterEmail || '') === address);
@@ -68,7 +83,7 @@ export function letterWork(draft, now, alert = null) {
   if (draft.unwritten) return draft.unwritten.next && +new Date(draft.unwritten.next) <= now ? 'write' : '';
   if (!draft.tailored || draft.yours || draft.editedInGmail || (draft.letterVersion || 1) >= LETTER_VERSION) return '';
   if (draft.again && +new Date(draft.again.next) > now) return '';
-  return forAnotherJob(draft, alert) ? 'back' : 'check';
+  return forAnotherJob(draft, alert) || forAnotherPosition(draft, alert) ? 'back' : 'check';
 }
 
 export class Letters {
@@ -109,13 +124,14 @@ export class Letters {
     if (this.working || this.stopped || this.engine.running || this.engine.modelBusy || this.control.signal.aborted || !this.engine.store.peek(state => state.profile.confirmed && !!state.settings.model)) return this.working;
     if (!this.due()) return null;
     this.working = (async () => {
-      const done = { written: 0, again: 0, back: 0 };
+      const done = { written: 0, again: 0, tidied: 0, back: 0 };
       for (let next = this.due(); next && !this.stopped && !this.engine.running && !this.control.signal.aborted; next = this.due()) {
         const result = await this.work(next.id, next.kind);
-        if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'back') done.back++; else if (result === 'later') break;
+        if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'tidied') done.tidied++; else if (result === 'back') done.back++; else if (result === 'later') break;
       }
       const count = n => `${n} waiting application${n === 1 ? '' : 's'}`;
-      if (done.back) await this.engine.audit('draft', `${count(done.back)} got the earlier letter back. Version 0.11.4 had written the letter again for another job in the same email.`);
+      if (done.back) await this.engine.audit('draft', `${count(done.back)} got the earlier letter back. An earlier version had written the letter again for another job in the same email.`);
+      if (done.tidied) await this.engine.audit('draft', `Small mistakes were put right in the letter of ${count(done.tidied)}. The letter as it was is kept with it.`);
       if (done.again) await this.engine.audit('draft', `The letter of ${count(done.again)} was written again, because it did not pass the checks InboxPilot now makes. The earlier letter is kept with it.`);
     })().catch(error => { this.engine.health?.problem('letters', 'write waiting letters', error); }).finally(() => { this.working = null; });
     return this.working;
@@ -140,11 +156,14 @@ export class Letters {
     const found = await engine.jobOf(alert, address), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
     // The names as they are read now. An application may still carry those of an earlier version.
     const view = { ...found.view, company: found.view.company || companyName(draft.company), role: found.view.role || roleName(draft.role) };
-    return { state, found, view, input: await engine.letterInput({ alert: view, job: found.job, resume, state, all }) };
+    // A post that names no single role: the application stays with the position its subject names.
+    const position = view.role || roleName(titleIn(draft.subject, state.profile.name));
+    return { state, found, view, input: await engine.letterInput({ alert: { ...view, role: position }, job: found.job, resume, state, all }) };
   }
   async model(settings) { if (isCloudModel(settings.model)) return; const { provider } = this.engine, runtime = await provider.inspect(settings.model); if (!runtime.running) await provider.start(); }
   // The subject stays where it is not the letter's own: the post asked for it, or the letter answers in a conversation.
-  subject(draft, found, letter) { return draft.threadId || /^re:/i.test(draft.subject) || askedSubject(found.job.text) ? draft.subject : letter.subject; }
+  subject(draft, found, letter) { return this.asked(draft, found) ? draft.subject : letter.subject; }
+  asked(draft, found) { return !!draft.threadId || /^re:/i.test(draft.subject) || !!askedSubject(found.job.text); }
 
   // ---------- A letter that is missing ----------
   // Returns 'written', 'failed' (tried again later), 'later' (Gmail or this program is not ready) or 'left' (nothing to do).
@@ -202,7 +221,7 @@ export class Letters {
   }
 
   // ---------- A letter from before ----------
-  // Returns 'again' (replaced), 'kept', 'later' or 'left'.
+  // Returns 'again' (written again), 'tidied' (small mistakes put right), 'kept', 'later' or 'left'.
   async check(id) {
     const { engine } = this, before = this.find(id);
     const alert = before && engine.store.read().alerts.find(item => item.id === before.alertId);
@@ -212,17 +231,25 @@ export class Letters {
       draft.letterVersion = LETTER_VERSION; delete draft.again;
       if (notes) { const others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text)); draft.letterNotes = notes; draft.reviewNotes = [...notes, ...others]; }
     });
+    let small = null;
     try {
       // Without its email, or where the email lists several jobs and none is surely this one, the letter stays as it is.
       const address = alert && jobAddress(before, alert);
       if (!alert || address === null || (!address && alert.openings?.length)) { await seen(); return 'kept'; }
-      const whole = await this.source(before, true), judge = letter => [...wrongCompany(letter, alert, address), ...letterFacts(whole.input).check(letter, STRICT)], notes = judge(before);
+      const whole = await this.source(before, true), facts = letterFacts(whole.input), { alert: job, profile } = whole.input, own = !this.asked(before, whole.found);
+      const proper = letter => own ? properSubject(letter, { role: job.role, company: job.company, name: profile.name }) : letter.subject;
+      const judge = letter => [...new Set([...wrongCompany(letter, alert, address), ...facts.check(letter, STRICT), ...(proper(letter) === letter.subject ? [] : ['The subject does not write the job as a title.'])])], notes = judge(before);
       if (!notes.length) { await seen([]); return 'kept'; }
+      // The letter as it is, with its small mistakes put right. Where that is enough, the model is not asked.
+      const tidy = { body: facts.tidied(before.body) }; tidy.subject = proper({ subject: before.subject, body: tidy.body });
+      const rest = judge(tidy), better = faults(rest) < faults(notes), least = better ? rest : notes;
+      if (better) small = async () => { const stored = await this.replace(id, before, { ...tidy, notes: rest, firstNotes: before.firstTry === false ? [''] : [], model: before.writer }, whole, { keep: true, first: true }); return stored === 'stored' ? 'tidied' : stored; };
+      if (!rest.length) return await small();
       await this.model(whole.state.settings);
       const source = await this.source(before, false);
       const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
       const left = judge({ subject: this.subject(before, source.found, letter), body: letter.body });
-      if (left.length >= notes.length || wrongCompany({ subject: '', body: letter.body }, alert, address).length) { await seen(notes); return 'kept'; }
+      if (faults(left) >= faults(least) || left.some(isCompany)) { if (small) return await small(); await seen(notes); return 'kept'; }
       const stored = await this.replace(id, before, { ...letter, notes: left }, source, { keep: true });
       return stored === 'stored' ? 'again' : stored;
     } catch (error) {
@@ -231,6 +258,7 @@ export class Letters {
       const gmail = GMAIL.has(error?.code), tries = (before.again?.tries || 0) + (gmail ? 0 : 1), wait = gmail ? 10 : AGAIN[tries - 1];
       if (!gmail) engine.health?.problem('letters', 'write an application again', error);
       // The letter it has is a real one: after a few tries it simply stays.
+      if (tries > 3 && small) return small();
       if (tries > 3) await seen(); else await this.outbox.change(id, draft => { draft.again = { tries, next: new Date(this.now + wait * MINUTE).toISOString() }; });
       return 'later';
     }
@@ -238,7 +266,8 @@ export class Letters {
 
   // Puts a new letter in place of the text the application had when it was begun. What you changed meanwhile, here or in
   // Gmail, wins: the new letter is then thrown away.
-  replace(id, before, letter, { state, found, view }, { keep }) {
+  // `first` keeps the letter from before the last change, where there is one: this change is only a small one.
+  replace(id, before, letter, { state, found, view }, { keep, first = false }) {
     return this.outbox.exclusive(id, async () => {
       const { engine } = this;
       if (this.find(id)?.gmail?.id) {
@@ -256,7 +285,7 @@ export class Letters {
       const subject = this.subject(now, found, letter), checks = now.checks?.length ? engine.judge({ ...found, view }, { recipient: now.checkedTo, company: now.company, role: now.role }, state) : null;
       await this.outbox.change(id, draft => {
         const others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text) && !STANDARD.test(text));
-        if (keep) draft.earlier = { subject: draft.subject, body: draft.body, notes: draft.letterNotes || [], writer: draft.writer || '', signedWith: draft.signedWith || '', at: new Date(this.now).toISOString() };
+        if (keep && !(first && draft.earlier && !draft.earlier.newer)) draft.earlier = { subject: draft.subject, body: draft.body, notes: draft.letterNotes || [], writer: draft.writer || '', signedWith: draft.signedWith || '', at: new Date(this.now).toISOString() };
         Object.assign(draft, { subject, body: letter.body, letterNotes: letter.notes, reviewNotes: [...letter.notes, ...others], firstTry: !letter.firstNotes?.length, tailored: true, writer: letter.model || '', letterVersion: LETTER_VERSION, signedWith: signatureKey(state), ruleHash: ruleHash(state.settings, state.profile), ...(checks ? { checks } : {}), approval: null, held: (draft.held || []).filter(text => !ABOUT_LETTER.test(text)) });
         delete draft.unwritten; delete draft.again; delete draft.gates;
         // Until Gmail has it too, the version there counts as unfinished: it is written again before it is shown or sent.

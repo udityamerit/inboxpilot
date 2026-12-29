@@ -156,10 +156,52 @@ export function misplaced(body, entries, skills) {
 
 // ---------- Names and titles ----------
 // Posts typed from a picture or a styled font write "Al" with a small L for "AI". Only next to a word that says so.
-const AFTER_AI = /^(?:first|native|ml|powered|driven|based|enabled|agents?|engineers?|engineering|interns?|internships?|developers?|tools?|solutions?|systems?|models?|automation|research\w*|trainees?|software|generalists?|applications?|builders?|products?|workflows?|assistants?)$/i;
+const AFTER_AI = /^(?:first|native|ml|powered|driven|based|enabled|agents?|engineers?|engineering|interns?|internships?|developers?|tools?|solutions?|systems?|models?|automation|research\w*|trainees?|software|generalists?|applications?|builders?|products?|workflows?|assistants?|assisted|enhanced|focused|led)$/i;
 export const readAI = text => String(text || '').replace(/\bAl\b([-\s/]*)([A-Za-z]+)/g, (all, gap, next) => AFTER_AI.test(next) ? `AI${gap}${next}` : all).replace(/\b(agentic|generative|gen|applied|conversational|explainable|responsible) Al\b/gi, '$1 AI');
-// A company looks for "AI Interns"; one person applies as "AI Intern".
-export const roleForOne = role => readAI(role).replace(/\b(intern|internship|trainee|engineer|developer|analyst|scientist|designer|architect|consultant|associate|manager|administrator|tester|programmer|researcher|specialist|executive|apprentice)s\b/gi, '$1').trim();
+// Posts shout ("FULL STACK AI ENGINEER") or whisper ("research intern") their titles; a letter writes them as a title.
+const IN_CAPITALS = new Set('AI ML NLP LLM LLMS RAG CV OCR UI UX QA IT HR PR SEO SEM CRM ERP SAP SQL AWS GCP API APIS IOT AR VR BI BA PMO R&D CAD CAM CNC GIS GPU VLSI RTL FPGA ASIC HTML CSS PHP MERN MEAN SDE SDET SWE SRE DBA BDE BPO KPO MIS CSR CRO B2B B2C D2C II III IV EV PLC SOC NOC OSINT VAPT'.split(' '));
+const OWN_SPELLING = Object.fromEntries(['DevOps', 'MLOps', 'LLMOps', 'DevSecOps', 'GenAI', 'JavaScript', 'TypeScript', 'GitHub', 'LangChain', 'PostgreSQL', 'MySQL', 'NoSQL', 'MongoDB', 'PyTorch', 'TensorFlow', 'FastAPI', 'iOS', 'WordPress', 'PowerBI', 'FinTech', 'EdTech', 'SaaS'].map(name => [name.toUpperCase(), name]));
+const JOINING = new Set(['of', 'and', 'for', 'in', 'the', 'to', 'with', 'at', 'or', 'on', 'by', 'a', 'an']), SHORT_WORDS = new Set(['web', 'app', 'dev', 'lab', 'job', 'new', 'law', 'art', 'tax', 'car', 'ads', 'day', 'pre', 'non', 'co', 'sub', 'big', 'net', 'sr', 'jr', 'key']);
+const titled = text => text.replace(/[A-Za-z][A-Za-z0-9+#&]*(?:\.[A-Za-z0-9]+)*/g, (word, at) => {
+  const up = word.toUpperCase(), low = word.toLowerCase(), first = low[0].toUpperCase() + low.slice(1);
+  if (IN_CAPITALS.has(up) || (up === 'NET' && text[at - 1] === '.')) return up;
+  if (OWN_SPELLING[up]) return OWN_SPELLING[up];
+  if (at && JOINING.has(low)) return low;
+  // Three letters in capitals that are no word are a name of their own.
+  return word === up && up.length <= 3 && !SHORT_WORDS.has(low) ? word : first;
+});
+const TITLE_WORD = /\b(?:INTERN(?:SHIP)?|TRAINEE|ENGINEER(?:ING)?|DEVELOPER|ANALYST|SCIENTIST|DESIGNER|ARCHITECT|CONSULTANT|ASSOCIATE|MANAGER|ADMINISTRATOR|TESTER|PROGRAMMER|RESEARCHER|SPECIALIST|EXECUTIVE|APPRENTICE|FRESHER)S?\b/;
+const CAPITALS = /(?<![\w@/.-])[A-Z][A-Z0-9&/+#.-]*(?:[ \t]+(?:[-–&|][ \t]+)?\(?[A-Z&][A-Z0-9&/+#.-]*\)?)*(?![\w@])/g;
+const calmTitles = text => String(text || '').replace(CAPITALS, run => TITLE_WORD.test(run) ? titled(run) : run);
+const asTitle = role => !/[A-Z]/.test(role) || (role === role.toUpperCase() && /[A-Z]{4}/.test(role)) ? titled(role) : calmTitles(role);
+// A company looks for "AI Interns"; one person applies as "AI Intern". "Python Developer | AI Engineer" is read as one line.
+export const roleForOne = role => asTitle(readAI(role).replace(/\s*\|\s*/g, ' / ').replace(/\b(intern|internship|trainee|engineer|developer|analyst|scientist|designer|architect|consultant|associate|manager|administrator|tester|programmer|researcher|specialist|executive|apprentice)s\b/gi, '$1').trim());
+// The job a letter names in its subject, or '' where it only says "the opportunity".
+const UNNAMED = /^(?:the )?(?:opportunity|advertised role|advertised|position|role|job|internship)$/i;
+export function titleIn(subject, name = '') {
+  const said = String(subject || '').match(/^Application for (.+)$/i)?.[1]?.trim() || '', end = ` - ${name}`, title = name && said.toLowerCase().endsWith(end.toLowerCase()) ? said.slice(0, -end.length) : said.replace(/ - [^-]+$/, '');
+  return UNNAMED.test(title.trim()) ? '' : title.trim();
+}
+// The company a letter greets: "Contoso" in "Dear Contoso Hiring Team,".
+export const greetedCompany = body => String(body || '').trim().split('\n')[0].match(/^Dear (?:the )?(\S.*?)(?:['’]s)? (?:Hiring|Recruitment|Recruiting|Recruiter|Talent|HR|Human Resources|Selection)\b/i)?.[1]?.trim() || '';
+// A subject says which job it is about, written as a title: by its role, else by the company. One a post asked for, or an
+// answer in a conversation, is not of this kind and stays as it is.
+export function properSubject({ subject, body = '' }, { role = '', company = '', name = '' } = {}) {
+  if (!/^Application for\b/i.test(String(subject || ''))) return subject;
+  const title = titleIn(subject, name) || role, at = company || greetedCompany(body);
+  return (title ? `Application for ${roleForOne(title)} - ${name}` : at ? `Application to ${at} - ${name}` : subject).slice(0, 300);
+}
+// Does a letter greet the company the job is at? Its name may be written shorter ("Fabrikam" for "Fabrikam Innovations"), and a
+// name the post writes itself is right too. One taken from the recruiter's address is not. Returns the wrong name, or ''.
+const ANY_COMPANY = new Set('technologies technology tech solutions solution systems labs lab software softwares services service private pvt limited ltd llp inc india the group global company by and of ai infotech innovations consulting'.split(' '));
+export function wrongGreeting(body, company, post) {
+  const greeted = greetedCompany(body); if (!greeted || !company) return '';
+  const words = text => String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], own = words(company), said = words(greeted), whole = own.join(''), short = said.join('');
+  if (whole.includes(short) || short.includes(whole) || said.some(word => own.includes(word) && !ANY_COMPANY.has(word)) || short === own.map(word => word[0]).join('')) return '';
+  const text = String(post || '').replace(/\S+@\S+|https?:\/\/\S+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b\S*/gi, ' '), [first, ...rest] = [...greeted.replace(/[^\p{L}\p{N}]+/gu, '')];
+  const spelled = new RegExp(`(?<![\\p{L}\\p{N}])${escaped(first)}${rest.map(letter => `[\\s.&'’-]?${letter.toLowerCase() === letter.toUpperCase() ? letter : `[${letter.toLowerCase()}${letter.toUpperCase()}]`}`).join('')}(?![\\p{L}\\p{N}])`, 'u');
+  return spelled.test(text) ? '' : greeted;
+}
 
 // ---------- Is the degree still ahead? ----------
 const STUDY = /b\.?\s?tech|bachelor|master|m\.?\s?tech|university|college|institute|degree|cgpa|gpa|graduat|expected|passout/i;
@@ -249,13 +291,31 @@ export function standsWithout(whole, less) {
   }
   return !left.length;
 }
-// Small mistakes a model makes again and again, put right without asking it: a slogan as the company, "Al" for "AI", the
-// town of the job, and a closing that says profile pages are attached. Every letter ends with the resume and a thank-you.
-export function polish(body, { jobText = '', resume = true } = {}) {
+// The town a job is in, as the opening of a letter may name it: one the post gives as its place, or a well-known one.
+const TOWNS = 'Ahmedabad|Bangalore|Bengaluru|Bhopal|Bhubaneswar|Chandigarh|Chennai|Coimbatore|Dehradun|Delhi|New Delhi|Delhi NCR|Faridabad|Ghaziabad|Goa|Greater Noida|Gurgaon|Gurugram|Hyderabad|Indore|Jaipur|Kanpur|Kochi|Kolkata|Lucknow|Mangalore|Mohali|Mumbai|Navi Mumbai|Mysore|Mysuru|Nagpur|Nashik|Noida|Patna|Pune|Raipur|Ranchi|Surat|Thane|Thiruvananthapuram|Trivandrum|Udaipur|Vadodara|Vijayawada|Visakhapatnam'.split('|');
+function inTown(jobText) {
   const towns = [...String(jobText).matchAll(/(?:\b(?:[Ll]ocation|LOCATION)\s*[:–-]|📍)[ \t]*(?:(?:[Ll]ocation|LOCATION)\s*[:–-][ \t]*)?([A-Z][\p{L}]+(?: [A-Z][\p{L}]+)?)/gu)].map(match => match[1]).filter(town => !/^(?:remote|india|hybrid|on|work|anywhere|online)$/i.test(town));
-  const paragraphs = readAI(body).replace(/(\bbe learning\b[^.]*?),? (?:as|since|because|which|where) [^.]*\b(?:not|never|no|limited|new to)\b[^.]*\./gi, '$1.').replace(/(^|[.\n]\s*)I would be learning (?![^.]*\b(?:role|position|internship|team)\b)/g, '$1In this role I would be learning ').replace(/(^|[.\n]\s*)(?:The|A copy of my) (r[ée]sum[ée]) is (attached|enclosed)/g, '$1My $2 is $3').replace(/\s+(?:at|with)\s+(?:we(?:['’]?\s?re| are)|now|urgently)\s+hiring\b/gi, '').split('\n\n').map(text => linkSentence(text.trim())).filter(Boolean);
+  return new RegExp(`,?\\s+(?:based\\s+)?in\\s+(?:${[...towns, ...TOWNS].map(escaped).join('|')})(?:,\\s+[A-Z][\\p{L}]+)?(?=[\\s,.])`, 'u');
+}
+const openingOf = paragraphs => /^dear\b/i.test(paragraphs[0] || '') ? 1 : 0;
+// What of the mistakes below a letter still has. A letter from before is read for them too, so both use the same rules.
+const PAGES_ATTACHED = sentence => /\b(?:attach\w*|enclosed)\b/i.test(sentence) && /\b(?:github|linkedin|leetcode|kaggle|hackerrank|portfolio|profiles)\b/i.test(sentence) && !HAS_LINK.test(sentence);
+export function smallMistakes(body, { jobText = '' } = {}) {
+  const text = String(body || ''), paragraphs = text.split('\n\n'), notes = [], place = (paragraphs[openingOf(paragraphs)] || '').match(inTown(jobText))?.[0].replace(/^[,\s]+/, '');
+  if (readAI(text) !== text) notes.push('The letter writes “Al”, with a small L, where it means “AI”.');
+  if (calmTitles(text) !== text) notes.push('The letter writes a job title in capital letters.');
+  if (place) notes.push(`The opening says where the job is (“${place}”). Leave the place out.`);
+  if (split(text).some(PAGES_ATTACHED)) notes.push('The letter says that your profile pages are attached. Only your resume is.');
+  if (!/\bthank/i.test(text)) notes.push('The letter does not close with thanks.');
+  return notes;
+}
+// Small mistakes a model makes again and again, put right without asking it: a slogan as the company, "Al" for "AI", a title in
+// capitals, the town of the job, and a closing that says profile pages are attached. Every letter ends with the resume and a
+// thank-you.
+export function polish(body, { jobText = '', resume = true } = {}) {
+  const paragraphs = calmTitles(readAI(body)).replace(/(\bbe learning\b[^.]*?),? (?:as|since|because|which|where) [^.]*\b(?:not|never|no|limited|new to)\b[^.]*\./gi, '$1.').replace(/(^|[.\n]\s*)I would be learning (?![^.]*\b(?:role|position|internship|team)\b)/g, '$1In this role I would be learning ').replace(/(^|[.\n]\s*)(?:The|A copy of my) (r[ée]sum[ée]) is (attached|enclosed)/g, '$1My $2 is $3').replace(/\s+(?:at|with)\s+(?:we(?:['’]?\s?re| are)|now|urgently)\s+hiring\b/gi, '').split('\n\n').map(text => linkSentence(text.trim())).filter(Boolean);
   if (paragraphs.length < 3) return paragraphs.join('\n\n');
-  for (const town of towns) paragraphs[1] = paragraphs[1].replace(new RegExp(`,?\\s+(?:based\\s+)?in\\s+${town}(?:,\\s+[A-Z][\\p{L}]+)?(?=[\\s,.])`, 'u'), '');
+  const opening = openingOf(paragraphs); paragraphs[opening] = paragraphs[opening].replace(inTown(jobText), '');
   const last = paragraphs.length - 1;
   for (const at of [last - 1, last]) if (at > 1) paragraphs[at] = split(paragraphs[at]).filter(sentence => !(PROFILE_LINKS.test(sentence) && (POINTS.test(sentence) || LOOK.test(sentence)) && !HAS_LINK.test(sentence))).join(' ');
   // A long last paragraph is still about the person's work, so the closing becomes one of its own.

@@ -9,7 +9,7 @@ import { wrongCompany } from '../src/agent/letters.mjs';
 import { jobAddress } from '../src/agent/routing.mjs';
 import { AppError } from '../src/errors.mjs';
 import { SCOPES } from '../src/google.mjs';
-import { addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, readAI, repeatedRun, requirements, roleForOne, shows, standsWithout, strangeNames, studying, vocabulary, workFor } from '../src/letter-facts.mjs';
+import { addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, properSubject, readAI, repeatedRun, requirements, roleForOne, shows, smallMistakes, standsWithout, strangeNames, studying, titleIn, vocabulary, workFor, wrongGreeting } from '../src/letter-facts.mjs';
 import { hash } from '../src/mail.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
@@ -201,6 +201,53 @@ test('where the job of a letter cannot be told, the letter stays; a missing one 
   const alert = run.store.read().alerts[0], told = draft => jobAddress(draft, alert);
   assert.deepEqual([told({ to: 'jobs@fabrikam.example' }), told({ to: 'x@y.example' }), told({ to: 'x@y.example', checkedTo: 'hr@contoso.example' }), told({ to: '', checkedTo: '' }), jobAddress({ to: 'x@y.example' }, { openings: [] })], ['jobs@fabrikam.example', null, 'hr@contoso.example', '', '']);
   assert.match(wrongCompany({ subject: '', body: GOOD }, alert, 'jobs@fabrikam.example').join(), /written to Contoso, but this job is at Fabrikam/); assert.deepEqual(wrongCompany({ subject: '', body: OTHER }, alert, 'jobs@fabrikam.example'), []); assert.deepEqual(wrongCompany({ subject: '', body: 'Dear Hiring Team,' }, alert, 'jobs@fabrikam.example'), []);
+});
+
+test('a letter moved to another position of the same post comes back and stays with it; the one you chose stays', async () => {
+  const text = 'Contoso hires two trainees: Trainee AI / ML and Trainee - Full Stack. Python and Flask required. Send your resume to hr@contoso.example.', letter = role => `${GOOD.replace('Backend Intern', role)}\n\n${SIGN}`;
+  const first = `Application for Trainee AI / ML - ${NAME}`, earlier = { subject: first, body: letter('Trainee AI / ML').replace('My resume is attached.', 'I recently graduated. My resume is attached.'), notes: [], writer: 'local', signedWith: '', at: new Date(START).toISOString() };
+  const moved = { tailored: true, role: '', subject: `Application for Trainee - Full Stack - ${NAME}`, body: letter('Trainee - Full Stack'), letterVersion: 3, earlier };
+  const run = desk({ text, drafts: [{ id: 'moved', ...moved }, { id: 'chosen', ...moved, yours: true }, { id: 'same', ...moved, subject: `Application for Trainee AI/ML - ${NAME}` }], write: (_count, request) => GOOD.replace('Backend Intern', JSON.parse(request.messages[1].content).extractedFromJobEmail.role || 'Trainee - Full Stack') });
+  await run.store.update(state => { state.alerts[0].role = ''; }); for (const id of ['moved', 'chosen', 'same']) await run.engine.outbox.place(id);
+  await run.beat();
+  const draft = run.draft('moved'); assert.equal(draft.subject, first); assert.match(draft.body, /for the Trainee AI \/ ML role/); assert.doesNotMatch(draft.body, /graduated/); assert.equal(draft.earlier.body, earlier.body); assert.match((await run.inGmail('moved')).body, /Trainee AI \/ ML/); assert.equal(run.asked.length, 1);
+  assert.match(run.draft('chosen').subject, /Full Stack/); assert.match(run.draft('same').body, /Full Stack/); assert.match(JSON.stringify(run.store.read()), /1 waiting application got the earlier letter back/); assert.equal(run.box.sent.length, 0);
+  await run.beat(60); assert.equal(run.asked.length, 1, 'and only once');
+});
+
+// ---------- Small mistakes ----------
+const SMALL = GOOD.replace('Backend Intern role at Contoso', 'BACKEND AI ENGINEER INTERN role at Contoso in Pune').replace('My resume is attached. Thank you for your time and consideration.', 'My resume, GitHub and LinkedIn are attached for your review. I look forward to your reply.');
+test('small mistakes of a waiting letter are put right without the model, here and in Gmail; the letter as it was is kept', async () => {
+  const body = `${SMALL}\n\n${SIGN}`, subject = `Application for BACKEND AI ENGINEER INTERN - ${NAME}`, kept = { subject: 'The first one', body: 'The first letter.', notes: [], writer: '', signedWith: '', at: new Date(START).toISOString() };
+  const run = desk({ text: 'Contoso hires a BACKEND AI ENGINEER INTERN. Python and Flask required. Send your resume to hr@contoso.example.', drafts: [{ id: 'd', tailored: true, subject, body }, { id: 'twice', tailored: true, subject, body, letterVersion: 3, earlier: kept }, { id: 'answer', tailored: true, subject: 'Re: BACKEND AI ENGINEER INTERN', threadId: 't', body }, { id: 'mine', tailored: true, subject, body, yours: true }] });
+  await run.store.update(state => { state.alerts[0].role = 'BACKEND AI ENGINEER INTERN'; }); for (const id of ['d', 'twice', 'answer', 'mine']) await run.engine.outbox.place(id);
+  await run.beat(); assert.equal(run.asked.length, 0, 'the model is not asked');
+  const draft = run.draft('d'), gmail = await run.inGmail('d'); assert.equal(draft.subject, `Application for Backend AI Engineer Intern - ${NAME}`); assert.match(draft.body, /for the Backend AI Engineer Intern role at Contoso\. The role asks/);
+  assert.match(draft.body, /My resume is attached for your review\. I look forward to your reply\. Thank you for your time and consideration\.\n\nBest regards,\nAlex Example$/); assert.doesNotMatch(draft.body, /Pune|GitHub|ENGINEER/); assert.deepEqual([gmail.subject, gmail.body.trim()], [draft.subject, draft.body.trim()]);
+  assert.deepEqual([draft.earlier.body, draft.letterNotes, draft.letterVersion], [body, [], LETTER_VERSION]); assert.equal(run.draft('twice').earlier.body, 'The first letter.', 'the first letter is still the one to go back to');
+  assert.equal(run.draft('answer').subject, 'Re: BACKEND AI ENGINEER INTERN'); assert.doesNotMatch(run.draft('answer').body, /ENGINEER/); assert.deepEqual([run.draft('mine').body, run.draft('mine').subject], [body, subject]);
+  assert.match(JSON.stringify(run.store.read()), /Small mistakes were put right in the letter of 3 waiting applications/); assert.equal(run.box.sent.length, 0);
+  await run.api('/api/drafts/earlier', { id: 'd' }); assert.equal(run.draft('d').body, body); await run.beat(60); assert.equal(run.draft('d').body, body, 'a letter you went back to stays');
+});
+
+test('a letter to a name taken from the address is written again to the company; without the model only its small mistakes go', async () => {
+  const stranger = `${GOOD.replaceAll('Contoso', 'SmartOps')}\n\n${SIGN}`, text = 'Contoso is hiring a Backend Intern for smart ops. Python and Flask required. Send your resume to sam@smart-ops.example.';
+  const run = desk({ text, drafts: [{ id: 'd', tailored: true, body: stranger }] }); await run.engine.outbox.place('d'); await run.beat();
+  assert.equal(run.asked.length, 1); assert.match(run.draft().body, /^Dear Contoso Hiring Team,/); assert.doesNotMatch((await run.inGmail('d')).body, /SmartOps/);
+  const named = desk({ text: `${text} Smart Ops is a brand of Contoso.`, drafts: [{ id: 'd', tailored: true, body: stranger }] }); await named.engine.outbox.place('d'); await named.beat(); assert.deepEqual([named.asked.length, named.draft().body], [0, stranger]);
+  const down = desk({ write: slow, drafts: [{ id: 'd', tailored: true, body: `${SMALL.replace('I look forward to your reply.', 'I recently graduated.')}\n\n${SIGN}` }] }); await down.engine.outbox.place('d');
+  for (const wait of [0, 3, 11, 31, 121]) await down.beat(wait); assert.doesNotMatch(down.draft().body, /ENGINEER|Pune|GitHub/); assert.match(down.draft().letterNotes.join(' '), /you have graduated/); const count = down.asked.length; await down.beat(400); assert.equal(down.asked.length, count);
+});
+
+test('titles, places, attached pages and thanks: what a letter still has wrong is what code puts right', () => {
+  for (const [role, title] of [['COMPUTER VISION AI ENGINEER (FRESHER)', 'Computer Vision AI Engineer (Fresher)'], ['FULL STACK AI ENGINEER INTERN', 'Full Stack AI Engineer Intern'], ['research interns', 'Research Intern'], ['Python Developer | AI Engineer', 'Python Developer / AI Engineer'], ['.NET DEVELOPER', '.NET Developer'], ['DEVOPS ENGINEER', 'DevOps Engineer'], ['Head of MLOps', 'Head of MLOps'], ['', '']]) assert.equal(roleForOne(role), title);
+  assert.equal(titleIn(`Application for Trainee - Full Stack - ${NAME}`, NAME), 'Trainee - Full Stack'); assert.equal(titleIn(`Application for the Opportunity - ${NAME}`, NAME), '');
+  assert.equal(properSubject({ subject: `Application for the Opportunity - ${NAME}`, body: 'Dear Contoso Hiring Team,' }, { name: NAME }), `Application to Contoso - ${NAME}`); assert.equal(properSubject({ subject: 'Re: AI INTERN' }, { role: 'AI Intern', name: NAME }), 'Re: AI INTERN');
+  const wrong = SMALL.replace('Python services', 'Al-assisted services'), found = smallMistakes(wrong, { jobText: '' }); assert.equal(found.length, 5, found.join(' ')); assert.deepEqual(smallMistakes(polish(wrong)), []); assert.deepEqual(smallMistakes(GOOD), []);
+  // What only looks like one: short names, a university in a town, a link that is written out.
+  const fine = GOOD.replace('Tracker is', 'I study at Delhi Example University and know REST API, SQL and AWS. Tracker is').replace('My resume is attached.', 'My resume is attached, and my GitHub is https://github.com/alex.'); assert.deepEqual(smallMistakes(fine), []); assert.match(polish(fine), /Delhi Example University and know REST API, SQL and AWS/);
+  const to = (name, company, post = '') => wrongGreeting(`Dear ${name} Hiring Team,\n\nText.`, company, post);
+  assert.equal(to('SmartOps', 'Contoso', 'We run smart ops. sam@smart-ops.example, www.smart-ops.com'), 'SmartOps'); for (const [name, company, post] of [['SmartOps', 'Contoso', 'Smart Ops, a brand of Contoso'], ['Fabrikam', 'Fabrikam Innovations'], ['CDS', 'Contoso Data Systems (CDS)'], ['TCS', 'Tailspin Consulting Services'], ['Contoso', '']]) assert.equal(to(name, company, post), '', name);
 });
 
 // ---------- What a letter says ----------

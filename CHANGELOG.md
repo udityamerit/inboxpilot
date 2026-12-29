@@ -2,6 +2,18 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.6] - 2026-12-29
+
+### Changed
+
+- **Small mistakes in a waiting letter are put right without writing it again.** InboxPilot reads the letters that wait for you once more. It corrects a job title in capital letters, "Al" with a small L for "AI", the town of the job, a sentence that says your GitHub or LinkedIn page is attached, a missing thank-you, and a subject that does not name the job. The rest of the letter stays word for word. **Use the earlier letter** brings back the one before, a letter you changed yourself is never touched, and nothing is sent.
+- A subject writes the job as a title: "Computer Vision AI Engineer" for a post that shouts "COMPUTER VISION AI ENGINEER".
+
+### Fixed
+
+- **An application stays with the position it is for.** Where a post offers several positions and InboxPilot could not read a single role, a letter written again could be for another of them. Such letters go back to the one before, here and in Gmail.
+- **A letter greets the company the post names**, not a name made up from the recruiter's address. One that does is written again.
+
 ## [0.11.5] - 2026-12-29
 
 ### Changed
