@@ -19,7 +19,7 @@ The plan called this phase 0.9. That number went to the version with settings by
 
 | | Result |
 | --- | --- |
-| Unit tests | **464 of 464** pass |
+| Unit tests | **471 of 471** pass (0.10.2) |
 | Commands read right | **1,334 of 1,334** |
 | Applications sent that were not asked for | **0** |
 | Requests to the old Gmail service in after-February mode | **0** |
@@ -123,7 +123,8 @@ The first one matters most for placement mail, where lists often come as a file.
 
 | Check | Result |
 | --- | --- |
-| Unit tests | 464 of 464. New: 16 tests of the new way to Gmail, 16 of the limits, disconnecting and Delete my data, and one of the setting by chat |
+| Unit tests | 471 of 471 in 0.10.2. New: 16 tests of the new way to Gmail, 16 of the limits, disconnecting and Delete my data, one of the setting by chat, and 5 of changing the Google app |
+| Changing the Google app, in the app with two invented accounts | Both accounts changed over to a new client of the same project. Their emails, application and permissions stayed, and no sign-in ended |
 | Command set | 1,334 of 1,334 read right, 0 sends that were not asked for |
 | Scan evaluation with a stand-in model | Same results as 0.9.1. One measure, "Fit reasons that name your own work", is at 89.5% against a target of 90%, as it was in 0.9.1 |
 | After-February mode in the app, with invented mail | A job was read, its letter became a draft, Google's question appeared, and the answer sent it. Discarding, the two steps on the account card and the notices were checked too |
@@ -144,13 +145,19 @@ The first two can be tested as soon as you have done the two steps in section 8.
 
 ## 8. What you need to do
 
-Do this before 1 February 2027. It takes about five minutes.
+Do this before 1 February 2027. It takes about five minutes. Do it once, with the Google account you made your Google app with: it counts for every account connected through it.
 
 1. In Google Cloud, open the project of your Google app and enable the [Gmail MCP API](https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com).
-2. Under [Clients](https://console.cloud.google.com/auth/clients), open the client you use for InboxPilot, tick **Use this client for an AI-powered agent** and save.
+2. Under [Clients](https://console.cloud.google.com/auth/clients), open the client you use for InboxPilot. If you can tick **Use this client for an AI-powered agent**, tick it and save.
 3. In InboxPilot, open **Accounts & schedules** and choose **Check again** on each account. Google can take a few minutes.
 
-You do not have to connect your accounts again for this.
+**If you cannot tick it.** Google no longer changes clients that were not marked by [12 November 2026](https://developers.google.com/workspace/release-notes). The first edition of this report missed that. Such a client needs a new one:
+
+1. [Create a new client](https://console.cloud.google.com/auth/clients/create) in the same project. Choose **Desktop app** and tick the box there.
+2. In InboxPilot 0.10.2 or newer, paste its ID and secret under **Google app setup** and save. Your accounts stay connected through the earlier client.
+3. Choose **Connect again** on each account. Everything made from your mail stays.
+
+Do not choose **Disconnect account** for this. It removes what was made from that account's mail. Before 0.10.2, InboxPilot asked for exactly that when you changed the client. Version 0.10.2 corrects it, and it no longer ends the old sign-in when both clients are in one project, because Google would end the new one with it.
 
 ## 9. Limits and next steps
 

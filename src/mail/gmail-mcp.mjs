@@ -39,7 +39,7 @@ function refusal(text, status, error = {}) {
   if (status === 429 || code === 429 || /quota exceeded|rate limit|resource.?exhausted/i.test(words)) return Object.assign(refused('RATE_LIMIT', 'Google asked InboxPilot to slow down. It tries again by itself later.'), { day: /per day|daily/i.test(words) });
   if (code === 404 || error.status === 'NOT_FOUND' || /\bnot found\b/i.test(words)) return Object.assign(refused('GOOGLE_API', 'This email is no longer in your Gmail.'), { httpStatus: 404 });
   if (reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || /insufficient (?:authentication )?scopes?/i.test(words)) return refused('GOOGLE_API', 'Google did not allow this. Choose Connect again under Accounts & schedules and tick every permission.');
-  if ([401, 403].includes(status) || [401, 403].includes(code)) return refused('MCP_FORBIDDEN', 'Your Google app is not set up as an AI assistant yet. In Google Cloud, tick “Use this client for an AI-powered agent” for it, then choose Check again.');
+  if ([401, 403].includes(status) || [401, 403].includes(code)) return refused('MCP_FORBIDDEN', 'Your Google app is not set up as an AI assistant yet: it needs “Use this client for an AI-powered agent”. The steps are on the account’s card under Accounts & schedules.');
   const failure = new AppError('GOOGLE_API', 'Google could not do this right now. Try again in a few minutes.', 502);
   return code >= 400 && code < 500 ? Object.assign(failure, { refused: true }) : failure;
 }

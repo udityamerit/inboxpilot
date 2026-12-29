@@ -4,6 +4,17 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-29
+
+### Changed
+
+- **A new Google app without disconnecting.** Paste its client ID and secret under **Accounts & schedules > Google app setup** and save. Your accounts stay connected through the earlier app until you choose **Connect again** on each one. Everything InboxPilot made from your mail stays, and so do the permissions you gave. Before, you had to disconnect the accounts first, which removes what was made from their mail.
+- **What to do when Google does not let you tick "Use this client for an AI-powered agent".** Google no longer changes clients that were not marked by 12 November 2026. The account card now says so and shows how to make a new client.
+
+### Fixed
+
+- After an account changed over to a new client in the same Google Cloud project, InboxPilot cancelled the old sign-in. Google then ended the new one with it. InboxPilot now leaves the old one alone in that case, and Activity says when you can delete the old client.
+
 ## [0.10.1] - 2026-12-29
 
 ### Fixed

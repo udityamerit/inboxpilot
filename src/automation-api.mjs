@@ -10,7 +10,7 @@ import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
 import { note } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
-import { validClient } from './oauth-clients.mjs';
+import { replaceSharedClient, validClient } from './oauth-clients.mjs';
 import { ATS_PARTS, checkResume, jobsToCompare } from './ats.mjs';
 import { fitRules } from './profile/explain.mjs';
 import { validateHubForm, removeHubItem, skillNames } from './profile/hub.mjs';
@@ -58,9 +58,9 @@ export async function automationApi(path,input,engine) {
   }
   if(path==='/api/oauth/config') {
     if(!validClient(input))throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');
-    // Accounts with their own Personal-mode client do not use the shared Google app.
-    if(store.read().accounts.some(account=>!account.oauth?.clientId))throw new AppError('OAUTH_CONFIG','Disconnect the accounts that use your Google app before changing it.');
-    await store.update(state=>{state.oauth={clientId:input.clientId,clientSecret:input.clientSecret};note(state,'security','A Google OAuth client was saved for connecting Gmail.');});return {saved:true};
+    // Accounts connected through the app before stay connected through it until they sign in again (oauth-clients.mjs).
+    let waiting=0;
+    await store.update(state=>{waiting=replaceSharedClient(state,input);note(state,'security',`A Google OAuth client was saved for connecting Gmail.${waiting?` ${waiting===1?'One account still uses':`${waiting} accounts still use`} the earlier one until you choose Connect again.`:''}`);});return {saved:true,...(waiting?{waiting}:{})};
   }
   if(path==='/api/oauth/connect') {
     const personal=input.personal&&typeof input.personal==='object'?{clientId:input.personal.clientId,clientSecret:input.personal.clientSecret}:null;

@@ -44,7 +44,8 @@ const GOOGLE_SETUP = ['MCP_API_DISABLED', 'MCP_FORBIDDEN'];
 function link(text, href) { const node = make('a', text); node.href = href; node.target = '_blank'; node.rel = 'noreferrer'; return node; }
 function googleRulesPart(account) {
   const out = [], on = automationState.googleRules?.on, state = account.mcp;
-  if (state?.ready) out.push(make('p', on ? 'Set up for Google’s rules for AI tools.' : 'Set up for Google’s rules for AI tools, which start on 1 February 2027.', 'field-hint'));
+  if (account.earlierApp) out.push(make('p', `This account still signs in with your earlier Google app. Choose Connect again to change it over to the new one. Everything InboxPilot made from its mail stays.${on && !state?.ready ? ' Until then, InboxPilot cannot read this account.' : ''}`, 'review-warning'));
+  else if (state?.ready) out.push(make('p', on ? 'Set up for Google’s rules for AI tools.' : 'Set up for Google’s rules for AI tools, which start on 1 February 2027.', 'field-hint'));
   else if (GOOGLE_SETUP.includes(state?.code)) {
     // The number at the start of a client ID is its project, so the links open the right one.
     const project = (account.personalClient || automationState.clientId || '').match(/^(\d+)-/)?.[1], at = page => `https://console.cloud.google.com/${page}${project ? `?project=${project}` : ''}`;
@@ -54,9 +55,15 @@ function googleRulesPart(account) {
     first.append('Open the ', link('Gmail MCP API', at('apis/library/gmailmcp.googleapis.com')), ' in Google Cloud and choose ', make('b', 'Enable'), '.');
     second.append('Open ', link('Clients', at('auth/clients')), ', choose the client you use for InboxPilot, tick ', make('b', 'Use this client for an AI-powered agent'), ' and save.');
     third.append('Wait a few minutes, then choose ', make('b', 'Check again'), '.');
-    list.append(first, second, third); steps.append(make('summary', 'The two steps in Google Cloud'), list, action('Check again', async () => {
+    // Google left clients that were not marked by 12 November 2026 as they are, so those need a new one.
+    const cannot = make('p', undefined, 'field-hint');
+    cannot.append(make('b', 'You cannot tick it?'), ' Google no longer changes clients that were not marked by 12 November 2026. ');
+    if (account.personalClient) cannot.append('Make a new Personal-mode app for this account, and connect the account with it under ', make('b', 'Or connect one account with its own Personal-mode app'), '.');
+    else cannot.append(link('Create a new client', at('auth/clients/create')), ' in the same project: choose ', make('b', 'Desktop app'), ' and tick the box there. Paste its ID and secret above under ', make('b', 'Google app setup'), ' and save. Then choose ', make('b', 'Connect again'), ' on each account.');
+    cannot.append(' Nothing InboxPilot made from your mail is removed.');
+    list.append(first, second, third); steps.append(make('summary', 'The two steps in Google Cloud'), make('p', account.personalClient ? 'Do them while you are signed in to Google Cloud with this account.' : 'Do them once, while you are signed in to Google Cloud with the account you made your Google app with. They count for every account connected through it.', 'field-hint'), list, cannot, action('Check again', async () => {
       const found = await api('/api/accounts/check', { id: account.id });
-      notify(found.ready ? 'Done. This account is set up for Google’s rules.' : found.code === 'MCP_API_DISABLED' ? 'Google says the Gmail MCP API is not turned on yet. After you enable it, Google can take a few minutes.' : found.code === 'MCP_FORBIDDEN' ? 'Google does not let your app in yet. Check that “Use this client for an AI-powered agent” is ticked, then wait a few minutes.' : 'Google could not be asked right now. Try again in a few minutes.', !found.ready);
+      notify(found.ready ? 'Done. This account is set up for Google’s rules.' : found.code === 'MCP_API_DISABLED' ? 'Google says the Gmail MCP API is not turned on yet. After you enable it, Google can take a few minutes.' : found.code === 'MCP_FORBIDDEN' ? 'Google does not let your app in yet. Check that “Use this client for an AI-powered agent” is ticked, then wait a few minutes. If you cannot tick it, make a new client: the steps are on the card.' : 'Google could not be asked right now. Try again in a few minutes.', !found.ready);
     }));
     out.push(steps);
   }

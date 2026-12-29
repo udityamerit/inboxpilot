@@ -1,7 +1,7 @@
 import { JobRunner } from './db/jobs.mjs';
 import { note } from './activity.mjs';
 import { hash } from './mail.mjs';
-import { clientOf } from './oauth-clients.mjs';
+import { clientOf, sameProject } from './oauth-clients.mjs';
 
 // Retries for cancelling Google's access, a day and more apart at the end: about three days in all.
 export const REVOKE_ATTEMPTS = 20;
@@ -31,12 +31,13 @@ export async function revokeAll(store, google) {
 export function backgroundJobs({ store, google, interval = 30_000 }) {
   const outcome = new Map();
   const handlers = {
-    // Google ends a client's whole grant when one of its tokens is revoked, so an account that signs in with the same
-    // client again must not be touched. (Jobs queued before clients were kept per account have no clientId.)
+    // Google ends the access of every client in a Google Cloud project when one of its tokens is revoked, so an account that
+    // signs in through the same project again must not be touched. (Jobs queued before clients were kept per account have no
+    // clientId.)
     'google.revoke': async ({ accountId, refreshToken, clientId }, job) => {
       const state = store.read();
       // An account that Emergency stop signed out is still listed but holds no access of its own.
-      if (state.accounts.some(account => account.id === accountId && account.tokens?.refresh_token && (!clientId || clientOf(state, account).clientId === clientId))) { outcome.set(job.id, 'reconnected'); return; }
+      if (state.accounts.some(account => account.id === accountId && account.tokens?.refresh_token && (!clientId || sameProject(clientOf(state, account), { clientId })))) { outcome.set(job.id, 'reconnected'); return; }
       if (!(await google.revoke(refreshToken))) throw new Error('Google could not be reached.');
       outcome.set(job.id, 'revoked');
     },

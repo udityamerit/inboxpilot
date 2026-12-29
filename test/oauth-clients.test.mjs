@@ -120,8 +120,91 @@ test('the shared Google app can change while only Personal-mode accounts are con
   await store.update(state => { state.oauth = { ...SHARED }; state.accounts = [{ id: 'p', email: 'alex@example.com', tokens: {}, oauth: { ...PERSONAL, personal: true } }]; });
   const engine = { store, running: false };
   assert.deepEqual(await automationApi('/api/oauth/config', { clientId: 'next.apps.googleusercontent.com', clientSecret: 'GOCSPX-next' }, engine), { saved: true });
-  await store.update(state => { state.accounts.push({ id: 's', email: 'sam@example.com', tokens: {} }); });
-  await assert.rejects(automationApi('/api/oauth/config', { ...SHARED }, engine), { code: 'OAUTH_CONFIG', message: /Disconnect the accounts that use your Google app/ });
+  assert.deepEqual(store.read().accounts[0].oauth, { ...PERSONAL, personal: true });
+});
+
+// ---------- Another shared Google app, with accounts connected ----------
+const OLD = { clientId: '111-old.apps.googleusercontent.com', clientSecret: 'GOCSPX-old' }, NEW = { clientId: '111-new.apps.googleusercontent.com', clientSecret: 'GOCSPX-new' }, ELSEWHERE = { clientId: '222-new.apps.googleusercontent.com', clientSecret: 'GOCSPX-elsewhere' };
+// Like the real one, this Google ends every sign-in of a project when one of its tokens is cancelled.
+async function connectedThroughOld(t) {
+  const store = new MemoryStore(), ended = new Set(), asked = [], project = id => id.split('-')[0];
+  await store.update(state => { state.oauth = { ...OLD }; });
+  let email = 'alex@gmail.com';
+  const google = new GoogleClient(store, { fetchImpl: async (url, options) => {
+    const body = new URLSearchParams(options?.body);
+    if (url.includes('/revoke')) { ended.add(project(body.get('token'))); return json({}); }
+    if (!url.includes('/token')) return json({ emailAddress: email });
+    asked.push(body.get('client_id'));
+    if (body.get('grant_type') === 'authorization_code') return json({ access_token: 'a', expires_in: 3600, scope: `${SCOPES.read} ${SCOPES.compose}`, refresh_token: `${body.get('client_id')}//${email}` });
+    const same = body.get('refresh_token').startsWith(body.get('client_id'));
+    return same && !ended.has(project(body.get('client_id'))) ? json({ access_token: 'b', expires_in: 3600 }) : new Response('{"error":"invalid_grant"}', { status: 400 });
+  } });
+  t.after(() => google.close());
+  await signIn(google, { send: true });
+  email = 'sam@gmail.com'; await signIn(google, { send: true });
+  const [alex, sam] = store.read().accounts;
+  await store.update(state => { state.alerts = [{ id: 'mail', accountId: alex.id }]; state.drafts = [{ id: 'letter', accountId: alex.id }]; state.accounts[0].historyId = '77'; });
+  return { store, google, ended, asked, alex, sam, engine: { store, google, running: false }, as: address => { email = address; }, fresh: async id => { google.access.clear(); return google.accessToken(id); } };
+}
+
+test('a new shared Google app can be saved while accounts are connected, and they go on working through the earlier one', async t => {
+  const run = await connectedThroughOld(t), { store, alex, sam } = run;
+  assert.deepEqual(await automationApi('/api/oauth/config', { ...NEW }, run.engine), { saved: true, waiting: 2 });
+  assert.deepEqual(store.read().oauth, NEW);
+  assert.deepEqual(store.read().accounts.map(account => account.oauth), [{ ...OLD, earlier: true }, { ...OLD, earlier: true }]);
+  assert.match(store.read().audit.at(-1).message, /2 accounts still use the earlier one until you choose Connect again/);
+  for (const id of [alex.id, sam.id]) { assert.equal(await run.fresh(id), 'b'); assert.equal(run.asked.at(-1), OLD.clientId); }
+  const shown = new Automation({ store, google: run.google, mail: new GmailRest(run.google), provider: {} }).publicState();
+  assert.deepEqual(shown.accounts.map(account => [account.earlierApp, account.personalClient]), [[true, ''], [true, '']]);
+  assert.equal(JSON.stringify(shown).includes('GOCSPX'), false);
+  // A third app saved before anyone signed in again changes nothing for them, and the first one takes them back.
+  await automationApi('/api/oauth/config', { ...ELSEWHERE }, run.engine);
+  assert.equal(store.read().accounts[0].oauth.clientId, OLD.clientId);
+  assert.deepEqual(await automationApi('/api/oauth/config', { ...OLD }, run.engine), { saved: true });
+  assert.deepEqual(store.read().accounts.map(account => account.oauth), [undefined, undefined]);
+  assert.equal(await run.fresh(alex.id), 'b');
+});
+
+test('only a new secret for the same Google app leaves the accounts as they are', async t => {
+  const run = await connectedThroughOld(t);
+  assert.deepEqual(await automationApi('/api/oauth/config', { ...OLD, clientSecret: 'GOCSPX-renewed' }, run.engine), { saved: true });
+  assert.equal(run.store.read().oauth.clientSecret, 'GOCSPX-renewed');
+  assert.deepEqual(run.store.read().accounts.map(account => account.oauth), [undefined, undefined]);
+});
+
+test('Connect again moves an account to the new app of the same project, with its data, and ends no sign-in', async t => {
+  const run = await connectedThroughOld(t), { store, google, alex, sam } = run;
+  await automationApi('/api/oauth/config', { ...NEW }, run.engine);
+  run.as('alex@gmail.com');
+  const { auth } = await signIn(google, { accountId: alex.id, send: true });
+  await google.retiring;
+  assert.equal(auth.searchParams.get('client_id'), NEW.clientId);
+  assert.deepEqual([...run.ended], [], 'Google would end the new sign-in with the old one');
+  const moved = store.read().accounts.find(account => account.id === alex.id);
+  assert.equal(moved.oauth, undefined); assert.equal(moved.historyId, '77'); assert.ok(moved.scopes.includes(SCOPES.compose));
+  assert.equal(await run.fresh(alex.id), 'b'); assert.equal(run.asked.at(-1), NEW.clientId);
+  assert.deepEqual([store.read().alerts.length, store.read().drafts.length, store.read().accounts.length], [1, 1, 2]);
+  assert.match(store.read().audit.at(-1).message, /^alex@gmail\.com changed over to your new Google app\./);
+  // The other account still works through the earlier app.
+  assert.equal(await run.fresh(sam.id), 'b'); assert.equal(run.asked.at(-1), OLD.clientId);
+});
+
+test('Connect again with an app of another project cancels the access given to the earlier one', async t => {
+  const run = await connectedThroughOld(t), { store, google, alex } = run;
+  await automationApi('/api/oauth/config', { ...ELSEWHERE }, run.engine);
+  run.as('alex@gmail.com'); await signIn(google, { accountId: alex.id, send: true }); await google.retiring;
+  assert.deepEqual([...run.ended], ['111']);
+  assert.equal(await run.fresh(alex.id), 'b'); assert.equal(store.read().drafts.length, 1);
+});
+
+test('a sign-in with the new app that fails leaves the account on the earlier one', async t => {
+  const run = await connectedThroughOld(t), { store, google, alex } = run;
+  await automationApi('/api/oauth/config', { ...NEW }, run.engine);
+  const original = console.error; console.error = () => {}; t.after(() => { console.error = original; });
+  const auth = new URL((await google.beginAuth({ accountId: alex.id, send: true })).url);
+  await fetch(auth.searchParams.get('redirect_uri') + '?' + new URLSearchParams({ state: auth.searchParams.get('state'), error: 'access_denied' }));
+  assert.equal(store.read().accounts.find(account => account.id === alex.id).oauth.earlier, true);
+  assert.equal(await run.fresh(alex.id), 'b');
 });
 
 test('a Personal-mode client secret is kept in the database as a secret of its own', async t => {
@@ -137,6 +220,14 @@ test('a Personal-mode client secret is kept in the database as a secret of its o
   assert.equal((await readFile(path.join(dir, DB_FILE))).includes(Buffer.from(PERSONAL.clientSecret)), false);
   store = open();
   assert.deepEqual(store.read().accounts[0].oauth, { ...PERSONAL, personal: true });
+  // So does the earlier shared app an account still signs in with.
+  await store.update(state => { state.oauth = { ...OLD }; state.accounts = [{ id: 'p2', email: 'sam@example.com', tokens: { refresh_token: '1//refresh-p2' } }]; });
+  await automationApi('/api/oauth/config', { ...NEW }, { store });
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  store.close();
+  assert.equal((await readFile(path.join(dir, DB_FILE))).includes(Buffer.from(OLD.clientSecret)), false);
+  store = open();
+  assert.deepEqual([store.read().oauth, store.read().accounts[0].oauth], [NEW, { ...OLD, earlier: true }]);
 });
 
 test('a queued cancel for a client the account no longer uses still runs; one for its current client waits', async t => {
@@ -150,6 +241,12 @@ test('a queued cancel for a client the account no longer uses still runs; one fo
   store.jobs.add({ kind: 'google.revoke', payload: { accountId: 'a1', email: 'alex@example.com', refreshToken: '1//older-personal', clientId: PERSONAL.clientId, replaced: true } });
   await runner.drain();
   assert.deepEqual(revoked, ['1//old-shared']);
+  // Nor is one for another client of the project the account signs in through now.
+  await store.update(state => { state.accounts.push({ id: 'a2', email: 'sam@example.com', tokens: { refresh_token: '1//new' }, oauth: { ...NEW } }); });
+  store.jobs.add({ kind: 'google.revoke', payload: { accountId: 'a2', email: 'sam@example.com', refreshToken: '1//project-111', clientId: OLD.clientId, replaced: true } });
+  await runner.drain();
+  assert.deepEqual(revoked, ['1//old-shared']);
+  await store.update(state => { state.audit.splice(-1); });
   assert.deepEqual(store.read().audit.slice(-2).map(entry => entry.message).sort(), [
     'Google cancelled the access alex@example.com had given the Google app it used before.',
     'InboxPilot did not cancel the access alex@example.com had given the Google app it used before, because the account signs in with that app again.',

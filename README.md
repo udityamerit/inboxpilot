@@ -164,13 +164,13 @@ InboxPilot signs in to Gmail through a Google app of your own, so your mail trav
 
 Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total. Keep the client ID and secret to yourself.
 
-**Set up your Google app before version 0.10?** Google needs two more settings from 1 February 2027. Until then everything works as before.
+**Set up your Google app before version 0.10?** Google needs two more settings from 1 February 2027. Until then everything works as before. Do this once, with the Google account you made your Google app with: it counts for every account connected through it.
 
 1. [Enable the Gmail MCP API](https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com) in the same project. It is only an addition: InboxPilot and your connected accounts keep working as before.
 2. Under [Clients](https://console.cloud.google.com/auth/clients), open the client you use for InboxPilot. If you can tick **Use this client for an AI-powered agent**, tick it and save.
 3. In InboxPilot, open **Accounts & schedules** and choose **Check again** on the account. Google can take a few minutes. You do not have to connect it again.
 
-You cannot tick it? Google no longer changes clients that were not marked by [12 November 2026](https://developers.google.com/workspace/release-notes). Make a Personal-mode app for that account, as described below, and connect with it. Let Google create a new project for it, because a new client in the old project loses its sign-in again. What InboxPilot made from your mail stays. Do not choose **Disconnect account** for this: it removes what was made from that account's mail.
+You cannot tick it? Google no longer changes clients that were not marked by [12 November 2026](https://developers.google.com/workspace/release-notes). [Create a new client](https://console.cloud.google.com/auth/clients/create) in the same project: choose **Desktop app** and tick **Use this client for an AI-powered agent**. In InboxPilot (0.10.2 or newer), paste its ID and secret under **Google app setup**, save, and choose **Connect again** on each account. Nothing InboxPilot made from your mail is removed. Do not choose **Disconnect account** for this.
 
 Set up your Google app in **Testing** before? Do steps 4 and 5, then connect each account again once: Google can still end a sign-in made in Testing 7 days after it was made.
 

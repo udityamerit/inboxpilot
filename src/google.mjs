@@ -3,7 +3,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { AppError } from './errors.mjs';
 import { hash } from './mail.mjs';
 import { listText, note } from './activity.mjs';
-import { clientOf, validClient } from './oauth-clients.mjs';
+import { clientOf, sameProject, validClient } from './oauth-clients.mjs';
 import { queueRevoke } from './background.mjs';
 import { GMAIL } from './mail/gmail-rest.mjs';
 import { accountKind } from './pipeline/rules.mjs';
@@ -102,7 +102,8 @@ export class GoogleClient {
       client = { clientId: String(personal.clientId || '').trim(), clientSecret: String(personal.clientSecret || '').trim(), personal: true };
       if (!validClient(client)) throw new AppError('OAUTH_CONFIG', 'Enter the client ID and secret of the Personal-mode app.');
     } else {
-      client = existing ? clientOf(data, existing) : data.oauth || {};
+      // An account still on an earlier shared app changes over to the current one now.
+      client = existing && !existing.oauth?.earlier ? clientOf(data, existing) : data.oauth || {};
       if (!client.clientId || !client.clientSecret) throw new AppError('OAUTH_SETUP', 'Save your Google Desktop OAuth client ID and secret first.');
     }
     // A new attempt starts clean, so the app can tell this attempt's failure from an earlier one.
@@ -157,7 +158,7 @@ export class GoogleClient {
       }
       finally {
         if (used) { clearTimeout(timer); callback.close(); this.pending.delete(callback); }
-        if (replaced) { this.retiring = this.retire(replaced).catch(() => {}); await this.retiring; }
+        if (replaced) { this.retiring = this.retire(replaced, client).catch(() => {}); await this.retiring; }
       }
     });
     await new Promise((resolve, reject) => { callback.once('error', reject); callback.listen(0,'127.0.0.1',resolve); });
@@ -175,10 +176,11 @@ export class GoogleClient {
     console.error(`Gmail refused the first read (${response.status})${typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : ''}`);
     throw new AppError('GMAIL_PROFILE', 'Google signed you in, but Gmail is not turned on for your Google app yet. Do step 2 under Google app setup (enable the Gmail API), wait a few minutes, then connect again.');
   }
-  // An account now signs in with another client, so the access it gave the old client is cancelled. Google ends only
-  // that client's grant; the new one is not affected.
-  async retire(previous) {
+  // An account now signs in with another client, so the access it gave the old client is cancelled. Not when both belong to
+  // one Google Cloud project: Google would end the new sign-in with it.
+  async retire(previous, client) {
     const email = previous.email;
+    if (sameProject(clientOf(this.store.read(), previous), client)) return this.store.update(state => note(state, 'account', `${email} changed over to your new Google app. Both apps are in one Google Cloud project, so there was no access to cancel. When every account has changed over, you can delete the old client in Google Cloud.`));
     if (await this.revoke(previous.tokens.refresh_token)) return this.store.update(state => note(state, 'account', `Google cancelled the access ${email} had given the Google app it used before.`));
     const queued = queueRevoke(this.store, previous, { replaced: true });
     return this.store.update(state => note(state, queued ? 'account' : 'account-error', queued
