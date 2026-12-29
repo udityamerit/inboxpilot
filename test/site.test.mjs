@@ -36,6 +36,24 @@ test('every file the download page refers to exists, and downloads come from the
   for (const id of [...script.matchAll(/\$\('([a-z-]+)'\)/g)].map(match => match[1])) assert.match(html, new RegExp(`id="${id}"`), `site.js uses #${id}`);
 });
 
+test('the menu stays in view while the page scrolls, and each of its links leads to a section', async () => {
+  const html = await page(), style = await readFile(join(site, 'style.css'), 'utf8');
+  assert.match(style, /\.site-header \{[^}]*position: sticky; top: 0;/);
+  assert.match(style, /main :is\(section, [^)]*\) \{ scroll-margin-top: calc\(var\(--header\) \+ 1px\); \}/, 'a section does not start behind the header');
+  const menu = html.match(/<nav id="menu" aria-label="Site" popover>([\s\S]*?)<\/nav>/)[1];
+  const sections = [...menu.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
+  assert.ok(sections.length >= 5);
+  for (const id of sections) assert.match(html, new RegExp(`<section id="${id}"`), `the menu leads to #${id}`);
+});
+
+test('on a narrow screen a menu button opens every link', async () => {
+  const html = await page(), style = await readFile(join(site, 'style.css'), 'utf8'), script = await readFile(join(site, 'site.js'), 'utf8');
+  assert.match(html, /<button class="menu-button" type="button" popovertarget="menu" aria-label="Menu">/);
+  assert.match(style, /@media \(max-width: 900px\) \{\s+\.menu-button \{ display: grid; \}/);
+  assert.match(script, /matchMedia\('\(max-width: 900px\)'\)/, 'site.js and style.css switch at the same width');
+  assert.doesNotMatch(style, /nav a[^{,]*\{ display: none/, 'no link is left out of the menu');
+});
+
 test('the deployed page is tied to its own styles and script, so a browser never mixes two versions', async () => {
   const html = await page(), workflow = await readFile(join(root, '.github', 'workflows', 'pages.yml'), 'utf8');
   const loaded = [...html.matchAll(/<(?:link rel="stylesheet" href|script src)="([^"]+)"/g)].map(match => match[1]);

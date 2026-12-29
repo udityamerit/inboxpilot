@@ -61,6 +61,15 @@ function watchOpenButton() {
   });
 }
 
+// On a narrow screen the menu lies over the page. It closes once a link is chosen, and when the window becomes wide
+// enough to show every link.
+function closeMenu() {
+  const menu = $('menu');
+  const close = () => { if (menu.matches(':popover-open')) menu.hidePopover(); };
+  menu.addEventListener('click', event => { if (event.target.closest('a')) close(); });
+  window.matchMedia('(max-width: 900px)').addEventListener('change', close);
+}
+
 // The introduction at the top plays its scenes in turn. data-scene picks the scene and starts its animations in
 // style.css; the bar under the current button tells when it is over. With reduced motion nothing moves by itself, and
 // the buttons still show each scene.
@@ -103,3 +112,4 @@ if (!/Windows/i.test(navigator.userAgent)) $('platform-note').hidden = false;
 watchOpenButton();
 playIntro();
 showLatestRelease();
+if ('popover' in HTMLElement.prototype) closeMenu();
