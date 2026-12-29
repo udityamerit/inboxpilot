@@ -15,7 +15,8 @@ const KEPT = { accounts: 'Gmail accounts', attachments: 'resumes' };
 // Requests that only read. Each one works through a part of the app: state, resumes, applications, skills.
 const READS = ['/api/automation/state', '/api/ats/jobs', '/api/profile/fit-rules', '/api/profile/resume/progress', '/api/ask/list', '/api/commands/state'];
 
-// Mistakes in the page's own code. Any other error there, such as a connection that broke, says nothing about the version.
+// A request that failed while the page waited for it, such as a connection that broke, says nothing about the version. These
+// kinds are always mistakes in the page's own code.
 const MISTAKES = new Set(['TypeError', 'ReferenceError', 'RangeError', 'SyntaxError']);
 
 export class StartCheck {
@@ -66,7 +67,7 @@ export class StartCheck {
   handedOut() { if (!this.on || this.served) return; this.served = true; if (this.timer && !this.window) { clearTimeout(this.timer); this.timer = setTimeout(() => this.fail('the window did not open'), this.pageWait); this.timer.unref?.(); } }
   // The page has loaded and shows your data, or asks for the passphrase.
   ready() { this.page = true; if (this.on && this.works) return this.pass(); }
-  problem(file, kind) { if (this.on && !this.page && !this.answer && MISTAKES.has(kind) && !this.before({ file, kind })) return this.fail(`the page (${file || 'unknown part'})`); }
+  problem(file, kind, thrown = true) { if (this.on && !this.page && !this.answer && (thrown || MISTAKES.has(kind)) && !this.before({ file, kind })) return this.fail(`the page (${file || 'unknown part'})`); }
   before(problem) { return !!this.from && this.seen(this.from, problem); }
   // You quit InboxPilot before the window had answered: its parts work, so this version stays.
   closing() { if (this.on && this.works && !this.answer) return this.pass(); return this.writing; }

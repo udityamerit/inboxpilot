@@ -172,16 +172,24 @@ for (const box of document.querySelectorAll('input[name=theme]')) box.onchange =
   try { await api('/api/settings', { theme: box.value }); if (window.automationSettings?.()) window.automationSettings().theme = box.value; } catch (error) { notify(friendlyError(error), true); }
 };
 showTheme();
-// A mistake in the page's own code is noted for the health report: the file, the line and its kind, nothing else.
-const pageProblem = (error, file = '', line = 0) => {
+// A mistake in the page's own code is noted for the health report: the file, the line and its kind, nothing else. One that
+// happens while the page is still loading waits until the page is connected.
+const problemNotes = []; let problemsTold = Promise.resolve();
+const tellProblems = () => {
+  if (!token) return;
+  for (const note of problemNotes.splice(0)) problemsTold = Promise.all([problemsTold, fetch('/api/health/page', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Token': token }, body: JSON.stringify(note) }).catch(() => {})]);
+};
+const pageProblem = (error, file = '', line = 0, promise = false) => {
   const own = /\/([a-z][a-z-]*\.js):(\d+):\d+/.exec(String(error?.stack || '')), view = document.querySelector('main > section:not([hidden])')?.id.replace('-view', '') || '';
-  if (token && (own || file)) fetch('/api/health/page', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Token': token }, body: JSON.stringify({ file: own?.[1] || file, line: Number(own?.[2] || line), kind: error?.name || 'Error', view }) }).catch(() => {});
+  if ((own || file) && problemNotes.length < 20) { problemNotes.push({ file: own?.[1] || file, line: Number(own?.[2] || line), kind: error?.name || 'Error', view, promise }); tellProblems(); }
 };
 // Said once, when the page shows your data or asks for your passphrase: after an update, setup waits for it (start-check.mjs).
+// Every file has loaded by then, and what went wrong in one of them has been told before.
 let saidReady = false;
-const pageReady = () => { if (saidReady) return; saidReady = true; api('/api/health/ready', {}).catch(() => {}); };
+const pageLoaded = new Promise(done => { if (document.readyState === 'complete') done(); else window.addEventListener('load', () => done(), { once: true }); });
+const pageReady = () => { if (saidReady) return; saidReady = true; pageLoaded.then(() => problemsTold).then(() => api('/api/health/ready', {})).catch(() => {}); };
 window.addEventListener('error', event => pageProblem(event.error, String(event.filename || '').split('/').pop(), event.lineno));
-window.addEventListener('unhandledrejection', event => pageProblem(event.reason));
+window.addEventListener('unhandledrejection', event => pageProblem(event.reason, '', 0, true));
 // Network activity: each connection the service made (the address only), from its egress gate.
 async function loadNetwork() {
   try {
@@ -604,7 +612,7 @@ $('lock-remove').onclick = function () {
 };
 async function init() {
   try {
-    token = await connectSession();
+    token = await connectSession(); tellProblems();
     const session = await api('/api/session');
     if (session.version) $('edition').textContent = `Version ${session.version}`;
     if (!token) throw Object.assign(new Error(desktopHost ? 'InboxPilot did not start properly. Close it and open it again.' : 'This page is not connected to InboxPilot. Open InboxPilot from the Start menu or its desktop shortcut.'), { status: 401 });

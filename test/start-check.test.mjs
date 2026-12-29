@@ -91,11 +91,11 @@ test('what already went wrong in the version before, or outside InboxPilot, is n
   const health = new HealthLog({ file, version: '9.0.0' }), seen = (version, problem) => health.had(version, problem);
   health.page({ file: 'ask-ui.js', line: 3, kind: 'TypeError', view: 'ask' });
   const known = await asked(t, { seen }); await known.check.opening({ from: '8.0.0' });
-  known.check.problem('app.js', 'TypeError'); known.check.problem('app.js', 'Error'); known.check.problem('', 'AbortError');
+  known.check.problem('app.js', 'TypeError'); known.check.problem('app.js', 'Error', false); known.check.problem('', 'AbortError', false);
   assert.equal(await known.answer(), null);
   known.check.ready(); await known.check.parts({ data: null, pageFolder: page });
   assert.equal((await known.answer()).ok, true);
-  for (const [from, name, kind] of [['8.0.0', 'app.js', 'ReferenceError'], ['8.0.0', 'ask-ui.js', 'TypeError'], ['7.0.0', 'app.js', 'TypeError'], ['', 'app.js', 'TypeError']]) {
+  for (const [from, name, kind] of [['8.0.0', 'app.js', 'ReferenceError'], ['8.0.0', 'ask-ui.js', 'TypeError'], ['7.0.0', 'app.js', 'TypeError'], ['', 'app.js', 'TypeError'], ['8.0.0', 'app.js', 'Error']]) {
     const fresh = await asked(t, { seen }); await fresh.check.opening(from ? { from } : null); fresh.check.problem(name, kind);
     assert.equal((await fresh.answer())?.ok, false, `${from} ${name} ${kind}`);
   }
