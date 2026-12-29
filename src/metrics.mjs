@@ -1,68 +1,77 @@
-// What InboxPilot, its model and the whole PC use right now, for the live charts under App health. Measured only while
+// What InboxPilot itself uses right now, for the live charts under App health: its window, its service and its voice
+// engine, and the AI model that works for it. Nothing about other programs or the whole PC is shown. Measured only while
 // that page is open: the first look starts the readings, and a few seconds after the last one they stop.
-import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { letOthersGoFirst, whereItRuns } from './ollama.mjs';
 import { isCloudModel } from './cloud.mjs';
 
 const IDLE_MS = 12000, EVERY_SECONDS = 3;
-// Windows' own counters, read by one helper that stays open: the graphics chip, its memory, and what the model's programs
-// use. The names of these classes are the same in every language of Windows.
-const READER = `$ErrorActionPreference='Stop'
+// Windows' own counters, read by one helper that stays open. InboxPilot's programs are the window (InboxPilot.exe), the
+// service (this process) and all they started; Ollama's programs are the model. The names of these classes are the same
+// in every language of Windows.
+const reader = me => `$ErrorActionPreference='Stop'
+$me=${me}; $cores=[Environment]::ProcessorCount
 $card=$null; foreach($key in Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue){ $p=Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue; if($p.DriverDesc -and $p.DriverDesc -notmatch 'Basic|Remote|Virtual|Meta'){ $size=0; if($p.'HardwareInformation.qwMemorySize'){ $size=[double]$p.'HardwareInformation.qwMemorySize' }; if(-not $card -or $size -gt $card.size){ $card=@{name=[string]$p.DriverDesc;size=$size} } } }
+$programs=New-Object System.Management.ManagementObjectSearcher 'root\\cimv2','select IDProcess,CreatingProcessID,Name,ElapsedTime,WorkingSet,WorkingSetPrivate,PercentProcessorTime,Timestamp_Sys100NS from Win32_PerfRawData_PerfProc_Process'
 $engines=New-Object System.Management.ManagementObjectSearcher 'root\\cimv2','select Name,UtilizationPercentage from Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine'
-$adapters=New-Object System.Management.ManagementObjectSearcher 'root\\cimv2','select DedicatedUsage,SharedUsage from Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory'
+$chips=New-Object System.Management.ManagementObjectSearcher 'root\\cimv2','select Name,DedicatedUsage,SharedUsage from Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory'
+$before=@{}; $clock=0.0
 while($true){
   $out=@{}
-  try{ $cpu=0.0; $memory=0.0; foreach($p in Get-Process -Name 'ollama*','llama*','whisper*' -ErrorAction SilentlyContinue){ $memory+=$p.WorkingSet64; try{ $cpu+=$p.TotalProcessorTime.TotalMilliseconds }catch{} }; $out.modelCpu=$cpu; $out.modelMemory=$memory }catch{}
+  $all=@{}; foreach($row in $programs.Get()){ $id=[int]$row.IDProcess; if($id -gt 0){ $all[$id]=@{up=[int]$row.CreatingProcessID;name=([string]$row.Name -replace '[#:_]\\d+$','');born=[double]$row.ElapsedTime;set=[double]$row.WorkingSet;own=[double]$row.WorkingSetPrivate;cpu=[double]$row.PercentProcessorTime;at=[double]$row.Timestamp_Sys100NS} } }
+  $side=@{}; $root=$me; if($all[$me]){ $up=$all[$all[$me].up]; if($up -and $up.name -like 'InboxPilot*'){ $root=$all[$me].up } }
+  foreach($id in $all.Keys){ if($all[$id].name -match '^ollama'){ $side[$id]='model' } }
+  if($all[$root] -and -not $side[$root]){ $side[$root]='app' }
+  if($root -eq $me){ foreach($id in $all.Keys){ if($all[$id].name -like 'InboxPilot*'){ $side[$id]='app' } } }
+  do{ $more=$false; foreach($id in @($all.Keys)){ $item=$all[$id]; if(-not $side[$id] -and $side[$item.up] -and $all[$item.up] -and $all[$item.up].born -le $item.born){ $side[$id]=$side[$item.up]; $more=$true } } }while($more)
+  $now=0.0; $spent=@{app=0.0;model=0.0}; $memory=@{app=0.0;model=0.0}; $next=@{}
+  foreach($id in $side.Keys){ $item=$all[$id]; if(-not $item){ continue }; $s=$side[$id]; $now=$item.at; $next[$id]=$item.cpu; $last=$before[$id]; if($last -eq $null){ $last=0.0; if($item.born -lt $clock){ $last=$item.cpu } }; if($item.cpu -gt $last){ $spent[$s]+=$item.cpu-$last }; if($s -eq 'model'){ $memory[$s]+=$item.set }else{ $memory[$s]+=$item.own } }
+  if($clock -gt 0 -and $now -gt $clock){ $out.cpu=@{app=$spent.app/($now-$clock)/$cores*100;model=$spent.model/($now-$clock)/$cores*100} }
+  $before=$next; $clock=$now; $out.memory=$memory; $out.count=$side.Count
   if($card){ try{
-    $sum=@{}; foreach($row in $engines.Get()){ if($row.UtilizationPercentage -gt 0){ $sum[([string]$row.Name -replace '^pid_\\d+_','')]+=[double]$row.UtilizationPercentage } }
-    $top=0.0; foreach($value in $sum.Values){ if($value -gt $top){ $top=$value } }
-    $own=0.0; $shared=0.0; foreach($row in $adapters.Get()){ if($row.DedicatedUsage -gt $own){ $own=[double]$row.DedicatedUsage }; if($row.SharedUsage -gt $shared){ $shared=[double]$row.SharedUsage } }
-    $out.gpu=@{name=$card.name;size=$card.size;used=[Math]::Min(100,$top);own=$own;shared=$shared}
+    $sum=@{app=@{};model=@{};both=@{}}; foreach($row in $engines.Get()){ if($row.UtilizationPercentage -gt 0 -and [string]$row.Name -match '^pid_(\\d+)_(.+)$'){ $s=$side[[int]$matches[1]]; if($s){ $sum[$s][$matches[2]]+=[double]$row.UtilizationPercentage; $sum.both[$matches[2]]+=[double]$row.UtilizationPercentage } } }
+    $top=@{}; foreach($s in 'app','model','both'){ $best=0.0; foreach($value in $sum[$s].Values){ if($value -gt $best){ $best=$value } }; $top[$s]=[Math]::Min(100,$best) }
+    $held=@{app=0.0;model=0.0;chip=0.0;pc=0.0}; foreach($row in $chips.Get()){ if([string]$row.Name -match '^pid_(\\d+)_'){ $s=$side[[int]$matches[1]]; if($s){ $held[$s]+=[double]$row.DedicatedUsage+[double]$row.SharedUsage; $held.chip+=[double]$row.DedicatedUsage; $held.pc+=[double]$row.SharedUsage } } }
+    $out.gpu=@{name=$card.name;size=$card.size;used=$top;memory=$held}
   }catch{} }
-  [Console]::Out.WriteLine((ConvertTo-Json $out -Compress -Depth 4)); [Console]::Out.Flush()
-  Start-Sleep -Seconds ${EVERY_SECONDS}
+  [Console]::Out.WriteLine((ConvertTo-Json $out -Compress -Depth 5)); [Console]::Out.Flush()
+  Start-Sleep -Milliseconds $(if($out.cpu){${EVERY_SECONDS * 1000}}else{700})
 }`;
 
-const cpuNow = () => { let idle = 0, total = 0; for (const { times } of os.cpus()) { idle += times.idle; total += times.user + times.nice + times.sys + times.irq + times.idle; } return { idle, total }; };
-const share = value => Math.max(0, Math.min(100, Math.round(value * 10) / 10));
+const share = value => Math.max(0, Math.min(100, Math.round((Number(value) || 0) * 10) / 10)), bytes = value => Math.max(0, Math.round(Number(value) || 0));
 
 export class Metrics {
   constructor({ provider = null, spawnImpl = spawn, platform = process.platform, now = Date.now } = {}) {
     Object.assign(this, { provider, spawnImpl, platform, now });
-    this.reader = null; this.outside = null; this.before = null; this.timer = null; this.loaded = null;
+    this.reader = null; this.last = null; this.timer = null; this.loaded = null;
   }
   // Another model service after unlocking.
   attach(provider) { this.provider = provider; }
   open() {
     clearTimeout(this.timer); this.timer = setTimeout(() => this.close(), IDLE_MS); this.timer.unref?.();
     if (this.reader || this.platform !== 'win32') return;
-    let child; try { child = this.spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', READER], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return; }
+    let child; try { child = this.spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', reader(process.pid)], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return; }
     this.reader = child; letOthersGoFirst(child); let text = '';
     child.stdout.on('data', chunk => {
       text += chunk; const lines = text.split(/\r?\n/); text = lines.pop().slice(-20000);
-      for (const line of lines) try { const next = JSON.parse(line), at = this.now(), last = this.outside; this.outside = { ...next, at, modelShare: last && next.modelCpu >= last.modelCpu ? share((next.modelCpu - last.modelCpu) / (at - last.at) / os.cpus().length * 100) : last?.modelShare || 0 }; } catch { /* Not a reading. */ }
+      for (const line of lines) try { this.last = JSON.parse(line); } catch { /* Not a reading. */ }
     });
     child.once('error', () => { if (this.reader === child) this.reader = null; });
     child.once('exit', () => { if (this.reader === child) this.reader = null; });
   }
-  close() { clearTimeout(this.timer); this.timer = null; this.reader?.kill(); this.reader = null; this.outside = null; this.before = null; }
+  close() { clearTimeout(this.timer); this.timer = null; this.reader?.kill(); this.reader = null; this.last = null; }
 
-  // One reading. `model` is the model you chose; an online one uses nothing here.
+  // One reading: the total, and its two parts. `model` is the model you chose; an online one uses nothing here.
   async read(model = '') {
     this.open();
-    const cpu = cpuNow(), own = process.cpuUsage(), at = this.now(), before = this.before; this.before = { cpu, own, at };
-    const spent = before ? cpu.total - before.cpu.total : 0, used = spent > 0 ? share((1 - (cpu.idle - before.cpu.idle) / spent) * 100) : null, mine = before && at > before.at ? share((own.user - before.own.user + own.system - before.own.system) / 1000 / (at - before.at) / os.cpus().length * 100) : 0;
-    const { outside } = this, gpu = outside?.gpu, runs = await this.running(model);
-    // Built-in graphics have no memory of their own: they use a part of the PC's.
-    const shared = !!gpu && gpu.own < 64 * 1024 ** 2 && gpu.shared > 0;
+    const runs = await this.running(model), { last } = this, gpu = last?.gpu;
     return {
-      at: new Date(at).toISOString(), every: EVERY_SECONDS,
-      cpu: used === null ? null : { used, own: share(mine + (outside?.modelShare || 0)) },
-      memory: { used: os.totalmem() - os.freemem(), total: os.totalmem(), own: process.memoryUsage().rss + (outside?.modelMemory || 0) },
-      gpu: gpu ? { name: gpu.name, used: share(gpu.used), memory: shared ? gpu.shared : gpu.own, total: gpu.size || (shared ? os.totalmem() / 2 : 0), shared } : null,
-      waiting: this.platform === 'win32' && !outside, ...runs,
+      at: new Date(this.now()).toISOString(), every: EVERY_SECONDS,
+      cpu: last?.cpu ? { used: share(Number(last.cpu.app) + Number(last.cpu.model)), app: share(last.cpu.app), model: share(last.cpu.model) } : null,
+      memory: last?.memory ? { used: bytes(last.memory.app + last.memory.model), app: bytes(last.memory.app), model: bytes(last.memory.model) } : { used: process.memoryUsage().rss, app: process.memoryUsage().rss, model: 0 },
+      gpu: gpu ? { name: gpu.name, size: bytes(gpu.size), used: share(gpu.used.both), app: share(gpu.used.app), model: share(gpu.used.model) } : null,
+      video: gpu ? { used: bytes(gpu.memory.app + gpu.memory.model), app: bytes(gpu.memory.app), model: bytes(gpu.memory.model), shared: gpu.memory.pc > gpu.memory.chip } : null,
+      waiting: this.platform === 'win32' && !last?.cpu, ...runs,
     };
   }
   async running(model) {

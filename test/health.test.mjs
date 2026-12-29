@@ -27,14 +27,14 @@ test('no name, address, key, folder or question ever reaches the report', async 
   log.page({ file: 'asha-verma-hunter2.js?x', line: 'Asha', kind: 'Asha Verma', view: 'contoso' }); log.page({ file: 'app.js', line: 12, kind: 'TypeError', view: 'ask' });
   log.time('Asha', 5); log.time('answer', 4200);
   const settings = { ...run.store.read().settings, model: 'cloud:openrouter/My Secret Model', signature: 'Asha Verma, 90000 00000', query: 'from:contoso', timezone: 'Asia/Calcutta' };
-  const live = { cpu: { used: 20, own: 3 }, memory: { used: 8e9, total: 16e9, own: 1e9 }, gpu: { name: 'Example Graphics 100', used: 50, memory: 1e9, total: 4e9, shared: false }, model: { online: false, runsOn: 'graphics', family: 'My Secret Model', parameterSize: '8B', quantization: 'hunter2' }, ollama: 'hunter2' };
+  const live = { cpu: { used: 20, app: 3, model: 17 }, memory: { used: 8e9, app: 1e9, model: 7e9 }, gpu: { name: 'Example Graphics 100', size: 4e9, used: 50, app: 1, model: 49 }, video: { used: 1e9, app: 0, model: 1e9, shared: false }, model: { online: false, runsOn: 'graphics', family: 'My Secret Model', parameterSize: '8B', quantization: 'hunter2' }, ollama: 'hunter2' };
   const files = await open(log.zip({ settings, usage: { ...usageOf(run.store.read()), Asha: 5 }, live }));
   assert.deepEqual(Object.keys(files), ['summary.txt', 'report.json', 'problems.csv', 'performance.csv', 'timeline.csv']);
   for (const [name, text] of Object.entries(files)) clean(text, name);
   clean(JSON.stringify(log.publicState()), 'the page'); clean(JSON.stringify(log.data), 'the log');
   const report = JSON.parse(files['report.json']);
   assert.ok(report.problems.some(item => item.places.some(place => /src[\\/]ask\.mjs:42/.test(place))), 'the place in the app’s own code is there');
-  assert.equal(report.version, '1.2.3'); assert.equal(report.settings.modelKind, 'online (openrouter)'); assert.ok(report.usage.emails > 0); assert.match(files['summary.txt'], /applications: manual/); assert.ok(report.lookFirst.length);
+  assert.equal(report.version, '1.2.3'); assert.equal(report.settings.modelKind, 'online (openrouter)'); assert.ok(report.usage.emails > 0); assert.match(files['summary.txt'], /applications: manual/); assert.ok(report.lookFirst.length); assert.match(files['summary.txt'], /processor used by InboxPilot: 3%, its model 17%/); assert.doesNotMatch(files['summary.txt'], /in use/);
 });
 test('the same problem is counted, the worst comes first, and what you did yourself is not an error', () => {
   let now = Date.parse('2026-12-07T06:00:00Z'); const log = new HealthLog({ version: '1.0.0', now: () => now });
@@ -61,7 +61,7 @@ test('the page gets the state and the ZIP, while locked too, and only with this 
   assert.ok([401, 403].includes((await fetch(`${base}/api/health`)).status));
   await post('/api/health/page', { file: 'ask-ui.js', line: 7, kind: 'TypeError', view: 'ask' }); assert.equal((await post('/api/ask', { text: 'x' })).status, 423);
   const state = await (await fetch(`${base}/api/health`, { headers })).json(); assert.equal(state.problems.length, 1); assert.equal(state.problems[0].areaName, 'The window');
-  const live = await (await fetch(`${base}/api/health/live`, { headers })).json(); assert.ok(live.memory.total > live.memory.used && live.memory.used > 0); assert.equal(live.waiting, false);
+  const live = await (await fetch(`${base}/api/health/live`, { headers })).json(); assert.ok(live.memory.used > 0 && !('total' in live.memory)); assert.equal(live.waiting, false);
   const report = await (await post('/api/health/report')).json(); assert.match(report.name, /^InboxPilot-health-\d{4}-\d\d-\d\d\.zip$/); assert.match((await open(Buffer.from(report.data, 'base64')))['summary.txt'], /ask-ui\.js:7/);
   assert.equal((await (await post('/api/health/clear')).json()).problems.length, 0);
   assert.deepEqual(cleanSettings({ theme: 'Asha', model: '' }), { modelKind: 'none' });
@@ -74,4 +74,8 @@ test('many reports become one list, the problem most people have first', async (
     const text = asText(await readReports(folder)), rows = text.split('\n').filter(line => /\d of 3/.test(line));
     assert.match(text, /^# 3 health reports/); assert.match(text, /Not read: other\.zip/); assert.equal(rows.length, 2); assert.match(rows[0], /2 of 3/); assert.match(text, /An answer of the model \| 3 \| 2\.0 s \| 3\.0 s/);
   } finally { await rm(folder, { recursive: true, force: true }); }
+});
+test('the report is a file to share yourself: no page sends you to another site for it', async () => {
+  const { readFile } = await import('node:fs/promises'), page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8'), health = page.slice(page.indexOf('id="health-view"'));
+  assert.doesNotMatch(health, /href=|GitHub/i); assert.match(health, /Downloads folder/); assert.match(health, /Save health report/);
 });

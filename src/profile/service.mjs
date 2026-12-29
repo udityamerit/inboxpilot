@@ -32,13 +32,14 @@ export class ProfileService {
 
   // ---------- What the Profile page shows ----------
   async publicState(state = this.store.read()) {
-    const chunks = state.knowledge || [], model = await this.knowledge.embeddingModel().catch(() => null);
+    // Your profile never waits for Ollama. What Ollama has is added when it answers.
+    const chunks = state.knowledge || [], known = this.knowledge.knownModel(), model = known || null;
     const embedded = model ? chunks.filter(chunk => chunk.embedModel === model && chunk.vector).length : 0;
     return {
       hub: hubOf(state.profile), reviewPending: !!state.profile.reviewPending,
       completeness: completeness(state.profile, { chunks: chunks.length, approvedResumes: state.attachments.filter(file => file.approved).length }),
       sources: (state.profileSources || []).map(({ id, kind, name, importedAt, passages, facts }) => ({ id, kind, label: KINDS[kind] || kind, name, importedAt, passages, facts })),
-      knowledge: { passages: chunks.length, embedded, model, mode: model && embedded ? 'meaning' : 'words', offline: !!this.knowledge.offline },
+      knowledge: { passages: chunks.length, embedded, model, mode: model && embedded ? 'meaning' : 'words', offline: !!this.knowledge.offline, checking: known === undefined },
     };
   }
 

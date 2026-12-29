@@ -528,8 +528,8 @@ export function resumeFacts(extracted, text) {
   if (profile.identity) facts.identity.push(profile.identity);
   facts.skills = String(profile.skills || '').split(/,\s*/).map(name => name.replace(/;/g, ',').trim()).filter(Boolean).map(name => ({ name, group: '' }));
   facts.preferences.targetRoles = String(profile.interests || '').split('\n').map(item => item.trim()).filter(item => item && item.length <= 60);
-  for (const job of extracted.structured?.experience || []) facts.experience.push({ role: job.role, organization: job.organization, dates: job.dates, summary: job.summary, tools: [] });
-  for (const project of extracted.structured?.projects || []) facts.projects.push({ name: project.name, aliases: [], role: project.role, summary: project.summary, link: '', stack: [] });
+  for (const job of extracted.structured?.experience || []) facts.experience.push({ role: job.role, organization: job.organization, dates: job.dates, summary: job.summary, points: job.points || [], tools: [] });
+  for (const project of extracted.structured?.projects || []) facts.projects.push({ name: project.name, aliases: [], role: project.role, summary: project.summary, points: project.points || [], link: '', stack: [] });
   // The education section and links are read by code from the resume's own lines.
   const markdown = readMarkdownProfile(resumeToMarkdown(text, extracted.profile?.name));
   facts.academics = markdown.facts.academics;

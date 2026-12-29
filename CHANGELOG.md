@@ -4,6 +4,29 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-29
+
+Your resume is read the way you wrote it, and an update never touches your data without a copy.
+
+### Added
+
+- **A copy of your data before every update.** The first start of a new version makes a copy, checks it, and only then opens your data. The last two copies are kept for 30 days in the `backup` folder of your InboxPilot data, as encrypted as the data itself. A new passphrase protects the copies too.
+
+### Changed
+
+- **The gear is in the left bar**, below the version.
+- **App health shows only InboxPilot.** The charts measure the app and the AI model that works for it, each by itself. Other programs and the whole PC are no longer part of them.
+- **The health report is a file on your PC.** **Save health report** puts the recent log into one ZIP in your Downloads folder. Nothing is sent, and no page on another site opens: you share the file yourself.
+- **ATS score: links say what they are**, such as "GitHub, sales-dashboard", "LinkedIn", "PyPI" or "Certificate", one below the other.
+- **ATS score: the list of jobs** shows the role and the company, the newest first. The fit score of a job is no longer in it, because it says nothing about the file you check.
+
+### Fixed
+
+- **ATS score: "Skills: Not found" for a resume with a full skills section.** A row such as "Languages: Python, SQL" was taken for a new section. Skills are now found in rows with a label, in rows that run over the line, in lists, tables and brackets, and without any heading. More headings are known, such as "Selected Projects" or "Open-Source Tools".
+- **ATS score: skills of a job.** "RAG pipelines" is answered by "RAG", "databases" by "PostgreSQL", and "Basic knowledge of Python" by "Python". Communication and similar words are no longer asked of a resume.
+- **Profile completeness showed 0% after an update.** Nothing was lost: the page waited for Ollama before it showed your profile. It now shows it at once, says so when it cannot load it, and tries again.
+- **One job shown several times under Experience.** It is now one entry with its points as a list, in the words of your resume. Entries that were stored twice are shown as one.
+
 ## [0.9.0] - 2026-12-29
 
 Control the whole app from the chat, check your resume, and see how InboxPilot is doing.

@@ -84,10 +84,17 @@ export class Knowledge {
   // is checked again after half a minute, since Ollama may just be busy or starting.
   async embeddingModel({ refresh = false } = {}) {
     if (!refresh && this.model !== undefined && Date.now() - this.checkedAt < (this.model ? 300_000 : 30_000)) return this.model;
-    this.checkedAt = Date.now();
     // `offline` tells "Ollama is not running" apart from "no embedding model is installed".
     try { this.model = typeof this.provider?.embeddingModel === 'function' ? await this.provider.embeddingModel() : null; this.offline = false; } catch { this.model = null; this.offline = true; }
+    this.checkedAt = Date.now();
     return this.model;
+  }
+  // What is known right now, without waiting: Ollama can take seconds to answer after a start. `undefined` means not asked
+  // yet; the question goes out in the background.
+  knownModel() {
+    const known = this.model, fresh = known !== undefined && Date.now() - this.checkedAt < (known ? 300_000 : 30_000);
+    if (!fresh && !this.asking) this.asking = this.embeddingModel({ refresh: true }).catch(() => null).finally(() => { this.asking = null; });
+    return known;
   }
   async vectors(texts, kind, model) {
     const out = [];

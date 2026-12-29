@@ -6,7 +6,7 @@ import { splitTop } from './markdown.mjs';
 // used (name, email, IDs, skills, projects and experience, interests). Imports propose facts; you accept or reject each
 // one in the merge review, and only accepted facts change the profile.
 
-export const HUB_LIMITS = { list: 60, item: 300, summary: 600, link: 300 };
+export const HUB_LIMITS = { list: 60, item: 300, summary: 600, link: 300, point: 400, points: 20 };
 export const MIN_FIT_DEFAULT = 75;
 
 export const hubDefaults = () => ({
@@ -24,6 +24,30 @@ const text = (value, max = HUB_LIMITS.item) => typeof value === 'string' ? value
 const list = (value, max = HUB_LIMITS.list) => [...new Set((Array.isArray(value) ? value : []).map(item => text(item, 120)).filter(Boolean))].slice(0, max);
 const itemId = (...parts) => hash(parts.map(part => String(part || '').toLowerCase()).join('|')).slice(0, 16);
 
+// One job, one entry. A model reading a resume can name the same job once for each of its points; the points then belong
+// together under one heading. Another role or other dates at the same company stay a job of their own.
+const pointsOf = item => item.points?.length ? item.points : item.summary ? [item.summary] : [];
+const near = (a, b) => !a || !b || nameKey(a) === nameKey(b);
+const sameJob = (a, b) => near(a.role, b.role) && near(a.organization, b.organization) && near(a.dates, b.dates) && ((a.organization && b.organization) || (a.role && b.role && a.dates && b.dates));
+const sameProject = (a, b) => nameKey(a.name) === nameKey(b.name);
+function merged(entries, same) {
+  const out = [];
+  for (const item of entries) {
+    const at = out.findIndex(own => same(own, item)); if (at < 0) { out.push(item); continue; }
+    const own = out[at], points = [], keys = new Set();
+    for (const point of [...pointsOf(own), ...pointsOf(item)]) { const key = nameKey(point); if (key && !keys.has(key)) { keys.add(key); points.push(point); } }
+    const next = { ...own }; for (const key of ['role', 'organization', 'dates', 'link', 'source']) if (key in next && !next[key]) next[key] = item[key] || '';
+    for (const key of ['tools', 'stack', 'aliases']) if (key in next) next[key] = [...new Set([...next[key], ...item[key]])].slice(0, 20);
+    if (points.length > 1) { next.points = points.slice(0, HUB_LIMITS.points); next.summary = points.reduce((kept, point) => { const text = kept ? `${kept} ${point}` : point; return text.length <= HUB_LIMITS.summary ? text : kept; }, '').slice(0, HUB_LIMITS.summary) || points[0].slice(0, HUB_LIMITS.summary); }
+    else if (!next.summary) next.summary = item.summary;
+    out[at] = next;
+  }
+  return out;
+}
+const points = value => (Array.isArray(value) ? value : []).map(item => text(item, HUB_LIMITS.point)).filter(Boolean).slice(0, HUB_LIMITS.points);
+export const mergeJobs = jobs => merged(jobs, sameJob);
+export const mergeProjects = projects => merged(projects, sameProject);
+
 // The hub as stored, with every field present, whatever an older version or an import left out.
 export function hubOf(profile = {}) {
   const saved = profile?.hub && typeof profile.hub === 'object' ? profile.hub : {}, base = hubDefaults();
@@ -33,12 +57,12 @@ export function hubOf(profile = {}) {
   for (const key of ['github', 'linkedin', 'portfolio', 'leetcode']) links[key] = text(saved.links?.[key], HUB_LIMITS.link);
   links.other = list(saved.links?.other, 10).map(item => item.slice(0, HUB_LIMITS.link));
   const preferences = { targetRoles: list(saved.preferences?.targetRoles, 20), jobTypes: list(saved.preferences?.jobTypes, 3), domains: list(saved.preferences?.domains, 20), skipCompanies: list(saved.preferences?.skipCompanies, 50), minFit: Number.isInteger(saved.preferences?.minFit) ? Math.min(100, Math.max(0, saved.preferences.minFit)) : MIN_FIT_DEFAULT, askMinFit: Number.isInteger(saved.preferences?.askMinFit) ? Math.min(100, Math.max(0, saved.preferences.askMinFit)) : 0 };
-  const entries = (value, shape) => (Array.isArray(value) ? value : []).filter(item => item && typeof item === 'object').map(shape).filter(Boolean).slice(0, HUB_LIMITS.list);
+  const entries = (value, shape) => (Array.isArray(value) ? value : []).filter(item => item && typeof item === 'object').map(shape).filter(Boolean);
   return {
     phone: text(saved.phone, 40), links, academics, preferences,
-    experience: entries(saved.experience, item => { const role = text(item.role, 120), organization = text(item.organization, 120); return role || organization ? { id: text(item.id, 40) || itemId('experience', organization, role), role, organization, dates: text(item.dates, 80), summary: text(item.summary, HUB_LIMITS.summary), tools: list(item.tools, 20), source: text(item.source, 150) } : null; }),
-    projects: entries(saved.projects, item => { const name = text(item.name, 120); return name ? { id: text(item.id, 40) || itemId('project', name), name, aliases: list(item.aliases, 6), role: text(item.role, 80), summary: text(item.summary, HUB_LIMITS.summary), link: text(item.link, HUB_LIMITS.link), stack: list(item.stack, 20), source: text(item.source, 150) } : null; }),
-    achievements: entries(saved.achievements, item => { const title = text(item.title, 200); return title ? { id: text(item.id, 40) || itemId('achievement', title), title, detail: text(item.detail, 300), source: text(item.source, 150) } : null; }),
+    experience: mergeJobs(entries(saved.experience, item => { const role = text(item.role, 120), organization = text(item.organization, 120); return role || organization ? { id: text(item.id, 40) || itemId('experience', organization, role), role, organization, dates: text(item.dates, 80), summary: text(item.summary, HUB_LIMITS.summary), points: points(item.points), tools: list(item.tools, 20), source: text(item.source, 150) } : null; })).slice(0, HUB_LIMITS.list),
+    projects: mergeProjects(entries(saved.projects, item => { const name = text(item.name, 120); return name ? { id: text(item.id, 40) || itemId('project', name), name, aliases: list(item.aliases, 6), role: text(item.role, 80), summary: text(item.summary, HUB_LIMITS.summary), points: points(item.points), link: text(item.link, HUB_LIMITS.link), stack: list(item.stack, 20), source: text(item.source, 150) } : null; })).slice(0, HUB_LIMITS.list),
+    achievements: entries(saved.achievements, item => { const title = text(item.title, 200); return title ? { id: text(item.id, 40) || itemId('achievement', title), title, detail: text(item.detail, 300), source: text(item.source, 150) } : null; }).slice(0, HUB_LIMITS.list),
     neverClaim: list(saved.neverClaim, 40),
     skillSources: Object.fromEntries(Object.entries(saved.skillSources && typeof saved.skillSources === 'object' ? saved.skillSources : {}).slice(0, 300).map(([key, value]) => [key.slice(0, 80), text(value, 150)])),
   };
@@ -154,15 +178,16 @@ export function proposeChanges(profile, facts, source = '') {
     const name = text(typeof skill === 'string' ? skill : skill?.name, 80);
     if (name && !owned.has(name.toLowerCase()) && !hub.neverClaim.some(item => same(item, name))) { owned.add(name.toLowerCase()); add('skills', name, { detail: text(skill?.group, 80) }); }
   }
-  for (const project of (facts.projects || []).slice(0, HUB_LIMITS.list)) {
+  for (const project of mergeProjects(facts.projects || []).slice(0, HUB_LIMITS.list)) {
     const current = hub.projects.find(item => nameKey(item.name) === nameKey(project.name) || item.aliases.some(alias => nameKey(alias) === nameKey(project.name)));
     if (current && ['summary', 'link', 'role'].every(key => !project[key] || same(current[key], project[key])) && !(project.stack || []).some(item => !current.stack.some(own => same(own, item)))) continue;
     // A richer entry for a project you already have replaces it only if you tick it.
     add('projects', project, { current: current || null, checked: project.checked ?? (!current || !current.summary || !current.link) });
   }
-  for (const job of (facts.experience || []).slice(0, HUB_LIMITS.list)) {
+  for (const job of mergeJobs(facts.experience || []).slice(0, HUB_LIMITS.list)) {
     const current = hub.experience.find(item => nameKey(item.organization) === nameKey(job.organization) && (!item.role || !job.role || nameKey(item.role) === nameKey(job.role)));
-    if (current && ['role', 'dates', 'summary'].every(key => !job[key] || same(current[key], job[key]))) continue;
+    const own = new Set(current ? pointsOf(current).map(nameKey) : []), told = pointsOf(job).every(point => own.has(nameKey(point)));
+    if (current && ['role', 'dates'].every(key => !job[key] || same(current[key], job[key])) && (told || same(current.summary, job.summary) && !job.points?.length)) continue;
     add('experience', job, { current: current || null, checked: job.checked ?? (!current || !current.summary) });
   }
   for (const item of (facts.achievements || []).slice(0, HUB_LIMITS.list)) if (!hub.achievements.some(own => nameKey(own.title) === nameKey(item.title))) add('achievements', item);

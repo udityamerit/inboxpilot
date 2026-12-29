@@ -18,7 +18,7 @@
       if (!loaded) { el('ats-parts').replaceChildren(...parts.map(part => { const line = node('li'); line.append(node('span', part.label), node('strong', `${part.points} points`)); return line; })); loaded = true; }
       el('ats-own').hidden = !own.length; el('ats-resume').replaceChildren(new Option('Choose one', ''), ...own.map(item => new Option(item.name, item.id))); el('ats-resume').value = own.some(item => item.id === kept) ? kept : '';
       const list = el('ats-against'), group = document.createElement('optgroup'); list.querySelector('optgroup')?.remove(); group.label = 'A job from your mail';
-      group.append(...jobs.map(job => new Option(job.score === null ? job.label : `${job.label} (fit ${job.score})`, `job:${job.key}`))); if (jobs.length) list.append(group);
+      group.append(...jobs.map(job => new Option(job.label, `job:${job.key}`))); if (jobs.length) list.append(group);
       list.value = against; if (list.selectedIndex < 0) list.value = '';
       ready();
     } catch (error) { notify(friendlyError(error), true); }
@@ -39,10 +39,15 @@
       box.append(list); box.open = part.got < part.points * 0.75; left.append(box);
     }
     if (result.fixes.length) { const box = node('section', undefined, 'form-panel'), list = node('ol', undefined, 'ats-fixes'); box.append(node('h2', 'What would help most')); for (const item of result.fixes) { const line = node('li'); line.append(node('strong', item.title), node('span', item.fix), node('small', Math.round(item.gain) > 1 ? `Up to ${Math.round(item.gain)} points` : 'Up to 1 point')); list.append(line); } box.append(list); right.append(box); }
-    if (result.job?.matched.length || result.job?.missing.length) { const box = node('section', undefined, 'form-panel'); box.append(node('h2', 'Skills in this job')); if (result.job.matched.length) box.append(chips('In your resume', result.job.matched, 'has')); if (result.job.missing.length) box.append(chips('Not found', result.job.missing, 'lacks'), node('p', 'Add only the ones you really have.', 'field-hint')); right.append(box); }
+    if (result.job?.matched.length || result.job?.missing.length) { const box = node('section', undefined, 'form-panel'); box.append(node('h2', 'Skills in this job')); if (result.job.matched.length) box.append(chips('In your resume', result.job.matched, 'has')); if (result.job.missing.length) box.append(chips('Not in your resume', result.job.missing, 'lacks'), node('p', 'Add only the ones you really have.', 'field-hint')); right.append(box); }
     const read = node('section', undefined, 'form-panel'), table = node('dl', undefined, 'ats-read'), { read: seen } = result;
     read.append(node('h2', 'What software reads'));
-    for (const [label, value] of [['Name', seen.name], ['Email', seen.email], ['Phone', seen.phone], ['City', seen.place], ['Links', seen.links.join(', ')], ['Headings', seen.sections.join(', ')], ['Skills', seen.skills.join(', ')], ['Points about your work', seen.points ? String(seen.points) : ''], ['Length', `${seen.words} words${seen.pages ? `, ${seen.pages} ${seen.pages === 1 ? 'page' : 'pages'}` : ''}`]]) table.append(node('dt', label), node('dd', value || 'Not found', value ? '' : 'lacks'));
+    for (const [label, value, hint] of [['Name', seen.name], ['Email', seen.email], ['Phone', seen.phone], ['City', seen.place], ['Headings', seen.sections.join(', ')], ['Skills', seen.skills.join(', '), seen.skillsFrom === 'text' ? 'Found in your text. Add a heading “Skills” so every system finds them.' : ''], ['Points about your work', seen.points ? String(seen.points) : ''], ['Length', `${seen.words} words${seen.pages ? `, ${seen.pages} ${seen.pages === 1 ? 'page' : 'pages'}` : ''}`], ['Links', seen.links]]) {
+      const cell = node('dd', Array.isArray(value) ? undefined : value || 'Not found', value?.length ? '' : 'lacks');
+      if (Array.isArray(value)) { if (value.length) { const listOf = links => { const list = node('ul', undefined, 'ats-links'); list.append(...links.map(link => { const line = node('li'); line.append(node('strong', link.label), node('span', link.address)); return line; })); return list; };
+        cell.append(listOf(value.slice(0, 8))); if (value.length > 8) { const more = node('details', undefined, 'card-more'); more.append(node('summary', `Show ${value.length - 8} more ${value.length === 9 ? 'link' : 'links'}`), listOf(value.slice(8))); cell.append(more); } } else cell.textContent = 'Not found'; }
+      if (hint) cell.append(node('small', hint, 'field-hint')); table.append(node('dt', label), cell);
+    }
     read.append(table, node('p', 'If something here is wrong or missing, other software is likely to miss it too.', 'field-hint')); right.append(read);
     columns.append(left, right); root.replaceChildren(head, columns); root.hidden = false; head.tabIndex = -1; head.focus({ preventScroll: true }); head.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }

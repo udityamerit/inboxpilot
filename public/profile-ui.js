@@ -27,8 +27,8 @@
   }
   function renderItems(hub) {
     const root = el('hub-items'); root.replaceChildren();
-    const groups = [['projects', 'Projects', item => [`${item.name}${item.role ? ` (${item.role})` : ''}`, [item.summary, item.stack.length ? `Stack: ${item.stack.join(', ')}` : '', item.link].filter(Boolean).join(' · ')]],
-      ['experience', 'Experience', item => [[item.role, item.organization].filter(Boolean).join(' – ') + (item.dates ? ` (${item.dates})` : ''), [item.summary, item.tools.length ? `Tools: ${item.tools.join(', ')}` : ''].filter(Boolean).join(' · ')]],
+    const groups = [['projects', 'Projects', item => [`${item.name}${item.role ? ` (${item.role})` : ''}`, [item.points?.length ? '' : item.summary, item.stack.length ? `Stack: ${item.stack.join(', ')}` : '', item.link].filter(Boolean).join(' · '), item.points]],
+      ['experience', 'Experience', item => [[item.role, item.organization].filter(Boolean).join(' – ') + (item.dates ? ` (${item.dates})` : ''), [item.points?.length ? '' : item.summary, item.tools.length ? `Tools: ${item.tools.join(', ')}` : ''].filter(Boolean).join(' · '), item.points]],
       ['achievements', 'Achievements', item => [item.title, item.detail]]];
     let any = false;
     for (const [kind, title, describe] of groups) {
@@ -36,8 +36,8 @@
       const box = make('details', undefined, 'hub-group'); box.open = kind === 'projects';
       box.append(make('summary', `${title} (${items.length})`));
       for (const item of items) {
-        const [head, body] = describe(item), row = make('div', undefined, 'hub-item');
-        const text = make('div'); text.append(make('strong', head)); if (body) text.append(make('p', body, 'meta'));
+        const [head, body, points] = describe(item), row = make('div', undefined, 'hub-item');
+        const text = make('div'); text.append(make('strong', head)); if (points?.length) { const list = make('ul', undefined, 'hub-points'); list.append(...points.map(point => make('li', point))); text.append(list); } if (body) text.append(make('p', body, 'meta'));
         row.append(text, action('Remove', async () => { await api('/api/profile/hub/remove', { kind, id: item.id }); notify(`${head} was removed from your profile.`); }, 'text-button'));
         box.append(row);
       }
@@ -45,14 +45,16 @@
     }
     if (!any) root.append(make('p', 'No projects, experience or achievements yet. Upload your resume to add them.', 'empty-note'));
   }
+  let checks = 0;
   function renderKnowledge(hub) {
     const k = hub.knowledge, sources = hub.sources.length;
-    el('hub-knowledge-status').textContent = !k.passages ? 'Nothing yet. Upload your resume to start.'
+    if (k.checking && checks < 8) { checks++; setTimeout(() => loadAutomation(false), 2500); }
+    el('hub-knowledge-status').textContent = k.checking && k.passages ? 'Checking how jobs are matched…' : !k.passages ? 'Nothing yet. Upload your resume to start.'
       : k.mode === 'meaning' ? `InboxPilot compares each job with your own work from ${sources} ${sources === 1 ? 'file' : 'files'}, by what it means and not only by shared words.`
       : k.model ? 'Choose Update matching to compare jobs with your work by meaning, not only by shared words.'
       : k.offline ? 'Matching works by shared words while Ollama is not running. It improves by itself once Ollama runs.'
       : 'Matching works by shared words. Get better matching downloads a small free model (about 270 MB), so jobs are compared with your work by meaning.';
-    el('hub-embed-model').hidden = !!k.model || k.offline;
+    el('hub-embed-model').hidden = !!k.model || k.offline || k.checking;
     el('hub-rebuild').hidden = !k.passages || !k.model || k.embedded === k.passages;
   }
   window.renderProfileHub = () => {
@@ -96,7 +98,7 @@
     const value = change.proposed;
     if (change.kind === 'set') return [`${change.label}: ${value}`, change.current ? `Now: ${change.current}` : ''];
     if (change.field === 'projects') return [`${value.name}${value.role ? ` (${value.role})` : ''}${change.current ? ' — updates your entry' : ''}`, [value.summary, value.stack?.length ? `Stack: ${value.stack.join(', ')}` : '', value.link].filter(Boolean).join(' · ')];
-    if (change.field === 'experience') return [`${[value.role, value.organization].filter(Boolean).join(' – ')}${value.dates ? ` (${value.dates})` : ''}${change.current ? ' — updates your entry' : ''}`, [value.summary, value.tools?.length ? `Tools: ${value.tools.join(', ')}` : ''].filter(Boolean).join(' · ')];
+    if (change.field === 'experience') return [`${[value.role, value.organization].filter(Boolean).join(' – ')}${value.dates ? ` (${value.dates})` : ''}${change.current ? ' — updates your entry' : ''}`, [value.points?.length ? value.points.join(' · ') : value.summary, value.tools?.length ? `Tools: ${value.tools.join(', ')}` : ''].filter(Boolean).join(' · ')];
     if (change.field === 'achievements') return [value.title, value.detail];
     return [String(value), change.detail || ''];
   }

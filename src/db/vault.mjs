@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { AppError } from '../errors.mjs';
 import { protect } from '../store.mjs';
+import { refreshCopies } from './backup.mjs';
 
 // The vault keeps the master key that opens InboxPilot's database (crypto.mjs derives every other key from it).
 //
@@ -90,8 +91,10 @@ export class Vault {
     const body = JSON.stringify({ format: 1, protection: this.protection, wrapped: wrapped.toString('base64') }, null, 2);
     const target = join(this.directory, VAULT_FILE);
     if (create) { await writeFile(target, body, { flag: 'wx' }); return; }
+    const before = await readFile(target, 'utf8').catch(() => null);
     await writeFile(target + '.tmp', body);
     await rename(target + '.tmp', target);
+    if (before) await refreshCopies(this.directory, before, body);
   }
 
   // Opens the passphrase envelope. Wrong passphrases wait longer each time (up to 30 seconds), so guessing is slow even

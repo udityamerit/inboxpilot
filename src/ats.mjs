@@ -11,7 +11,9 @@ import { readDocument } from './documents.mjs';
 import { jobsIn } from './agent/jobs.mjs';
 import { postSkills } from './pipeline/structure.mjs';
 import { hubOf } from './profile/hub.mjs';
-import { canonical, mentions, skillsNamed } from './profile/match.mjs';
+import { canonical, isSoft, mentions, namesOf, skillsNamed } from './profile/match.mjs';
+import { MORE_SKILLS, bulletsOf, headingOf, namedIn, resumeBody, sectionsOf, skillsOf } from './resume-sections.mjs';
+export { headingOf };
 
 export const ATS_PARTS = [
   { id: 'reading', label: 'Readable by software', points: 25 },
@@ -25,53 +27,48 @@ const and = list => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(
 const clamp = value => Math.max(0, Math.min(1, value));
 
 // ---------- What the software reads ----------
-const HEADINGS = [
-  ['summary', 'Summary', /^(?:professional |career |executive |personal )?(?:summary|profile|objective|statement|about(?: me)?|overview)$/],
-  ['experience', 'Experience', /^(?:(?:work|professional|relevant|industry|employment|internship|research|practical) )?(?:experiences?|employment(?: history)?|work history|career history|internships?)(?: (?:and|&) (?:internships?|training|projects))?$/],
-  ['education', 'Education', /^(?:education(?:al)?(?: (?:qualifications?|background|details|history))?|academics?(?: (?:background|details|qualifications?|profile|record))?|qualifications?|education (?:and|&) \w+)$/],
-  ['skills', 'Skills', /^(?:(?:technical|key|core|professional|relevant|hard|programming) )?(?:skills?(?: (?:set|summary|(?:and|&) (?:tools|technologies|interests|expertise|competencies)))?|competenc(?:y|ies)|technologies|expertise|tech stack|tools(?: (?:and|&) technologies)?|proficienc(?:y|ies)|areas? of expertise)$/],
-  ['projects', 'Projects', /^(?:(?:academic|personal|key|selected|major|relevant|technical|side|notable|featured) )*projects?(?: (?:experience|work|(?:and|&) \w+))?$/],
-  ['certifications', 'Certifications', /^(?:(?:professional )?certifi(?:cations?|cates?)|licen[sc]es?|courses?(?:work)?|training|relevant coursework)(?: (?:and|&) \w+)?$/],
-  ['achievements', 'Achievements', /^(?:(?:key |academic )?(?:achievements?|accomplishments?|awards?|honou?rs?)|scholarships?)(?: (?:and|&) \w+)?$/],
-  ['publications', 'Publications', /^(?:publications?|research papers?|patents?|research)(?: (?:and|&) \w+)?$/],
-  ['activities', 'Activities', /^(?:(?:extra-? ?curricular|co-? ?curricular|volunteer(?:ing)?|leadership)(?: (?:activities|experience|work|roles?|(?:and|&) \w+))?|activities|positions? of responsibility|leadership|interests|hobbies|languages?)$/],
-];
-const plainHeading = line => line.toLowerCase().replace(/[^a-z&\s-]+/g, ' ').replace(/\s+/g, ' ').trim();
-// A line that is a heading on its own, or "Skills: Python, SQL" with its text behind it.
-export function headingOf(line) {
-  const text = String(line).trim(); if (!text || text.length > 60) return null;
-  const before = text.match(/^([^:]{3,32}):\s*(\S.*)?$/), plain = plainHeading(before ? before[1] : text);
-  if (!plain || plain.split(' ').length > 5 || /[.!?]$/.test(text)) return null;
-  const found = HEADINGS.find(([, , pattern]) => pattern.test(plain));
-  // "Python: projects" inside a list is not a heading; a heading starts with a capital.
-  return found && /^[^a-z]*[A-Z]/.test(text) ? { id: found[0], label: found[1], rest: before?.[2] || '' } : null;
-}
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const DATE_STYLES = [['Month YYYY', new RegExp(`\\b${MONTH}\\.?,?\\s*['\u2019]?(?:(?:19|20)\\d\\d|\\d\\d)\\b`, 'gi')], ['MM/YYYY', /\b(?:0?[1-9]|1[0-2])\s*\/\s*(?:19|20)\d\d\b/g]];
 const EMAIL = /[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/i, PHONE = /(?<![\w./-])\+?\d[\d\s().-]{8,17}\d(?![\w/])/;
 const LINK = /\b(?:https?:\/\/)?(?:www\.)?((?:linkedin\.com\/in|github\.com|gitlab\.com|leetcode\.com|kaggle\.com|behance\.net|dribbble\.com|medium\.com|huggingface\.co)\/[\w./%-]+)/gi;
 const PLACE = /\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)?,\s*(?:[A-Z][a-z]+(?: [A-Z][a-z]+)?|[A-Z]{2})\b/;
-const BULLET = /^\s*(?:[•◦▪▸►‣●○■□➢➤✓✔·∙⁃*]|[\uE000-\uF8FF]|[-–—](?=\s)|o(?=\s+[A-Z]))\s*/;
+
+// Every link with what it is: "GitHub", "GitHub, sales-dashboard", "LinkedIn", "Live demo". `linkPart` holds the links that
+// stand behind words, one a line, as "Repository: https://…".
+const SITES = [[/(?:^|\.)pepy\.tech$/, 'PyPI downloads'], [/^marketplace\.visualstudio\.com$/, 'VS Code Marketplace'], [/(?:^|\.)linkedin\.com$/, 'LinkedIn'], [/(?:^|\.)github\.com$/, 'GitHub'], [/(?:^|\.)gitlab\.com$/, 'GitLab'], [/(?:^|\.)leetcode\.com$/, 'LeetCode'], [/(?:^|\.)kaggle\.com$/, 'Kaggle'], [/(?:^|\.)huggingface\.co$/, 'Hugging Face'], [/(?:^|\.)hackerrank\.com$/, 'HackerRank'], [/(?:^|\.)codechef\.com$/, 'CodeChef'], [/(?:^|\.)codeforces\.com$/, 'Codeforces'], [/(?:^|\.)geeksforgeeks\.org$/, 'GeeksforGeeks'], [/(?:^|\.)medium\.com$/, 'Medium'], [/(?:^|\.)behance\.net$/, 'Behance'], [/(?:^|\.)dribbble\.com$/, 'Dribbble'], [/(?:^|\.)pypi\.org$/, 'PyPI'], [/(?:^|\.)npmjs\.com$/, 'npm'], [/(?:^|\.)(?:x|twitter)\.com$/, 'X'], [/(?:^|\.)(?:youtube\.com|youtu\.be)$/, 'YouTube'], [/(?:^|\.)(?:credly\.com|coursera\.org|udemy\.com|nptel\.ac\.in)$/, 'Certificate'], [/(?:^|\.)(?:doi\.org|arxiv\.org|researchgate\.net|ieee\.org)$/, 'Paper'], [/(?:^|\.)(?:drive|docs)\.google\.com$/, 'Google Drive'], [/(?:^|\.)(?:streamlit\.app|vercel\.app|netlify\.app|onrender\.com|herokuapp\.com|hf\.space)$/, 'Live demo']];
+const TYPED = /(?<![@\w./-])(?:https?:\/\/)?(?:www\.)?(?:[\w-]+\.)+(?:com|co|net|org|dev|me|in|io|ai|app|tech|site|xyz|be|space)\/[\w./%~?=&#+-]*|(?<![@\w./-])https?:\/\/[\w.-]+[\w./%~?=&#+-]*/gi;
+const VAGUE = /^(?:https?:.*|[\d.,+kKmM\s]+(?:downloads?|installs?|stars?|users?|views?)?|links?|here|click(?: here)?|url|view|open|see|repo(?:sitory)?|source(?: code)?|code|git ?hub|linked ?in|leet ?code|kaggle|web ?site|web|page|live|(?:live )?demo|preview|app|try it|project(?: link)?|\W*)$/i;
+export function linksIn(text, linkPart = '') {
+  const found = new Map(), put = (raw, words = '') => {
+    let host, path; try { const url = new URL(/^https?:/i.test(raw) ? raw : `https://${raw}`); host = url.hostname.toLowerCase().replace(/^www\./, ''); path = decodeURI(url.pathname).replace(/\/+$/, '') + (/^(?:marketplace\.visualstudio|youtube|scholar\.google)\./.test(host) ? url.search : ''); } catch { return; }
+    const parts = path.split('/').filter(Boolean), key = `${host}${path.toLowerCase()}`, name = String(words).replace(/\s+/g, ' ').trim();
+    const site = SITES.find(([pattern]) => pattern.test(host))?.[1] || '', said = name && !VAGUE.test(name) && name.length <= 60 && !/@/.test(name) ? name : ''; let label = site, detail = '';
+    if (['GitHub', 'GitLab', 'Hugging Face'].includes(site)) detail = parts.length >= 2 ? (parts[host === 'huggingface.co' && /^(?:spaces|datasets)$/.test(parts[0]) ? 2 : 1] || '').replace(/\.git$/, '') : '';
+    else if (/^(?:PyPI|npm|PyPI downloads)$/.test(site)) detail = parts.at(-1) || '';
+    else if (/^(?:Certificate|Paper|Google Drive|Live demo|YouTube)$/.test(site)) detail = said;
+    else if (site === 'VS Code Marketplace') { try { detail = (new URL(raw).searchParams.get('itemName') || '').split('.').pop(); } catch { /* the site's name says enough */ } }
+    if (/^(?:my )?portfolio(?: (?:site|website))?$/i.test(name)) { label = 'Portfolio'; detail = ''; } else if (!site) label = /\b(?:demo|live|app)\b/i.test(name) ? 'Live demo' : /certif|credential/i.test(name) ? 'Certificate' : said || (parts.length ? 'Website' : 'Portfolio or website');
+    if (!found.has(key)) found.set(key, { label: detail && detail.toLowerCase() !== label.toLowerCase() ? `${label}, ${detail}` : label, address: `${host}${path}` });
+  };
+  for (const line of String(linkPart).split('\n')) { const at = line.search(/https?:\/\//); if (at >= 0) put(line.slice(at).trim(), line.slice(0, at).replace(/:\s*$/, '')); }
+  for (const [raw] of String(text).matchAll(TYPED)) put(raw.replace(/[.,;:)]+$/, ''));
+  // Your own pages first, then the links of your projects.
+  const order = item => /^(?:LinkedIn|GitHub|GitLab|LeetCode|Kaggle|Hugging Face|HackerRank|CodeChef|Codeforces|GeeksforGeeks|Portfolio or website)$/.test(item.label) ? 0 : /^(?:GitHub|GitLab|Hugging Face|PyPI|npm|Live demo)/.test(item.label) ? 1 : 2;
+  return [...found.values()].sort((a, b) => order(a) - order(b)).slice(0, 30);
+}
 
 // The resume as an applicant tracking system would store it: who, how to reach them, and what stands under each heading.
 export function parseResume(source) {
-  const [body, linkPart = ''] = String(source || '').replace(/\r/g, '').split(/\n+Document links\n/), text = body.replace(/\n?--\s*\d+\s*of\s*\d+\s*--\n?/g, '\n').replace(/\t+/g, '  ');
-  const lines = text.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean), sections = []; let open = { id: 'top', label: '', lines: [] };
-  for (const line of lines) {
-    const heading = headingOf(line);
-    if (heading) { sections.push(open); open = { id: heading.id, label: heading.label, title: line.replace(/:.*$/, ''), lines: heading.rest ? [heading.rest] : [] }; } else open.lines.push(line);
-  }
-  sections.push(open);
+  const linkPart = String(source || '').replace(/\r/g, '').split(/\n+Document links\n/)[1] || '', text = resumeBody(source).replace(/\t+/g, '  '), { lines, sections } = sectionsOf(source);
   const under = id => sections.filter(section => section.id === id).flatMap(section => section.lines), top = lines.slice(0, 12), everything = `${text}\n${linkPart}`;
   const name = lines.slice(0, 6).find(line => !headingOf(line) && /^[\p{L}][\p{L}.'’-]*(?:\s+[\p{L}][\p{L}.'’-]*){1,4}$/u.test(line) && !/\b(?:resume|curriculum|vitae|engineer|developer|student|analyst|manager|designer|intern|university|college)\b/i.test(line)) || lines.slice(0, 3).map(line => line.match(/^([\p{Lu}][\p{L}.'’-]*(?:\s+[\p{Lu}][\p{L}.'’-]*){1,3})(?=\s*[|,•·(]|\s{2,})/u)?.[1]).find(Boolean) || '';
   const links = [...new Set([...everything.matchAll(LINK)].map(match => match[1].replace(/[./]+$/, '')))].slice(0, 8), phone = top.join('\n').match(PHONE)?.[0] || text.match(PHONE)?.[0] || '';
-  const skills = [...new Set(under('skills').flatMap(line => line.replace(/^[^:]{2,40}:\s*/, '').split(/[,;|•·]|\s{2,}/)).map(item => item.replace(BULLET, '').trim()).filter(item => item.length > 1 && item.length <= 40 && !/[.!?]$/.test(item)))].slice(0, 60);
-  // A bullet and the lines it runs on over; without bullet marks, each full line of experience and projects.
-  const work = [...under('experience'), ...under('projects')], bullets = [];
-  for (const line of work) { if (BULLET.test(line)) bullets.push(line.replace(BULLET, '')); else if (bullets.length && /^[a-z(]/.test(line)) bullets[bullets.length - 1] += ` ${line}`; }
-  const points = bullets.length >= 2 ? bullets : work.filter(line => line.split(' ').length >= 7);
+  // Without a skills section, a recruiter's search still finds the skills the text names.
+  const own = skillsOf(sections.filter(section => section.id === 'skills').flatMap(section => section.wide)), skills = own.length ? own : namedIn(text).slice(0, 60);
+  // Without bullet marks, each full line of experience and projects is a point.
+  const work = [...under('experience'), ...under('projects')], bullets = [...bulletsOf(under('experience')), ...bulletsOf(under('projects'))], points = bullets.length >= 2 ? bullets : work.filter(line => line.split(' ').length >= 7);
   const styles = DATE_STYLES.map(([style, pattern]) => [style, (text.match(pattern) || []).length]).filter(([, count]) => count);
-  return { text, lines, name, email: everything.match(EMAIL)?.[0] || '', phone: phone.trim(), links, place: top.join('\n').match(PLACE)?.[0] || '', sections: sections.filter(section => section.id !== 'top').map(({ id, label, title, lines: own }) => ({ id, label, title, count: own.length })), skills, work: work.join('\n'), bullets: points, marked: bullets.length >= 2, dates: { styles, years: (text.match(/\b(?:19|20)\d\d\b/g) || []).length }, words: (text.match(/[\p{L}\d][\p{L}\d+#.'’/-]*/gu) || []).length };
+  return { text, lines, name, email: everything.match(EMAIL)?.[0] || '', phone: phone.trim(), links, linkList: linksIn(text, linkPart), place: top.join('\n').match(PLACE)?.[0] || '', sections: sections.filter(section => !['top', 'other'].includes(section.id)).map(({ id, label, title, lines: own }) => ({ id, label, title, count: own.length })), skills, skillsFrom: own.length ? 'section' : skills.length ? 'text' : '', work: work.join('\n'), bullets: points, marked: bullets.length >= 2, dates: { styles, years: (text.match(/\b(?:19|20)\d\d\b/g) || []).length }, words: (text.match(/[\p{L}\d][\p{L}\d+#.'’/-]*/gu) || []).length };
 }
 
 // ---------- How the page is laid out ----------
@@ -98,12 +95,35 @@ export function layoutFacts(layout) {
 }
 
 // ---------- The words of a job ----------
-const MORE_SKILLS = ['python', 'java', 'kotlin', 'swift', 'golang', 'rust', 'ruby', 'php', 'scala', 'matlab', 'perl', 'bash', 'linux', 'git', 'github', 'docker', 'terraform', 'ansible', 'jenkins', 'html', 'css', 'tailwind', 'bootstrap', 'angular', 'vue', 'next.js', 'express', 'django', 'flask', 'fastapi', 'spring boot', 'spring', '.net', 'graphql', 'microservices', 'system design', 'pandas', 'numpy', 'matplotlib', 'seaborn', 'spark', 'pyspark', 'hadoop', 'kafka', 'airflow', 'snowflake', 'databricks', 'dbt', 'etl', 'data analysis', 'data visualization', 'data engineering', 'data modeling', 'data warehousing', 'tableau', 'looker', 'langchain', 'opencv', 'yolo', 'xgboost', 'time series', 'a/b testing', 'probability', 'linear algebra', 'reinforcement learning', 'recommendation systems', 'speech recognition', 'model evaluation', 'fine-tuning', 'firebase', 'redis', 'elasticsearch', 'oracle', 'nosql', 'unit testing', 'selenium', 'cypress', 'test automation', 'manual testing', 'jira', 'agile', 'scrum', 'devops', 'cloud computing', 'networking', 'cybersecurity', 'penetration testing', 'embedded systems', 'arduino', 'raspberry pi', 'iot', 'verilog', 'vhdl', 'fpga', 'plc', 'scada', 'autocad', 'solidworks', 'catia', 'ansys', 'creo', 'fusion 360', 'cad', 'cam', 'six sigma', 'lean manufacturing', 'quality control', 'supply chain', 'logistics', 'procurement', 'sap', 'erp', 'crm', 'salesforce', 'financial modeling', 'financial analysis', 'valuation', 'accounting', 'tally', 'gst', 'auditing', 'budgeting', 'forecasting', 'market research', 'seo', 'sem', 'google analytics', 'google ads', 'content writing', 'copywriting', 'social media marketing', 'email marketing', 'digital marketing', 'brand management', 'figma', 'adobe xd', 'photoshop', 'illustrator', 'ui design', 'ux design', 'user research', 'wireframing', 'prototyping', 'product management', 'project management', 'business analysis', 'stakeholder management', 'recruitment', 'payroll', 'onboarding', 'android', 'ios', 'flutter', 'react native', 'blockchain', 'solidity', 'web scraping', 'robotics', 'ros'];
 const TITLES = /\b((?:[A-Z][\w+#./&-]*\s+){0,4}(?:Engineer|Developer|Analyst|Scientist|Designer|Manager|Consultant|Architect|Associate|Executive|Intern|Internship|Specialist|Administrator|Researcher|Writer|Accountant|Officer|Trainee))\b/;
+// "Basic knowledge of Python" asks for Python, and "Understanding of REST APIs and Git" for two things.
+const PHRASE = /^(?:(?:a |an )?(?:basic|good|strong|sound|solid|working|deep|clear|prior|hands[- ]on|practical|advanced)?\s*(?:and\s+\w+\s+)?(?:understanding|knowledge|familiarity|familiar|proficiency|proficient|experience|expertise|exposure|interest|skills?|(?:\w+\s+)?fundamentals|basics|command)\s+(?:of|with|in|on|to|using)|(?:modern|basic|advanced|strong|good))\s+/i;
+const MANNERS = /\b(?:(?:logical|critical|creative) thinking|learning skills?|adaptab\w+|punctual\w*|work ethic|physical fitness)\b/i, isKnown = value => namesOf(value).length > 1 || MORE_SKILLS.includes(value.toLowerCase());
+// Words a post names that nobody can search for.
+const EMPTY = /^(?:(?:ai |software |web )?(?:models?|tools?|solutions?|products?|projects?|systems?|applications?|technolog(?:y|ies))|skills?|data|software|coding|others?)$/i;
+const plainAsk = item => { let core = item; for (let turn = 0; turn < 2; turn++) core = core.replace(PHRASE, '').trim(); const parts = core.split(/\s*,\s*(?:(?:and|or|&)\s+)?|\s+(?:and|&)\s+/i).map(part => part.trim()).filter(part => part.length > 1); return core !== item || (parts.length > 1 && parts.every(isKnown)) ? parts : [item]; };
 export function jobWords({ text = '', role = '', skills = [] }) {
-  const named = [...skills, ...postSkills(text)].map(item => String(item).trim()).filter(item => item.length > 1 && item.length <= 40), found = skillsNamed(text, MORE_SKILLS), out = [];
+  const named = [...skills, ...postSkills(text)].flatMap(item => plainAsk(String(item).trim())).filter(item => item.length > 1 && item.length <= 40), found = skillsNamed(text, MORE_SKILLS), out = [];
   for (const skill of [...named, ...found]) if (!out.some(other => canonical(other) === canonical(skill))) out.push(skill);
-  return { role: role || text.match(/\b(?:role|position|job title|title|designation)\s*[:\-]\s*([^\n]{3,80})/i)?.[1]?.trim() || text.match(TITLES)?.[1]?.trim() || '', skills: out.slice(0, 30) };
+  // Communication or teamwork are no words a resume is searched for.
+  const asked = out.filter(skill => !isSoft(skill) && !MANNERS.test(skill) && !EMPTY.test(skill));
+  return { role: role || text.match(/\b(?:role|position|job title|title|designation)\s*[:\-]\s*([^\n]{3,80})/i)?.[1]?.trim() || text.match(TITLES)?.[1]?.trim() || '', skills: asked.slice(0, 30) };
+}
+// Does the resume name what the job asks for? "RAG pipelines" is answered by "RAG", "AI/ML" by either of the two,
+// "databases" by "PostgreSQL". Only words that are skills themselves count, so "backend development" needs "backend development".
+const TAIL = /[ -](?:systems?|pipelines?|applications?|apps?|tools?|concepts?|technolog(?:y|ies)|development|workflows?|frameworks?|knowledge|basics|fundamentals|programming|libraries|platforms?|services?|skills?|engineering|models?|proficiency|experience|command line)$/i;
+const KINDS = [[/^(?:(?:relational|sql|nosql)(?:(?: and | or | & |\/|, )(?:relational|sql|nosql))? )?databases?(?: management)?$/i, ['postgresql', 'sql', 'mongodb', 'redis', 'oracle', 'firebase', 'snowflake']], [/^cloud(?: (?:technolog(?:y|ies)|platforms?|services|computing))?$/i, ['aws', 'azure', 'gcp']], [/^(?:programming|coding)(?: languages?| skills)?$/i, ['python', 'java', 'c++', 'javascript', 'c#', 'golang', 'typescript']], [/^agentic(?: ai)?(?: (?:workflows?|systems?))?$/i, ['agents']]];
+const loose = value => String(value).replace(/[-‐‑]/g, ' ');
+export function answers(text, skill) {
+  const has = name => mentions(text, name) || mentions(loose(text), loose(name)); if (has(skill)) return true;
+  const kind = KINDS.find(([pattern]) => pattern.test(skill.trim())); if (kind) return kind[1].some(has);
+  // "AWS Academy Cloud Architecting" is answered by a line that holds all of its words.
+  const words = loose(skill).toLowerCase().split(/[^a-z0-9+#.]+/).filter(word => word && !/^(?:and|or|of|in|with|the|for|to|a)$/.test(word));
+  if (words.length >= 3 && String(text).split('\n').some(line => { const row = ` ${loose(line).toLowerCase().replace(/[^a-z0-9+#.]+/g, ' ')} `; return words.every(word => row.includes(` ${word} `)); })) return true;
+  return skill.split(/\s+or\s+|\s*\/\s*/i).some((part, _, all) => {
+    if (all.length > 1 && part.length > 1 && has(part)) return true;
+    const core = part.replace(TAIL, '').trim(); return core !== part && core.length > 1 && isKnown(core) && has(core);
+  });
 }
 
 // ---------- The checks ----------
@@ -154,7 +174,7 @@ function contentChecks(resume, facts) {
 }
 function keywordChecks(resume, job, profile) {
   if (job) {
-    const matched = job.skills.filter(skill => mentions(resume.text, skill)), missing = job.skills.filter(skill => !matched.includes(skill)), words = job.role.toLowerCase().split(/[^a-z0-9+#]+/).filter(word => word.length > 2 && !/^(?:and|the|for|intern|internship|trainee|junior|senior|associate)$/.test(word)), plain = resume.text.toLowerCase(), titled = words.filter(word => plain.includes(word)).length;
+    const matched = job.skills.filter(skill => answers(resume.text, skill)), missing = job.skills.filter(skill => !matched.includes(skill)), words = job.role.toLowerCase().split(/[^a-z0-9+#]+/).filter(word => word.length > 2 && !/^(?:and|the|for|intern|internship|trainee|junior|senior|associate)$/.test(word)), plain = resume.text.toLowerCase(), titled = words.filter(word => plain.includes(word)).length;
     return { matched, missing, checks: [
       check('skills-asked', 20, job.skills.length ? matched.length / job.skills.length / 0.8 : 0.5, 'Skills the job asks for', job.skills.length ? `${matched.length} of ${job.skills.length} stand in your resume.` : 'No skill was recognised in this job post.', missing.length ? `Missing: ${and(missing.slice(0, 8))}. Add only the ones you really have.` : 'Paste the full text of the job post.'),
       check('title', 5, words.length ? titled / words.length : 0.5, 'The job title', words.length ? titled === words.length ? `The words of “${job.role}” stand in your resume.` : `Not every word of “${job.role}” stands in your resume.` : 'The post names no job title.', 'Name the role you apply for in your summary, if it is what you do.'),
@@ -162,7 +182,7 @@ function keywordChecks(resume, job, profile) {
   }
   const listed = resume.skills, proven = listed.filter(skill => mentions(resume.work, skill)), aims = [...new Set(hubOf(profile).preferences.targetRoles)].slice(0, 5), plain = resume.text.toLowerCase(), aimed = aims.find(role => role.toLowerCase().split(/[^a-z0-9+#]+/).filter(word => word.length > 2).every(word => plain.includes(word)));
   return { matched: [], missing: [], checks: [
-    check('listed', 10, listed.length / 10, 'Enough skills to be found by', `${plural(listed.length, 'skill')} listed.`, 'Recruiters search by skill names. List the ten or more you really use.'),
+    check('listed', 10, listed.length / 10, 'Enough skills to be found by', resume.skillsFrom === 'text' ? `${plural(listed.length, 'skill')} named in your text, none under a heading of its own.` : `${plural(listed.length, 'skill')} listed.`, 'Recruiters search by skill names. List the ten or more you really use.'),
     check('proven', 10, listed.length ? proven.length / listed.length / 0.5 : 0, 'Skills shown in your work', listed.length ? `${proven.length} of ${plural(listed.length, 'listed skill')} also ${proven.length === 1 ? 'stands' : 'stand'} in your experience or projects.` : 'No skills were listed.', 'Name the tools you used inside each project and job.'),
     check('aim', 5, aims.length ? aimed ? 1 : 0 : 0.5, 'The role you aim for', aims.length ? aimed ? `“${aimed}” stands in your resume.` : `None of your target roles stands in your resume.` : 'Your profile names no target role yet.', aims.length ? `Name it in your summary, for example “${aims[0]}”.` : 'Add target roles under Profile & resumes, or paste a job post here.'),
   ] };
@@ -179,7 +199,7 @@ export function scoreResume({ text, layout = null, file = {}, job = null, profil
   const fixes = parts.flatMap(part => part.checks.filter(item => item.fix).map(item => ({ part: part.label, title: item.title, fix: item.fix, gain: Math.round((item.points - item.got) * 10) / 10 }))).filter(item => item.gain >= 0.5).sort((a, b) => b.gain - a.gain).slice(0, 6);
   const verdict = { strong: 'Most systems should read this resume without trouble.', partial: 'Most of it can be read, with gaps worth closing.', low: 'Parts of this resume are likely to be lost or overlooked.' }[level];
   return { name: file.name || '', score, level, verdict, parts, fixes, job: wanted ? { role: wanted.role, company: wanted.company, matched: keywords.matched, missing: keywords.missing } : null,
-    read: { name: resume.name, email: resume.email, phone: resume.phone, place: resume.place, links: resume.links, sections: [...new Set(resume.sections.map(section => section.label))], skills: resume.skills.slice(0, 30), points: resume.bullets.length, words: resume.words, pages: facts?.pages || 0 } };
+    read: { name: resume.name, email: resume.email, phone: resume.phone, place: resume.place, links: resume.linkList, sections: [...new Set(resume.sections.map(section => section.label))], skills: resume.skills.slice(0, 40), skillsFrom: resume.skillsFrom, points: resume.bullets.length, words: resume.words, pages: facts?.pages || 0 } };
 }
 
 // ---------- For the page and for Ask ----------
@@ -204,8 +224,9 @@ export async function checkResume(input, state) {
   else if (pasted) { if (pasted.length < 40) throw new AppError('JOB_TEXT', 'Paste the whole job post, or leave the box empty.'); job = { text: pasted }; }
   return scoreResume({ text: file.name.toLowerCase().endsWith('.tex') ? plainTex(read.text) : read.text, layout: read.layout || null, file: { name: file.name, size: file.size }, job, profile: state.profile });
 }
-// The jobs in your mail a resume can be compared with, best fit first.
-export const jobsToCompare = state => jobsIn(state).filter(job => job.skills.length).sort((a, b) => (b.score ?? -1) - (a.score ?? -1)).slice(0, 40).map(({ key, role, company, score }) => ({ key, label: [role, company].filter(Boolean).join(' at '), score }));
+// The jobs in your mail a resume can be compared with.
+// Newest first and each once. The fit score is not part of this list: it is about the job and you, the ATS score about the file.
+export const jobsToCompare = state => [...new Map(jobsIn(state).filter(job => job.skills.length && (job.role || job.company)).sort((a, b) => a.at - b.at).map(({ key, role, company }) => { const label = [role, company].filter(Boolean).join(' at '); return [label.toLowerCase(), { key, label }]; })).values()].reverse().slice(0, 40);
 
 export async function explainResume(state, id = '') {
   const page = { page: 'ats', pageName: 'ATS score' }, files = state.attachments, file = files.find(item => item.id === id) || files.find(item => item.id === state.settings.resumeId) || files.find(item => item.approved) || files[0];

@@ -51,8 +51,8 @@ test('invented or misread model output is corrected or left out', async () => {
   assert.equal(profile.identity, '21BCE10456');
   assert.equal(profile.persona, 'student');
   assert.equal(profile.skills, 'Python, SQL, Apache Spark, Airflow, dense retrieval (BM25; RRF), PostgreSQL');
-  assert.equal(profile.projects, 'Data Engineering Intern – Acme Analytics (Jan 2026 – Present)\nStreamLens – Realtime Dashboard (Individual project): Built a Spark streaming dashboard with alerting.',
-    'an invented number drops the summary; invented jobs and projects are removed');
+  assert.equal(profile.projects, 'Data Engineering Intern – Acme Analytics (Jan 2026 – Present): Built Airflow pipelines that load 2 million rows a day into PostgreSQL.\nStreamLens – Realtime Dashboard (Individual project): Built a Spark streaming dashboard with alerting.',
+    'an invented number is replaced by the line of the resume; invented jobs and projects are removed');
   assert.equal(profile.interests, 'Data Engineer\nOpen to internships and full-time roles');
   assert.match(result.notes.join(' '), /Left out 4 suggested items/);
 });

@@ -190,3 +190,8 @@ test('a name the model misspells while copying gets the spelling in the resume',
   const { spelled } = sourceIndex('Detects leaf disease with a PyTorch model. Fine-tuned Scikit-learn and Node.js services.');
   assert.equal(spelled('A Py.Torch model, fine-tuned with Scikit-learn and Node.js for a real-time demo.'), 'A PyTorch model, fine-tuned with Scikit-learn and Node.js for a real-time demo.');
 });
+test('the profile is shown at once, however long Ollama takes', async () => {
+  let answer; const { profiles } = service({ provider: { embeddingModel: () => new Promise(resolve => { answer = resolve; }) } }), first = await Promise.race([profiles.publicState(), new Promise(resolve => setTimeout(() => resolve('waited'), 1000))]);
+  assert.notEqual(first, 'waited'); assert.equal(first.knowledge.checking, true); assert.ok(Number.isFinite(first.completeness.percent));
+  answer('nomic-embed-text:latest'); await new Promise(resolve => setImmediate(resolve)); const next = await profiles.publicState(); assert.equal(next.knowledge.checking, false); assert.equal(next.knowledge.model, 'nomic-embed-text:latest');
+});

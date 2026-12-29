@@ -1,5 +1,6 @@
 // App health: what went wrong inside InboxPilot, in which part and why, and how long its work took. It is kept in one small
-// file on this PC. "Save health report" puts it in a ZIP to share with the developer.
+// file on this PC. "Save health report" puts it in a ZIP in the Downloads folder. InboxPilot sends it nowhere: the person
+// shares it with the owner themselves.
 //
 // The rule of this file: nothing about you. No name, address, email, subject, company, resume, letter, question, key or
 // password can get in, because nothing here is ever copied from a message or a text. Every value is a number, a time, or a
@@ -197,9 +198,11 @@ export const modelFacts = model => model ? { model: `${plain(String(model.family
 function liveFacts(live) {
   if (!live) return {};
   const out = {}, share = value => `${number(value)}%`;
-  if (live.cpu) Object.assign(out, { 'processor in use': share(live.cpu.used), 'processor used by InboxPilot and its model': share(live.cpu.own) });
-  if (live.memory) Object.assign(out, { 'memory in use': `${gb(live.memory.used)} of ${gb(live.memory.total)}`, 'memory used by InboxPilot and its model': gb(live.memory.own) });
-  if (live.gpu) Object.assign(out, { graphics: plain(live.gpu.name, /^[\w .()@/-]{3,80}$/, 'unknown'), 'graphics in use': share(live.gpu.used), 'graphics memory': live.gpu.total ? `${gb(live.gpu.memory)} of ${gb(live.gpu.total)}${live.gpu.shared ? ', shared with the PC' : ''}` : 'unknown' });
+  const both = (part, write) => `${write(part.app)}, its model ${write(part.model)}`;
+  if (live.cpu) out['processor used by InboxPilot'] = both(live.cpu, share);
+  if (live.memory) out['memory used by InboxPilot'] = both(live.memory, gb);
+  if (live.gpu) Object.assign(out, { graphics: plain(live.gpu.name, /^[\w .()@/-]{3,80}$/, 'unknown'), 'graphics memory': live.gpu.size > 0 ? gb(live.gpu.size) : 'unknown', 'graphics chip used by InboxPilot': both(live.gpu, share) });
+  if (live.video) out['graphics memory used by InboxPilot'] = both(live.video, gb);
   if (live.model) Object.assign(out, modelFacts(live.model), { 'model runs on': plain(live.model.runsOn, /^(?:graphics|processor|both)$/, 'not loaded') });
   if (live.ollama) out.ollama = plain(live.ollama, /^\d+\.\d+\.\d+(?:-[a-z0-9]+)?$/i, 'unknown');
   return out;

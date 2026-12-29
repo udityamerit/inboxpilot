@@ -1,5 +1,7 @@
 import { AppError } from './errors.mjs';
 import { splitTop } from './profile/markdown.mjs';
+import { mergeJobs, mergeProjects } from './profile/hub.mjs';
+import { jobPoints } from './resume-sections.mjs';
 
 // Resume → profile form. The model proposes; this module keeps only what the resume actually says.
 const MAX_INPUT = 12000;
@@ -79,7 +81,7 @@ Copy facts exactly as the resume states them. Never invent, guess or embellish. 
 - name: the candidate's full name, usually the first line.
 - persona: "student" if currently enrolled in a degree (ongoing or expected graduation), even while interning; "employee" if currently in a full-time job; otherwise "job-seeker".
 - skills: every technical skill, programming language, framework, library, tool, database and platform in the skills section, one per item, without category labels (from "Languages: Python, SQL" return "Python" and "SQL").
-- experience: every job, internship, leadership or volunteer position: role, organization, dates as written, and one short factual sentence from its bullet points.
+- experience: every job, internship, leadership or volunteer position: role, organization, dates as written, and one short factual sentence from its bullet points. One position is one item, however many bullet points it has.
 - projects: every project, open-source library or tool the candidate built or co-authored: its name as written, the candidate's stated role (such as "Individual project" or "Co-author", else ""), and one short factual sentence from its description.
 - interests: target roles, specializations and job preferences the candidate states (headline, objective or availability lines), each item as written.
 - education: the latest or current degree: degree as written (such as "B.Tech"), branch (the field of study, such as "Computer Science and Engineering"), university, startYear and endYear with four digits (the expected year if it is not finished), cgpa as the number alone; class10 and class12 as the percentage number alone. Use "" for each one the resume does not state.
@@ -119,17 +121,20 @@ export async function extractProfile({ provider, model, resume, signal }) {
   for (const job of list(draft.experience)) {
     const role = text(job?.role), organization = text(job?.organization), dates = text(job?.dates), summary = spelled(text(job?.summary));
     if (!(role && appears(role)) && !(organization && appears(organization))) { removed++; continue; }
-    const head = [role, organization].filter(part => part && appears(part)).join(' – ') + (dates && appears(dates) ? ` (${dates})` : '');
-    lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);
     structured.experience.push({ role: role && appears(role) ? role : '', organization: organization && appears(organization) ? organization : '', dates: dates && appears(dates) ? dates : '', summary: summary && grounded(summary) ? summary : '' });
   }
   for (const project of list(draft.projects)) {
     const title = text(project?.name), role = text(project?.role), summary = spelled(text(project?.summary));
     if (!title || !appears(title)) { removed++; continue; }
-    const head = title + (role && appears(role) ? ` (${role})` : '');
-    lines.push(summary && grounded(summary) ? `${head}: ${summary}` : head);
     structured.projects.push({ name: title, role: role && appears(role) ? role : '', summary: summary && grounded(summary) ? summary : '' });
   }
+
+  // A model may give one job once per bullet point: it is one job here, with the points as the resume words them.
+  structured.experience = mergeJobs(structured.experience); structured.projects = mergeProjects(structured.projects);
+  const points = jobPoints(source, structured.experience);
+  structured.experience = structured.experience.map((job, index) => points[index].length ? { ...job, points: points[index], summary: job.summary || points[index][0] } : job);
+  for (const job of structured.experience) lines.push([`${[job.role, job.organization].filter(Boolean).join(' – ')}${job.dates ? ` (${job.dates})` : ''}`, job.summary].filter(Boolean).join(': '));
+  for (const project of structured.projects) lines.push([`${project.name}${project.role ? ` (${project.role})` : ''}`, project.summary].filter(Boolean).join(': '));
 
   const interests = [...new Set(list(draft.interests).map(text).filter(item => {
     if (item && item.length <= 200 && (appears(item) || grounded(item, 0.9))) return true;

@@ -10,8 +10,14 @@ function downloadData(name,data,mime='text/plain') {
 }
 async function loadAutomation(fillForms=false) {
   try {const requests=automationState?.requests;automationState=await api('/api/automation/state');renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);}
-  catch(error){notify(friendlyError(error),true);}
+  catch(error){
+    // Never show empty pages as if nothing were there: say that loading failed, and try again.
+    if(!automationState&&error.status!==423){$('hub-missing').replaceChildren(make('li','InboxPilot could not load your profile just now. Nothing was removed. It tries again by itself.'));if(!loadAutomation.again)notify(friendlyError(error),true);loadAutomation.again=setTimeout(()=>loadAutomation(true),4000);return;}
+    notify(friendlyError(error),true);
+  }
 }
+// One part that cannot be shown must not leave the others empty. What went wrong is noted for App health.
+const showPart=draw=>{try{draw?.();}catch(error){pageProblem(error);}};
 function populateResumes(select,selectedId='') {
   select.replaceChildren(new Option('Choose an approved resume',''));
   for(const file of automationState.attachments.filter(item=>item.approved&&item.mimeType!=='application/x-tex'))select.add(new Option(file.name,file.id));
@@ -24,7 +30,7 @@ function renderAutomation() {
   $('scan-account').replaceChildren(...(s.accounts.length>1?[new Option('All accounts','all')]:[]));if(!s.accounts.length)$('scan-account').add(new Option('Connect a Gmail account',''));for(const account of s.accounts)$('scan-account').add(new Option(account.email,account.id));$('scan-account').value=[...$('scan-account').options].some(option=>option.value===s.settings.account)?s.settings.account:$('scan-account').options[0]?.value||'';
   $('showing-account').textContent=!s.accounts.length?'Personal workspace':s.settings.account==='all'?(s.accounts.length>1?'All accounts':s.accounts[0].email):`Only ${chosenEmail()}`;
   $('scan-now').disabled=s.running||!s.accounts.length;$('scan-mode').value=s.settings.scanMode==='all'?'all':'important';
-  renderAlerts();renderFiltered();renderSending();renderDrafts();renderResumes();renderAccounts();renderSuggestions();renderCloud();renderStyle();renderPrivacy();window.renderProfileHub?.();window.renderRoutines?.();
+  [renderAlerts,renderFiltered,renderSending,renderDrafts,renderResumes,renderAccounts,renderSuggestions,renderCloud,renderStyle,renderPrivacy,window.renderProfileHub,window.renderRoutines].forEach(showPart);
   $('audit-list').replaceChildren(...s.audit.map(item=>make('div',`${dateText(item.at)} — ${item.message}`,'audit-item')));
   $('storage-usage').textContent=`${(s.storageBytes/1024**2).toFixed(1)} MB of 100 MB used. Kept only on this PC. Up to 8 MB per file.`;
 }

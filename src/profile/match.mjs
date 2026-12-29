@@ -130,6 +130,7 @@ const tidySkill = value => String(value || '').toLowerCase().replace(/\([^)]*\)/
 export const canonical = value => { const clean = tidySkill(value); return canonicalMap.get(clean) || canonicalMap.get(clean + 's') || canonicalMap.get(String(value || '').toLowerCase().trim()) || clean; };
 // Soft skills are not matched: whole phrases only, so "machine learning" and "data analytics" stay technical skills.
 const SOFT = /\b(?:problem[- ]solving|communicat\w*|team ?work|team players?|debugging|troubleshoot\w*|analytical (?:skills?|thinking|mind\w*)|customer (?:service|support|handling)|leadership|collaborat\w*|english|written|verbal|interpersonal|attention to detail|detail[- ]oriented|ownership|(?:willing\w*|eager\w*|ability) to learn|quick learner|(?:learning|positive) attitude|self[- ]motivated|motivat\w*|time management|documentation|negotiat\w*|field sales|client relations|coordination|ms office)\b/i;
+export const isSoft = value => SOFT.test(String(value || ''));
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const contains = (text, phrase) => phrase.length >= 2 && new RegExp(`(^|[^a-z0-9+#])${escape(phrase)}($|[^a-z0-9+#])`).test(text);
 

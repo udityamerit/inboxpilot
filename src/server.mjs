@@ -7,6 +7,7 @@ import { runWorkflow } from './workflows.mjs';
 import { AppError, plainMessage } from './errors.mjs';
 import { protectText } from './store.mjs';
 import { dataFolders, openStore, openVault } from './db/open.mjs';
+import { backupBeforeUpdate } from './db/backup.mjs';
 import { DB_FILE } from './db/database.mjs';
 import { DataLock } from './security/lock.mjs';
 import { backgroundJobs } from './background.mjs';
@@ -343,6 +344,9 @@ async function main() {
   const health = new HealthLog({ file: join(dataDirectory, 'health.json'), version: VERSION });
   // Writes down a sudden end before the program goes down; what happens next stays the same.
   process.on('uncaughtExceptionMonitor', error => health.crash(error));
+  // Before a new version opens your data, it makes a checked copy of it.
+  let updated = await backupBeforeUpdate({ directory: dataDirectory, version: VERSION });
+  if (updated?.error) health.problem('data', 'copy before an update', updated.error);
   const vault = await openVault(dataDirectory);
   const local = new OllamaProvider(), session = new Session();
   let server = null;
@@ -352,6 +356,7 @@ async function main() {
     isBusy: () => !!server?.isBusy(),
     open: async () => {
       const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
+      if (updated?.folder) { updated = null; await store.record('data', `InboxPilot was updated to ${VERSION}. A copy of your data from before the update is kept for 30 days.`).catch(() => {}); }
       try {
         const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud, timed: ms => health.time('answer', ms) }), google = new GoogleClient(store);
         // What stops automatic sending: a connection to a site InboxPilot does not use, or an audit log that does not add up.
