@@ -292,7 +292,7 @@ The use of information received from Google Workspace scopes will adhere to the 
 - Eligibility is read from criteria written in the email or post. Criteria only on a portal, or in an image, are not seen, and a fact missing from your profile shows as unknown.
 - The ATS score is InboxPilot's own. There is no official one: every recruiting product reads and ranks in its own way. It follows what university career centres and makers of recruiting software recommend.
 - The graphics numbers in **App health** come from Windows and are for the whole PC. They take a few seconds to appear.
-- A portfolio page that builds its content with JavaScript has no text to import; your resume and GitHub can fill your profile instead.
+- A portfolio page that loads its words from another service, or shows them only as pictures, has no text to import; your resume and GitHub can fill your profile instead.
 - Direct Overleaf automation, other mail providers and Amazon Bedrock are not supported yet.
 
 </details>

@@ -23,8 +23,8 @@ export const DESTINATIONS = [
     (url.hostname === 'api.github.com' && url.pathname.startsWith('/repos' + RELEASE_REPO_PATH))
     || (url.hostname === 'github.com' && url.pathname.startsWith(RELEASE_REPO_PATH + 'releases/'))
     || url.hostname === 'release-assets.githubusercontent.com' || url.hostname === 'objects.githubusercontent.com') },
-  { service: 'GitHub profile', purpose: 'Reads your public repositories, only when you import them in Profile.', match: url => url.protocol === 'https:' && url.hostname === 'api.github.com' && (/^\/users\/[A-Za-z0-9-]{1,39}(?:\/repos)?$/.test(url.pathname) || /^\/repos\/[A-Za-z0-9-]{1,39}\/[\w.%-]{1,100}\/readme$/.test(url.pathname)) },
-  { service: 'Your portfolio page', purpose: 'Reads the one page you enter in Profile, once, when you import it.', match: url => url.protocol === 'https:' && pageAllowed(url) },
+  { service: 'GitHub profile', purpose: 'Reads your public repositories, only when you import them in Profile.', match: url => url.protocol === 'https:' && (url.hostname === 'api.github.com' && /^\/users\/[A-Za-z0-9-]{1,39}(?:\/repos)?$/.test(url.pathname) || url.hostname === 'raw.githubusercontent.com' && /^\/[A-Za-z0-9-]{1,39}\/[\w.%-]{1,100}\/HEAD\/readme\.md$/i.test(url.pathname)) },
+  { service: 'Your portfolio page', purpose: 'Reads the page you enter in Profile and the files it is made of, once, when you import it.', match: url => url.protocol === 'https:' && pageAllowed(url) },
   { service: 'OpenRouter', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'openrouter.ai' },
   { service: 'Groq', purpose: 'Free cloud models, and speech to text if you choose it, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'api.groq.com' },
   { service: 'Google Gemini', purpose: 'Free cloud models, only after you add a key and agree.', match: url => url.protocol === 'https:' && url.hostname === 'generativelanguage.googleapis.com' },

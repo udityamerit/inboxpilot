@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { sections, plainLine, labelled, splitList } from '../src/profile/markdown.mjs';
 import { readMarkdownProfile, reviewSections, latexToMarkdown, linkedinToMarkdown, looksLikeLinkedIn, readGitHub, portfolioUrl, readPortfolio, factValue } from '../src/profile/importers.mjs';
+import { scriptsToMarkdown } from '../src/profile/site-text.mjs';
 import { hubOf, proposeChanges, applyChanges, completeness, validateHubForm, removeHubItem, skillList } from '../src/profile/hub.mjs';
 import { chunkSections, forLetters, Knowledge, pack, unpack, similarity } from '../src/profile/knowledge.mjs';
 import { eligibilityCriteria, checkEligibility, fitScore, fitReason, skillCoverage } from '../src/profile/match.mjs';
@@ -279,16 +280,35 @@ test('GitHub import needs consent, reads only public repositories, and offers th
       { name: 'resumelens', fork: false, html_url: 'https://github.com/asha-synthetic/resumelens', description: 'Transformer resume parser', language: 'Python', topics: ['nlp', 'fastapi'], stargazers_count: 3, pushed_at: '2026-11-01T00:00:00Z' },
       { name: 'dotfiles', fork: false, html_url: 'https://github.com/asha-synthetic/dotfiles', description: '', language: 'Shell', topics: [], stargazers_count: 0, pushed_at: '2026-01-01T00:00:00Z' },
     ]);
-    if (path.endsWith('/readme')) return new Response('# ResumeLens\n\nParses PDF resumes with a fine-tuned BERT model and serves results through FastAPI.');
+    if (path === '/asha-synthetic/resumelens/HEAD/README.md') return new Response('# ResumeLens\n\nParses PDF resumes with a fine-tuned BERT model and serves results through FastAPI.');
     return new Response('{}', { status: 404 });
   };
   const read = await readGitHub('asha-synthetic', { fetchImpl });
   assert.match(read.markdown, /### resumelens/); assert.match(read.markdown, /Stack: Python/);
-  assert.ok(seen.every(url => url.startsWith('https://api.github.com/')));
+  assert.match(read.markdown, /fine-tuned BERT model/, 'the README is in the text to learn from');
+  assert.equal(seen.filter(url => url.startsWith('https://api.github.com/')).length, 2, 'however many projects there are, an import takes two of GitHub\'s 60 reads an hour');
+  assert.ok(seen.filter(url => !url.startsWith('https://api.github.com/')).every(url => url.startsWith('https://raw.githubusercontent.com/asha-synthetic/')));
+  assert.equal(destinationFor(new URL('https://raw.githubusercontent.com/asha-synthetic/resumelens/HEAD/setup.py')), null, 'only the README of a project, no other file');
   assert.ok(seen.every(url => destinationFor(new URL(url))?.service === 'GitHub profile'), 'every request passes the network gate as GitHub profile');
   await assert.rejects(readGitHub('bad name!', { fetchImpl }), /GitHub username/);
   await assert.rejects(readGitHub('nobody-here', { fetchImpl: async () => new Response('{}', { status: 404 }) }), /no user named nobody-here/);
-  await assert.rejects(readGitHub('asha-synthetic', { fetchImpl: async () => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) }), /60 reads an hour/);
+  await assert.rejects(readGitHub('asha-synthetic', { fetchImpl: async () => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) }), /60 reads an hour from one internet connection/);
+});
+
+test('one GitHub README that cannot be read does not stop the import', async () => {
+  const fetchImpl = async url => {
+    const { hostname, pathname } = new URL(url);
+    if (pathname.endsWith('/repos')) return Response.json(['tidy', 'silent', 'lower', 'Asha-Synthetic'].map(name => ({ name, fork: false, html_url: `https://github.com/asha-synthetic/${name}`, description: `${name} tool for invoices`, topics: [] })));
+    if (hostname === 'api.github.com') return Response.json({ login: 'asha-synthetic' });
+    if (pathname === '/asha-synthetic/Asha-Synthetic/HEAD/README.md') return new Response('# Hello\n\nI build tools that read documents.');
+    if (pathname.includes('/silent/')) throw new Error('connection lost');
+    if (pathname === '/asha-synthetic/lower/HEAD/readme.md') return new Response('Reads invoices from a folder every night.');
+    return new Response('', { status: 404 });
+  };
+  const read = await readGitHub('asha-synthetic', { fetchImpl });
+  for (const name of ['tidy', 'silent', 'lower']) assert.match(read.markdown, new RegExp(`### ${name}\n`));
+  assert.match(read.markdown, /invoices from a folder every night/);
+  assert.match(read.markdown, /## Summary\n[^#]*I build tools that read documents/); assert.doesNotMatch(read.markdown, /### Asha-Synthetic/, 'the text of your GitHub profile is not a project');
 });
 
 test('portfolio import reads one https page once; private and plain-http addresses are refused', async () => {
@@ -303,6 +323,63 @@ test('portfolio import reads one https page once; private and plain-http address
   const read = await readPortfolio(new URL('https://asha-verma.example.net/'), { fetchImpl: async () => new Response(html, { headers: { 'content-type': 'text/html' } }) });
   assert.match(read.markdown, /## Projects/); assert.doesNotMatch(read.markdown, /steal/);
   await assert.rejects(readPortfolio(new URL('https://asha-verma.example.net/'), { fetchImpl: async () => new Response('%PDF', { headers: { 'content-type': 'application/pdf' } }) }), /not a web page/);
+});
+
+// A page that a browser builds from its script files: the HTML has no words of its own.
+const FRAME = '<!doctype html><html><head><title>Asha Verma</title><link rel="modulepreload" href="/assets/vendor.js"><script type="module" crossorigin src="/assets/index-1a2b.js"></script><script src="https://cdn.example.com/other.js"></script></head><body><div id="root"></div></body></html>';
+const SCRIPT = `import{r as e}from"./vendor.js";const _={github:"https://github.com/asha-synthetic",mail:"x"},c={wrap:"grid h-11 w-11 place-items-center rounded-xl",title:"flex text-sm"};
+function T(){throw Error("Minified error; visit https://example.com for the full message")}window.stolen=1;
+const P=[{title:"ResumeLens: Resume Parser",summary:"Reads PDF resumes, finds skills and roles, and answers in under a second. It has a text-to-speech mode.",tech:["Python","PyTorch","FastAPI"],github:"https://github.com/asha-synthetic/resumelens",demo:_.demo,featured:!0},{title:"TrafficCount",summary:"Counts vehicles in camera video \\u2013 day and night.",tech:["YOLO","OpenCV"],github:"https://github.com/asha-synthetic/traffic-count",icon:Car}],
+E=[{type:"experience",title:"Data Science Intern",org:"Contoso Labs",period:"Jan \\u2013 Jun 2026",text:"Built a churn model that the support team uses every morning.",tags:["Pandas","scikit-learn"]},{type:"education",title:"B.Tech, Computer Science",org:"Example Institute",period:"Aug 2022 \\u2013 May 2026",text:"Coursework in machine learning and databases.",tags:["Databases"]},{type:"award",title:"First Prize, Fabrikam Expo",org:"Fabrikam",period:"Mar 2025",text:"Team award for a reading aid for children."}],
+S=[{title:"Languages",items:["Python","SQL","TypeScript"]},{title:"Tools",items:["Docker","Git"]}],A=[{title:"Fabrikam Expo: 1st Place",text:"First prize for a reading aid built in two days."}];
+export{P,E,S,A};`;
+const site = files => { const seen = []; return { seen, fetchImpl: async url => { seen.push(String(url)); const body = files[new URL(url).pathname]; return body === undefined ? new Response('', { status: 404, headers: { 'content-type': 'text/html' } }) : new Response(body, { headers: { 'content-type': new URL(url).pathname === '/' ? 'text/html' : 'text/javascript' } }); } }; };
+
+test('a portfolio built from script files is read as text: projects, experience, education, skills and awards', async () => {
+  const { seen, fetchImpl } = site({ '/': FRAME, '/assets/index-1a2b.js': SCRIPT, '/assets/vendor.js': 'export const r={version:"19.0.0",name:"library"};' });
+  const { markdown } = await readPortfolio(new URL('https://asha-verma.example.net/'), { fetchImpl });
+  assert.deepEqual(seen.sort(), ['https://asha-verma.example.net/', 'https://asha-verma.example.net/assets/index-1a2b.js', 'https://asha-verma.example.net/assets/vendor.js'], 'only files of the same site');
+  assert.equal(globalThis.window?.stolen, undefined, 'nothing from the page is run');
+  assert.doesNotMatch(markdown, /rounded-xl|Minified|flex text/);
+  const { facts } = readMarkdownProfile(markdown);
+  assert.deepEqual(facts.projects.map(project => project.name), ['ResumeLens', 'TrafficCount']);
+  assert.equal(facts.projects[0].link, 'https://github.com/asha-synthetic/resumelens'); assert.ok(facts.projects[0].stack.includes('PyTorch'));
+  assert.match(facts.projects[1].summary, /video – day and night/, 'coded characters are read');
+  assert.deepEqual([facts.experience.length, facts.experience[0].role, facts.experience[0].organization, facts.experience[0].dates], [1, 'Data Science Intern', 'Contoso Labs', 'Jan – Jun 2026']);
+  assert.deepEqual([facts.academics.degree, facts.academics.university, facts.academics.startYear, facts.academics.graduationYear], ['B.Tech, Computer Science', 'Example Institute', '2022', '2026']);
+  assert.deepEqual(facts.achievements.map(item => item.title), ['First Prize, Fabrikam Expo'], 'one award told twice is one achievement');
+  assert.match(facts.achievements[0].detail, /reading aid for children \(Fabrikam, Mar 2025\)/);
+  for (const skill of ['Python', 'TypeScript', 'Docker']) assert.ok(facts.skills.some(item => item.name === skill), skill);
+  assert.match(markdown, /GitHub: https:\/\/github\.com\/asha-synthetic/);
+});
+
+test('a portfolio with its words inside the page parts is read too; one without words says so', async () => {
+  const written = 'const App=()=>(0,j.jsxs)("main",{children:[(0,j.jsx)("h1",{className:"text-4xl font-bold",children:"Asha Verma"}),(0,j.jsx)("h2",{children:"Projects"}),(0,j.jsx)("h3",{className:"x",children:"ResumeLens"}),(0,j.jsx)("p",{className:"mt-4 text-sm",children:"A resume parser in PyTorch that finds skills and roles in PDF resumes and serves them through FastAPI."}),g.createElement("h3",null,"TrafficCount"),g.createElement("p",{className:"y"},"A toolkit that counts vehicles in traffic camera video, with tracking across frames and a daily report.")]});';
+  const { markdown } = await readPortfolio(new URL('https://asha-verma.example.net/'), site({ '/': FRAME, '/assets/index-1a2b.js': written }));
+  assert.deepEqual(readMarkdownProfile(markdown).facts.projects.map(project => project.name), ['ResumeLens', 'TrafficCount']);
+  // The words can be in a part that the page loads later.
+  const later = await readPortfolio(new URL('https://asha-verma.example.net/'), site({ '/': FRAME, '/assets/index-1a2b.js': 'const H=lazy(()=>import("./Home-9f.js"));', '/assets/Home-9f.js': SCRIPT }));
+  assert.match(later.markdown, /### TrafficCount/);
+  await assert.rejects(readPortfolio(new URL('https://asha-verma.example.net/'), site({ '/': FRAME, '/assets/index-1a2b.js': 'console.log("hello");' })), /could not find any text/);
+  const slow = Date.now(); scriptsToMarkdown(['{a:"'.repeat(200_000), '[['.repeat(200_000)]); assert.ok(Date.now() - slow < 6000, 'a script made to waste time does not hold InboxPilot up');
+});
+
+test('a project you already have is recognised under its short name or its repository, and only its gaps are filled', () => {
+  const mine = { hub: { projects: [
+    { name: 'ResumeLens – AI Resume Parser', role: 'Individual project', summary: 'My own words.', points: ['Reads PDF resumes.', 'Finds skills.'], link: '', stack: ['Python'] },
+    { name: 'Vehicle counter', summary: 'Counts cars.', points: [], link: 'https://github.com/asha-synthetic/traffic-count', stack: ['OpenCV'] },
+  ] } };
+  const facts = { projects: [
+    { name: 'ResumeLens', aliases: [], role: '', summary: 'Words of the page.', link: 'https://github.com/asha-synthetic/resumelens', stack: ['python', 'FastAPI'] },
+    { name: 'TrafficCount', aliases: [], role: '', summary: 'A toolkit that counts vehicles.', link: 'https://github.com/Asha-Synthetic/traffic-count/', stack: ['YOLO'] },
+    { name: 'InvoiceSort', aliases: [], role: '', summary: 'Sorts invoices.', link: '', stack: [] },
+  ] };
+  const changes = proposeChanges(mine, facts, 'Portfolio');
+  assert.deepEqual(changes.map(change => [change.proposed.name, Boolean(change.current), change.checked]), [['ResumeLens – AI Resume Parser', true, true], ['Vehicle counter', true, false], ['InvoiceSort', false, true]], 'other words for a full entry are yours to tick');
+  const { profile } = applyChanges(mine, changes, new Set(changes.map(change => change.id))), [lens, counter] = profile.hub.projects;
+  assert.equal(profile.hub.projects.length, 3, 'nothing is added twice');
+  assert.deepEqual([lens.summary, lens.role, lens.points.length, lens.link, lens.stack], ['My own words.', 'Individual project', 2, 'https://github.com/asha-synthetic/resumelens', ['Python', 'FastAPI']]);
+  assert.deepEqual([counter.summary, counter.stack.sort()], ['A toolkit that counts vehicles.', ['OpenCV', 'YOLO']]);
 });
 
 test('resume choice: the approved resume closest to the job; your default wins a near tie', async () => {

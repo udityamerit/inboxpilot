@@ -1,5 +1,6 @@
 import { AppError } from '../errors.mjs';
 import { sections as readSections, plainLine, plainText, labelled, splitList } from './markdown.mjs';
+import { inlineScripts, laterScripts, scriptsOf, scriptsToMarkdown } from './site-text.mjs';
 
 // Imports turn a source into facts for the merge review and sections for the knowledge base. Code reads every source
 // that has structure (a master profile in Markdown, LaTeX, a LinkedIn export, GitHub, a web page); only a resume without
@@ -437,15 +438,25 @@ export function htmlToMarkdown(html) {
 
 // ---------- GitHub and a portfolio page ----------
 export const GITHUB_USER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-async function githubJson(fetchImpl, path, raw = false) {
-  const response = await fetchImpl(`https://api.github.com${path}`, { headers: { Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'User-Agent': 'InboxPilot', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20000), redirect: 'error' });
+async function githubJson(fetchImpl, path) {
+  const response = await fetchImpl(`https://api.github.com${path}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'InboxPilot', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20000), redirect: 'error' });
   if (response.status === 404) return null;
   if (response.status === 403 || response.status === 429) {
     const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
-    throw new AppError('GITHUB_LIMIT', `GitHub allows 60 reads an hour without signing in, and they are used up.${reset ? ` Try again after ${new Date(reset).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ' Try again in an hour.'}`, 429);
+    throw new AppError('GITHUB_LIMIT', `GitHub allows 60 reads an hour from one internet connection, and they are used up.${reset ? ` Try again after ${new Date(reset).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ' Try again in an hour.'}`, 429);
   }
   if (!response.ok) throw new AppError('GITHUB_ERROR', 'GitHub could not be read right now. Try again later.', 502);
-  return raw ? (await response.text()).slice(0, 200_000) : response.json();
+  return response.json();
+}
+// A README is read as a plain file. That does not count against GitHub's 60 reads an hour, so one import takes two of them,
+// however many projects you have. One that cannot be read is left out.
+async function githubReadme(fetchImpl, name, repo) {
+  for (const file of ['README.md', 'readme.md', 'Readme.md']) {
+    const response = await fetchImpl(`https://raw.githubusercontent.com/${name}/${encodeURIComponent(repo)}/HEAD/${file}`, { headers: { 'User-Agent': 'InboxPilot' }, signal: AbortSignal.timeout(20000), redirect: 'error' }).catch(() => null);
+    if (response?.ok) return (await response.text().catch(() => '')).slice(0, 200_000);
+    if (response?.status !== 404) return '';
+  }
+  return '';
 }
 // Your public repositories, their descriptions, languages and topics, and the start of each README, as a profile in Markdown.
 export async function readGitHub(username, { fetchImpl = globalThis.fetch, readmes = 15 } = {}) {
@@ -460,20 +471,21 @@ export async function readGitHub(username, { fetchImpl = globalThis.fetch, readm
   const lines = [`# ${user.name || name}`, '', '## Links', `- GitHub: https://github.com/${name}`];
   if (user.blog) lines.push(`- Portfolio: ${/^https?:/i.test(user.blog) ? user.blog : 'https://' + user.blog}`);
   if (user.bio) lines.push('', '## Summary', user.bio);
+  const texts = new Map(), waiting = chosen.filter(repo => !repo.fork).slice(0, readmes);
+  await Promise.all(Array.from({ length: 5 }, async () => { for (let repo; (repo = waiting.shift());) texts.set(repo.name, await githubReadme(fetchImpl, name, repo.name)); }));
+  // README headings become plain lines, so a README is one section of its project.
+  const flat = readme => plainText(readme.replace(/^#{1,6}\s+(.*)$/gm, '$1:').replace(/<[^>]+>/g, ' ')).slice(0, 3000);
+  // The repository with your own name is the text GitHub shows on your profile, not a project.
+  const about = chosen.find(repo => repo.name.toLowerCase() === name.toLowerCase());
+  if (texts.get(about?.name)) lines.push(...(user.bio ? [''] : ['', '## Summary']), flat(texts.get(about.name)));
   lines.push('', '## Projects');
-  let read = 0;
-  for (const repo of chosen) {
+  for (const repo of chosen) if (repo !== about) {
     lines.push('', `### ${repo.name}`, `- Link: ${repo.html_url}`);
     const stack = [repo.language, ...(repo.topics || [])].filter(Boolean);
     if (stack.length) lines.push(`- Stack: ${[...new Set(stack)].join(', ')}`);
     if (repo.description) lines.push(`- Summary: ${repo.description}`);
     if (repo.fork) lines.push('- Role: Fork of another repository');
-    if (read < readmes && !repo.fork) {
-      read++;
-      const readme = await githubJson(fetchImpl, `/repos/${name}/${encodeURIComponent(repo.name)}/readme`, true).catch(error => { if (error.code === 'GITHUB_LIMIT') throw error; return null; });
-      // README headings become plain lines, so a README is one section of its project.
-      if (readme) lines.push('', plainText(readme.replace(/^#{1,6}\s+(.*)$/gm, '$1:').replace(/<[^>]+>/g, ' ')).slice(0, 3000));
-    }
+    if (texts.get(repo.name)) lines.push('', flat(texts.get(repo.name)));
   }
   return { name, markdown: lines.join('\n'), repositories: chosen.length, own: own.length };
 }
@@ -486,19 +498,40 @@ export function portfolioUrl(value) {
   url.hash = '';
   return url;
 }
-// Reads one page, once: no links are followed beyond the redirects the site itself sends within the same site.
+const PAGE_LIMIT = 3 * 1024 ** 2, PAGE_FILES = 8;
+async function readText(response, limit = PAGE_LIMIT) {
+  const reader = response.body.getReader(), chunks = []; let size = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > limit) { await reader.cancel(); break; } chunks.push(value); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+const enough = markdown => plainText(markdown).replace(/\s+/g, ' ').length >= 200;
+// The words of a page that a browser would have to build first: from its own script files, read as text and never run.
+async function readScripts(html, base, fetchImpl) {
+  const scripts = inlineScripts(html), queue = scriptsOf(html, base), seen = new Set(queue.map(url => url.href)), later = [];
+  let files = 0, found = scriptsToMarkdown(scripts);
+  while (files < PAGE_FILES && (queue.length || (!enough(found.markdown) && later.length))) {
+    const url = queue.shift() || later.shift(); files++;
+    const response = await fetchImpl(url.href, { headers: { 'User-Agent': 'InboxPilot' }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (!response?.ok || !/javascript|json|text\/plain/i.test(response.headers.get('content-type') || '')) continue;
+    const text = await readText(response).catch(() => ''); scripts.push(text);
+    for (const next of laterScripts(text, url.href)) if (!seen.has(next.href)) { seen.add(next.href); later.push(next); }
+    if (!queue.length) found = scriptsToMarkdown(scripts);
+  }
+  return found;
+}
+// Reads one page, once, with the files it is made of: no links are followed beyond the redirects the site itself sends
+// within the same site.
 export async function readPortfolio(url, { fetchImpl = globalThis.fetch } = {}) {
   const response = await fetchImpl(url.href, { headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': 'InboxPilot' }, signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new AppError('PORTFOLIO_ERROR', `${url.host} could not be opened. Check the address, or try again later.`, 502);
   if (!/html/i.test(response.headers.get('content-type') || '')) throw new AppError('PORTFOLIO_ERROR', 'That address is not a web page.', 422);
-  const reader = response.body.getReader(), chunks = []; let size = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > 3 * 1024 ** 2) { await reader.cancel(); break; } chunks.push(value); }
-  const html = Buffer.concat(chunks).toString('utf8'), markdown = htmlToMarkdown(html);
-  if (plainText(markdown).replace(/\s+/g, ' ').length < 200) throw new AppError('PORTFOLIO_EMPTY', 'InboxPilot could not find any text on this page. Your resume and GitHub can fill your profile instead.', 422);
+  const html = await readText(response); let markdown = htmlToMarkdown(html), profiles = {};
+  if (!enough(markdown)) ({ markdown, links: profiles } = await readScripts(html, response.url || url.href, fetchImpl));
+  if (!enough(markdown)) throw new AppError('PORTFOLIO_EMPTY', 'InboxPilot could not find any text on this page. Your resume and GitHub can fill your profile instead.', 422);
   const title = html.match(/<title[^>]*>([^<]{1,120})<\/title>/i)?.[1]?.trim() || url.host;
   // Links to your other profiles, so the review can offer them.
   const found = [...html.matchAll(/href\s*=\s*["'](https:\/\/(?:www\.)?(?:github\.com\/[\w-]+|linkedin\.com\/in\/[\w-]+|leetcode\.com\/(?:u\/)?[\w-]+)\/?)["']/gi)].map(match => match[1]);
-  const links = [...new Set(found)].map(link => `- ${/github/i.test(link) ? 'GitHub' : /linkedin/i.test(link) ? 'LinkedIn' : 'LeetCode'}: ${link}`);
+  const links = [...new Set([...found, ...Object.values(profiles)])].map(link => `- ${/github/i.test(link) ? 'GitHub' : /linkedin/i.test(link) ? 'LinkedIn' : 'LeetCode'}: ${link}`);
   return { title, markdown: `# ${decode(title)}\n\n## Links\n- Portfolio: ${url.href}\n${links.join('\n')}\n\n${markdown.replace(/^# .*$/m, '')}` };
 }
 

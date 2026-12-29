@@ -4,6 +4,18 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-29
+
+### Fixed
+
+- Profile: **Read my GitHub** no longer uses up GitHub's 60 reads an hour after three or four clicks. An import now takes two of them, however many projects you have, because the descriptions of your projects are read as plain files. A description that cannot be read is left out and the import goes on.
+- Profile: **Read my page** also reads portfolio pages built with React, Vue and similar tools. Their words are not in the page itself but in its script files. InboxPilot reads those files as text, from the same site only, and never runs them. Projects, experience, education, skills and certificates go where they belong.
+- Profile: a project you already have is recognised under its short name or its GitHub address, so it is not offered as a new one. The text of your GitHub profile is no longer listed as a project.
+
+### Changed
+
+- Profile: an import fills in what one of your projects or jobs lacks, such as the link, and keeps your own words, points and role. Other words for something you already have are not ticked.
+
 ## [0.10.2] - 2026-12-29
 
 ### Changed
