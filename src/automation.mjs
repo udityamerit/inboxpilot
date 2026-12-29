@@ -38,7 +38,7 @@ import { Routines, routinesOf } from './agent/routines.mjs';
 import { ALL, chosenAccount, elsewhere, inboxesOf, mayFetch, scoped } from './agent/scope.mjs';
 import { anyAutomatic, decide, dropAccountNotes, emailChecks, markLinks, modeFor, readyToSend, ruleHash, sentToday, sourceOf, withoutAccountNotes } from './agent/policy.mjs';
 import { Outbox, sendingState } from './agent/outbox.mjs';
-import { askedSubject, canDraft, canSend, conversation, isPersonal, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
+import { askedSubject, canDraft, canSend, conversation, isPersonal, jobAddress, sendingAccount, yoursToAnswer } from './agent/routing.mjs';
 
 const str = { type:'string' }, arr = { type:'array',items:str };
 // Failures that would repeat for every email in the scan.
@@ -1179,7 +1179,7 @@ export class Automation {
       const draft=find();if(!draft||draft.status!=='review')return null;
       const before=this.store.read(),alert=before.alerts.find(item=>item.id===draft.alertId);
       if(alert) {
-        const found=await this.jobOf(alert,draft.checkedTo),checks=this.judge(found,{recipient:draft.checkedTo,company:draft.company,role:draft.role},before),current=ruleHash(before.settings,before.profile);
+        const found=await this.jobOf(alert,jobAddress(draft,alert)??draft.checkedTo),checks=this.judge(found,{recipient:draft.checkedTo,company:draft.company,role:draft.role},before),current=ruleHash(before.settings,before.profile);
         const notes=draft.tailored&&draft.ruleHash!==current?await this.recheckLetter(draft):null,match=found.view.match;
         await this.outbox.change(id,item=>{Object.assign(item,{checks,ruleHash:current,...(match?{fit:{score:match.score,text:match.text}}:{})});if(notes){item.reviewNotes=[...notes,...(item.reviewNotes||[]).filter(note=>!(draft.letterNotes||[]).includes(note))];item.letterNotes=notes;}});
       }
@@ -1193,7 +1193,7 @@ export class Automation {
   async recheckLetter(draft) {
     const state=this.store.read(),alert=state.alerts.find(item=>item.id===draft.alertId);
     if(!alert)return ['The email it answers is no longer here, so your change could not be checked.'];
-    let found;try{found=await this.jobOf(alert,draft.checkedTo);}catch(error){if(['AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT'].includes(error.code))throw error;return ['The email it answers could not be read again, so your change could not be checked.'];}
+    let found;try{found=await this.jobOf(alert,jobAddress(draft,alert)??draft.checkedTo);}catch(error){if(['AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT'].includes(error.code))throw error;return ['The email it answers could not be read again, so your change could not be checked.'];}
     const resume=state.attachments.find(file=>file.id===draft.attachmentIds[0]);
     return letterFacts(await this.letterInput({alert:found.view,job:found.job,resume,state,all:true})).check({subject:draft.subject,body:draft.body});
   }

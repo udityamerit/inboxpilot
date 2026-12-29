@@ -18,7 +18,7 @@ import { PRIORITY } from '../pipeline/model-queue.mjs';
 import { OPEN as OPEN_COMMANDS, commandsOf } from './commands.mjs';
 import { named, ruleHash } from './policy.mjs';
 import { signatureKey } from './resumes.mjs';
-import { askedSubject, canDraft } from './routing.mjs';
+import { askedSubject, canDraft, jobAddress } from './routing.mjs';
 import { draftInboxes, inboxesOf, mayFetch } from './scope.mjs';
 
 const MINUTE = 60000;
@@ -27,6 +27,7 @@ const PATIENT = 10 * MINUTE;             // the time a letter may take once a fi
 const GMAIL = new Set(['AUTH_REVOKED', 'GOOGLE_OFFLINE', 'GOOGLE_API', 'RATE_LIMIT', 'ACCOUNT_MISSING', 'MAIL_UNSUPPORTED']);
 const GONE = 'This letter could not be written, because the email it answers was deleted from Gmail. Write it yourself, or discard this application.';
 const NO_EMAIL = 'The email it answers is no longer in InboxPilot. Write the letter yourself, or discard this application.';
+const NO_JOB = 'The email it answers lists several jobs, and InboxPilot cannot tell which one this is for. Write the letter yourself, or discard this application.';
 // What an earlier version wrote on an application that holds the standard text.
 const STANDARD = /^A tailored letter could not be written/;
 const ABOUT_LETTER = /^(?:No letter could be written|The letter\b)/;
@@ -49,12 +50,25 @@ export function upgradeLetters(state, at) {
   }
 }
 
-// What an application needs now: 'write' a letter that is missing, 'check' one from before, or ''.
-export function letterWork(draft, now) {
+// Version 0.11.4 wrote letters again from the whole email where an application did not say which of its jobs it answers. Such a
+// letter may be for another job in that email, so the one before comes back.
+const forAnotherJob = (draft, alert) => draft.letterVersion === 2 && draft.checkedTo === undefined && !!draft.earlier && !draft.earlier.newer && !!alert?.openings?.length;
+// Says so when a letter names the company of another job in the same email and not its own.
+export function wrongCompany(letter, alert, address) {
+  const openings = alert?.openings || [], own = openings.find(item => (item.recruiterEmail || '') === address);
+  if (!own?.company) return [];
+  const plain = text => ` ${String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `, text = plain(`${letter.subject}\n${letter.body}`), names = company => plain(company).trim() && text.includes(plain(company));
+  const other = names(own.company) ? null : openings.find(item => item.company && plain(item.company) !== plain(own.company) && names(item.company));
+  return other ? [`The letter is written to ${other.company}, but this job is at ${own.company}.`] : [];
+}
+
+// What an application needs now: 'back' for the letter before, 'write' a letter that is missing, 'check' one from before, or ''.
+export function letterWork(draft, now, alert = null) {
   if (draft.status !== 'review' || draft.google || draft.misread || draft.strangeFiles?.length) return '';
   if (draft.unwritten) return draft.unwritten.next && +new Date(draft.unwritten.next) <= now ? 'write' : '';
   if (!draft.tailored || draft.yours || draft.editedInGmail || (draft.letterVersion || 1) >= LETTER_VERSION) return '';
-  return draft.again && +new Date(draft.again.next) > now ? '' : 'check';
+  if (draft.again && +new Date(draft.again.next) > now) return '';
+  return forAnotherJob(draft, alert) ? 'back' : 'check';
 }
 
 export class Letters {
@@ -72,19 +86,20 @@ export class Letters {
   due() {
     const now = this.now;
     return this.engine.store.peek(state => {
-      const work = state.drafts.map(draft => ({ draft, kind: letterWork(draft, now) })).filter(item => item.kind);
+      const alerts = new Map(state.alerts.map(alert => [alert.id, alert])), work = state.drafts.map(draft => ({ draft, kind: letterWork(draft, now, alerts.get(draft.alertId)) })).filter(item => item.kind);
       if (!work.length) return null;
       const listed = new Set(commandsOf(state).filter(item => OPEN_COMMANDS.has(item.status)).flatMap(item => [...(item.list || []).map(entry => entry.id), ...(item.jobs || []).map(job => job.draftId)]));
-      const free = ({ draft }) => {
-        if (listed.has(draft.id)) return false;
-        const alert = state.alerts.find(item => item.id === draft.alertId), sender = state.accounts.find(item => item.id === draft.accountId);
+      const free = ({ draft, kind }) => {
+        // A letter for the wrong job never waits for a list: one that changed is not sent before you have seen it again.
+        if (listed.has(draft.id) && kind !== 'back') return false;
+        const alert = alerts.get(draft.alertId), sender = state.accounts.find(item => item.id === draft.accountId);
         // Without its email, or before its draft in Gmail can be reached, there is nothing to do but say so once.
         if (!alert) return true;
         const inbox = state.accounts.find(item => item.id === alert.accountId);
         return !!inbox && inbox.enabled !== false && !this.engine.mail.spent?.(inbox.id) && inboxesOf(alert).some(id => mayFetch(state, id))
           && (!draft.gmail?.id || (canDraft(sender) && sender.enabled !== false && !this.engine.mail.spent?.(sender.id)));
       };
-      const order = item => (item.draft.unwritten?.asked ? 0 : item.kind === 'write' ? 1 : 2);
+      const order = item => (item.kind === 'back' ? -1 : item.draft.unwritten?.asked ? 0 : item.kind === 'write' ? 1 : 2);
       const next = work.filter(free).sort((a, b) => order(a) - order(b) || String(b.draft.createdAt).localeCompare(String(a.draft.createdAt)))[0];
       return next ? { id: next.draft.id, kind: next.kind } : null;
     });
@@ -94,12 +109,13 @@ export class Letters {
     if (this.working || this.stopped || this.engine.running || this.engine.modelBusy || this.control.signal.aborted || !this.engine.store.peek(state => state.profile.confirmed && !!state.settings.model)) return this.working;
     if (!this.due()) return null;
     this.working = (async () => {
-      const done = { written: 0, again: 0 };
+      const done = { written: 0, again: 0, back: 0 };
       for (let next = this.due(); next && !this.stopped && !this.engine.running && !this.control.signal.aborted; next = this.due()) {
         const result = await this.work(next.id, next.kind);
-        if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'later') break;
+        if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'back') done.back++; else if (result === 'later') break;
       }
       const count = n => `${n} waiting application${n === 1 ? '' : 's'}`;
+      if (done.back) await this.engine.audit('draft', `${count(done.back)} got the earlier letter back. Version 0.11.4 had written the letter again for another job in the same email.`);
       if (done.again) await this.engine.audit('draft', `The letter of ${count(done.again)} was written again, because it did not pass the checks InboxPilot now makes. The earlier letter is kept with it.`);
     })().catch(error => { this.engine.health?.problem('letters', 'write waiting letters', error); }).finally(() => { this.working = null; });
     return this.working;
@@ -107,7 +123,7 @@ export class Letters {
   // One letter at a time for each application: a click while it is being written waits for the same letter.
   work(id, kind, options = {}) {
     if (this.active.has(id)) return this.active.get(id);
-    const job = (kind === 'write' ? this.write(id, options) : this.check(id)).finally(() => { this.active.delete(id); });
+    const job = (kind === 'write' ? this.write(id, options) : kind === 'back' ? this.back(id) : this.check(id)).finally(() => { this.active.delete(id); });
     this.active.set(id, job);
     return job;
   }
@@ -119,7 +135,9 @@ export class Letters {
   async source(draft, all) {
     const { engine } = this, state = engine.store.read(), alert = state.alerts.find(item => item.id === draft.alertId);
     if (!alert) throw new AppError('ALERT_MISSING', NO_EMAIL);
-    const found = await engine.jobOf(alert, draft.checkedTo), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
+    const address = jobAddress(draft, alert);
+    if (address === null) throw new AppError('ALERT_MISSING', NO_JOB);
+    const found = await engine.jobOf(alert, address), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
     // The names as they are read now. An application may still carry those of an earlier version.
     const view = { ...found.view, company: found.view.company || companyName(draft.company), role: found.view.role || roleName(draft.role) };
     return { state, found, view, input: await engine.letterInput({ alert: view, job: found.job, resume, state, all }) };
@@ -147,7 +165,7 @@ export class Letters {
         if (!draft.unwritten) return;
         const { asked, ...rest } = draft.unwritten;
         // Gmail out of reach says nothing about the letter, so it does not count as a try.
-        draft.unwritten = gone ? { ...rest, why: lost ? GONE : NO_EMAIL, next: '' } : gmail ? { ...rest, why: wordsOf(error), next: new Date(this.now + 10 * MINUTE).toISOString() } : { ...rest, ...failedLetter(tries + 1, wordsOf(error), this.now) };
+        draft.unwritten = gone ? { ...rest, why: lost ? GONE : wordsOf(error), next: '' } : gmail ? { ...rest, why: wordsOf(error), next: new Date(this.now + 10 * MINUTE).toISOString() } : { ...rest, ...failedLetter(tries + 1, wordsOf(error), this.now) };
       });
       return gmail ? 'later' : 'failed';
     }
@@ -159,25 +177,52 @@ export class Letters {
     return 'written';
   }
 
+  // ---------- A letter written for another job ----------
+  // Puts the letter before back, here and in Gmail. What you changed in Gmail meanwhile wins. The letter is then read once
+  // more, for the job it answers. Returns 'back', 'later' or 'left'.
+  back(id) {
+    return this.outbox.exclusive(id, async () => {
+      const wanted = () => { const draft = this.find(id); return !!draft && letterWork(draft, this.now, this.engine.store.read().alerts.find(item => item.id === draft.alertId)) === 'back'; };
+      if (!wanted()) return 'left';
+      if (this.find(id).gmail?.id) {
+        let seen;
+        try { seen = await this.outbox.pull(id); }
+        catch { await this.outbox.change(id, draft => { draft.again = { tries: 0, next: new Date(this.now + 10 * MINUTE).toISOString() }; }); return 'later'; }
+        if (seen !== 'same' || !wanted()) return 'left';
+      }
+      await this.outbox.change(id, draft => {
+        const { earlier } = draft, others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text));
+        Object.assign(draft, { subject: earlier.subject, body: earlier.body, letterNotes: earlier.notes, reviewNotes: [...earlier.notes, ...others], writer: earlier.writer, signedWith: earlier.signedWith, letterVersion: 1, approval: null });
+        delete draft.earlier; delete draft.again; delete draft.gates;
+        if (draft.gmail?.id) draft.gmail = { ...draft.gmail, unfinished: true };
+      });
+      await this.outbox.place(id);
+      return 'back';
+    });
+  }
+
   // ---------- A letter from before ----------
   // Returns 'again' (replaced), 'kept', 'later' or 'left'.
   async check(id) {
     const { engine } = this, before = this.find(id);
-    if (!before || letterWork(before, this.now) !== 'check') return 'left';
+    const alert = before && engine.store.read().alerts.find(item => item.id === before.alertId);
+    if (!before || letterWork(before, this.now, alert) !== 'check') return 'left';
     const { signal } = this.control, seen = (notes = null) => this.outbox.change(id, draft => {
       if (draft.body !== before.body || draft.subject !== before.subject) return;
       draft.letterVersion = LETTER_VERSION; delete draft.again;
       if (notes) { const others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text)); draft.letterNotes = notes; draft.reviewNotes = [...notes, ...others]; }
     });
     try {
-      if (!engine.store.peek(state => state.alerts.some(item => item.id === before.alertId))) { await seen(); return 'kept'; }
-      const whole = await this.source(before, true), judge = letter => letterFacts(whole.input).check(letter, STRICT), notes = judge(before);
+      // Without its email, or where the email lists several jobs and none is surely this one, the letter stays as it is.
+      const address = alert && jobAddress(before, alert);
+      if (!alert || address === null || (!address && alert.openings?.length)) { await seen(); return 'kept'; }
+      const whole = await this.source(before, true), judge = letter => [...wrongCompany(letter, alert, address), ...letterFacts(whole.input).check(letter, STRICT)], notes = judge(before);
       if (!notes.length) { await seen([]); return 'kept'; }
       await this.model(whole.state.settings);
       const source = await this.source(before, false);
       const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
       const left = judge({ subject: this.subject(before, source.found, letter), body: letter.body });
-      if (left.length >= notes.length) { await seen(notes); return 'kept'; }
+      if (left.length >= notes.length || wrongCompany({ subject: '', body: letter.body }, alert, address).length) { await seen(notes); return 'kept'; }
       const stored = await this.replace(id, before, { ...letter, notes: left }, source, { keep: true });
       return stored === 'stored' ? 'again' : stored;
     } catch (error) {

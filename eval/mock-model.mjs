@@ -10,6 +10,8 @@ function lines(messages) {
   return input;
 }
 
+// The projects told as sentences of a letter, not copied from the resume as they stand.
+const told = projects => String(projects || '').split(/(?<=\.)\s+|\n+/).filter(Boolean).map((text, at) => /^[A-Z][a-z]+ed\b/.test(text) ? `${at ? 'In another project' : 'In one project'} I ${text[0].toLowerCase()}${text.slice(1)}` : text).join(' ');
 export class MockModel {
   constructor() { this.calls = 0; }
   async inspect() { return { running: true, models: [{ name: 'mock', eligible: true, fits: true, capabilities: ['completion'] }] }; }
@@ -45,7 +47,7 @@ export class MockModel {
       const body = [
         'Dear Hiring Team,',
         `I am writing to apply for the ${role} position at ${company}. I am a student with a strong interest in this work, and I have attached my resume for your review.`,
-        `My skills include ${candidate.verifiedSkills}. ${candidate.projectsAndExperience}`,
+        `My skills include ${candidate.verifiedSkills}. ${told(candidate.projectsAndExperience)}`,
         'These projects taught me to turn an unclear problem into a working system, to measure the result carefully and to explain my choices to others. I would welcome the chance to bring the same care to your team.',
         'I work in small steps: I write down what a task has to achieve, build the simplest version that does it, and compare the result with what was asked before I add anything. I keep notes on every decision, so that a colleague can follow the work and continue it without a long handover.',
         `Thank you for considering my application.\n\n${signature}`,

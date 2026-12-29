@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import { Automation } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { LETTER_VERSION, checkLetter, writeApplication } from '../src/application-writer.mjs';
+import { wrongCompany } from '../src/agent/letters.mjs';
+import { jobAddress } from '../src/agent/routing.mjs';
 import { AppError } from '../src/errors.mjs';
 import { SCOPES } from '../src/google.mjs';
-import { addLinks, borrowedClaims, entriesOf, kindsIn, knownAlready, misplaced, polish, readAI, repeatedRun, requirements, roleForOne, shows, standsWithout, studying, vocabulary, workFor } from '../src/letter-facts.mjs';
+import { addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, readAI, repeatedRun, requirements, roleForOne, shows, standsWithout, strangeNames, studying, vocabulary, workFor } from '../src/letter-facts.mjs';
 import { hash } from '../src/mail.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
@@ -161,6 +163,46 @@ test('a draft Google asks about, or one on a list you are asked to confirm, stay
   await command('done'); assert.deepEqual(run.engine.letters.due(), { id: 'd', kind: 'check' });
 });
 
+// ---------- One email, several jobs ----------
+const TWO = 'Contoso is hiring a Backend Intern. Python and Flask required. Send your resume to hr@contoso.example.\n\nFabrikam is hiring a Data Intern. Python and Flask required. Send your resume to jobs@fabrikam.example.';
+const OTHER = GOOD.replaceAll('Contoso', 'Fabrikam').replaceAll('Backend Intern', 'Data Intern'), fabrikam = { to: 'jobs@fabrikam.example', company: undefined, role: undefined, tailored: true, subject: `Application for Data Intern - ${NAME}` };
+// An email with two jobs. The model answers the first job it is shown, as the real one does.
+async function twoJobs(drafts) {
+  const run = desk({ text: TWO, drafts, write: (_count, request) => /Contoso/.test(JSON.stringify(request.messages)) ? GOOD : OTHER });
+  await run.store.update(state => { Object.assign(state.alerts[0], { company: '', role: '', recruiterEmail: '', skills: [], openings: [{ company: 'Contoso', role: 'Backend Intern', recruiterEmail: 'hr@contoso.example', skills: ['Python', 'Flask'] }, { company: 'Fabrikam', role: 'Data Intern', recruiterEmail: 'jobs@fabrikam.example', skills: ['Python', 'Flask'] }] }); });
+  for (const draft of drafts) if (!draft.unwritten) await run.engine.outbox.place(draft.id);
+  return run;
+}
+
+test('a letter from an early version is written again for its own job, not for the first one in the email', async () => {
+  const weak = `${OTHER.replace('My resume is attached.', 'I recently graduated. My resume is attached.')}\n\n${SIGN}`;
+  const run = await twoJobs([{ id: 'old', ...fabrikam, checkedTo: undefined, body: weak }, { id: 'new', ...fabrikam, checkedTo: 'jobs@fabrikam.example', body: weak }]); await run.beat();
+  for (const id of ['old', 'new']) { assert.match(run.draft(id).body, /^Dear Fabrikam Hiring Team,/, id); assert.doesNotMatch(`${run.draft(id).subject} ${run.draft(id).body}`, /Contoso|Backend|graduated/, id); assert.equal(run.draft(id).earlier.body, weak); assert.match((await run.inGmail(id)).body, /Fabrikam/); }
+  assert.ok(run.asked.length); for (const request of run.asked) assert.doesNotMatch(JSON.stringify(request.messages), /Contoso/, 'the model sees only the job the letter answers');
+  assert.deepEqual(await run.engine.recheckLetter({ ...run.draft('old'), body: `${OTHER}\n\n${SIGN}` }), [], 'a change of yours is checked for that job too'); assert.equal(run.box.sent.length, 0);
+});
+
+test('letters 0.11.4 wrote for another job in the same email go back to the one before, also on a list; yours stay', async () => {
+  const right = `${OTHER}\n\n${SIGN}`, wrong = `${GOOD}\n\n${SIGN}`, earlier = { subject: fabrikam.subject, body: right, notes: [], writer: 'local', signedWith: '', at: new Date(START).toISOString() };
+  const harmed = { ...fabrikam, checkedTo: undefined, subject: `Application for Backend Intern - ${NAME}`, body: wrong, letterVersion: 2, earlier };
+  const run = await twoJobs([{ id: 'a', ...harmed }, { id: 'listed', ...harmed }, { id: 'edited', ...harmed }, { id: 'chosen', ...harmed, yours: true }, { id: 'fine', ...harmed, checkedTo: 'jobs@fabrikam.example', body: right, subject: fabrikam.subject }]);
+  await run.store.update(state => { state.commands = [{ id: 'c', status: 'confirm', list: [{ id: 'listed' }], jobs: [] }]; });
+  const mine = wrong.replace('My resume is attached.', 'I would be glad to show it. My resume is attached.'); run.box.edit(run.draft('edited').gmail.id, { body: mine });
+  await run.beat();
+  for (const id of ['a', 'listed']) { assert.deepEqual([run.draft(id).body, run.draft(id).subject, run.draft(id).earlier], [right, fabrikam.subject, undefined], id); assert.match((await run.inGmail(id)).body, /^Dear Fabrikam/, id); assert.doesNotMatch((await run.inGmail(id)).body, /Contoso/, id); }
+  assert.equal(run.draft('a').letterVersion, LETTER_VERSION); assert.match(run.draft('edited').body, /glad to show it/); assert.equal(run.draft('chosen').body, wrong); assert.equal(run.draft('fine').earlier.body, right);
+  assert.match(JSON.stringify(run.store.read()), /2 waiting applications got the earlier letter back/); assert.deepEqual([run.asked.length, run.box.sent.length], [0, 0]);
+});
+
+test('where the job of a letter cannot be told, the letter stays; a missing one says why', async () => {
+  const weak = `${OTHER.replace('My resume is attached.', 'I recently graduated. My resume is attached.')}\n\n${SIGN}`, lost = { ...fabrikam, to: 'someone@else.example', checkedTo: undefined };
+  const run = await twoJobs([{ id: 'kept', ...lost, body: weak }, { id: 'missing', ...lost, body: STANDARD, tailored: false, unwritten: { tries: 0, why: '', next: new Date(START).toISOString() } }]); await run.beat();
+  assert.deepEqual([run.draft('kept').body, run.draft('kept').earlier, run.asked.length], [weak, undefined, 0]); assert.match(run.draft('missing').unwritten.why, /lists several jobs/); assert.equal(run.draft('missing').gmail, null);
+  const alert = run.store.read().alerts[0], told = draft => jobAddress(draft, alert);
+  assert.deepEqual([told({ to: 'jobs@fabrikam.example' }), told({ to: 'x@y.example' }), told({ to: 'x@y.example', checkedTo: 'hr@contoso.example' }), told({ to: '', checkedTo: '' }), jobAddress({ to: 'x@y.example' }, { openings: [] })], ['jobs@fabrikam.example', null, 'hr@contoso.example', '', '']);
+  assert.match(wrongCompany({ subject: '', body: GOOD }, alert, 'jobs@fabrikam.example').join(), /written to Contoso, but this job is at Fabrikam/); assert.deepEqual(wrongCompany({ subject: '', body: OTHER }, alert, 'jobs@fabrikam.example'), []); assert.deepEqual(wrongCompany({ subject: '', body: 'Dear Hiring Team,' }, alert, 'jobs@fabrikam.example'), []);
+});
+
 // ---------- What a letter says ----------
 test('what the job asks for is told apart from what the person shows', () => {
   const own = 'Python, FastAPI, Large Language Models, RAG, OpenCV, PostgreSQL. Built REST APIs with Node.js.';
@@ -172,6 +214,7 @@ test('what the job asks for is told apart from what the person shows', () => {
 
 test('a named tool shows the kind of tool, other forms of a word count, and claims in other words are found and taken out', async () => {
   assert.deepEqual(requirements(['Vector databases', 'Deep Learning', 'Prompt engineering', 'Databases', 'Data analysis', 'Statistics', 'DSA', 'Next.js'], 'PyTorch, FAISS, LangChain, PostgreSQL, Pandas'), { met: ['Vector databases', 'Deep Learning', 'Prompt engineering', 'Databases', 'Data analysis'], notMet: ['Statistics', 'Next.js'] });
+  assert.deepEqual(requirements(['Data visualization', 'Dashboard creation'], 'Python, Matplotlib'), { met: ['Data visualization'], notMet: ['Dashboard creation'] }, 'charts are no dashboards'); assert.deepEqual(requirements(['Dashboards'], 'Power BI').met, ['Dashboards']);
   assert.equal(shows(vocabulary('a statistical analysis of records'), 'Statistics'), true); assert.equal(shows(vocabulary('Pandas'), 'Data analysis'), false, 'only the person’s own material is read that way');
   const false1 = 'Tracker required statistical analysis of the records.', lacking = 'I have not yet worked with Tableau.', answers = [GOOD.replace('Tracker is a Flask app', `${false1} ${lacking} Tracker is a Flask app`)], asked = [];
   const input = { model: 'm', profile: { name: NAME, email: '', skills: 'Python, Flask', projects: 'Tracker: a Flask app', interests: '' }, resumeText: 'Python Flask Tracker', job: { subject: 'Backend Intern', from: 'hr@contoso.example', receivedAt: '2026-12-07', text: 'Contoso hires a Backend Intern: Python, Flask, statistics, Tableau.' }, alert: { company: 'Contoso', role: 'Backend Intern', skills: ['Python', 'Flask', 'Statistics', 'Tableau'] } };
@@ -240,6 +283,18 @@ test('claims about what was built, offers to learn what is known, and a letter w
   let count = 0; const weak = GOOD.replace(/Working on it taught[^\n]+/, 'I implemented blockchain.');
   const letter = await writeApplication({ model: 'm', profile: { name: NAME, email: '', skills: 'Python', projects: '', interests: '' }, resumeText: 'Python', job: { subject: 'Backend Intern', from: 'hr@contoso.example', receivedAt: '2026-12-07', text: 'Contoso hires a Backend Intern: Python, blockchain.' }, alert: { company: 'Contoso', role: 'Backend Intern', skills: ['Python'] }, provider: { generate: async () => ({ model: 'm', text: JSON.stringify({ subject: '', body: ++count < 3 ? weak : GOOD }) }) } });
   assert.equal(count, 3); assert.deepEqual(letter.notes, []); assert.match(letter.body, /Working on it taught/); assert.match(letter.firstNotes.join(' '), /blockchain/);
+});
+
+test('a garbled name and a copied bullet point are found, and the letter is written again', async () => {
+  const own = 'Built search with BM25 and FastAPI in LangChain.\nPython 3.12, 1st prize';
+  assert.deepEqual(strangeNames('I used BM25, FastAPI and LangChain. See https://github.com/Alex/BigTool and my GitHub. I won 1st prize.', own), []);
+  assert.deepEqual(strangeNames('I used dense plus BM2 T embeddings and FastApp.', own), ['BM2', 'FastApp', 'BM2 T']);
+  const bullet = 'Wrote the service that stores orders for a shop, with checks on what comes in and an answer for each error';
+  assert.match(copiedRun(`At Contoso I ${bullet.toLowerCase()}.`, RESUME), /^wrote the service that stores orders/); assert.equal(copiedRun('At Contoso I wrote a service for the orders of a shop, which checks each request and explains every error.', RESUME), '');
+  const links = 'GitHub https://github.com/alex/one/two/three/four LinkedIn https://www.linkedin.com/in/alex-example-1234567 Portfolio https://alex.example.com/'; assert.equal(copiedRun(links, links), '', 'links are the same everywhere');
+  let count = 0; const bad = GOOD.replace('Tracker is a Flask app', `At Contoso Labs I ${bullet.toLowerCase()}, and I tuned BM2 T search. Tracker is a Flask app`), asked = [];
+  const letter = await writeApplication({ model: 'm', profile: { name: NAME, email: '', skills: 'Python, Flask, BM25', projects: 'Tracker: a Flask app', interests: '' }, resumeText: RESUME, job: { subject: 'Backend Intern', from: 'hr@contoso.example', receivedAt: '2026-12-07', text: 'Contoso hires a Backend Intern: Python, Flask.' }, alert: { company: 'Contoso', role: 'Backend Intern', skills: ['Python', 'Flask'] }, provider: { generate: async request => { asked.push(request); return { model: 'm', text: JSON.stringify({ subject: '', body: ++count === 1 ? bad : GOOD }) }; } } });
+  assert.equal(count, 2); assert.match(asked[1].messages.at(-1).content, /spelling of these names[^\n]*BM2[\s\S]*word for word/); assert.deepEqual(letter.notes, []); assert.doesNotMatch(letter.body, /BM2/);
 });
 
 test('links on lines of their own become one sentence of the closing, and a last slash makes no other link', () => {

@@ -47,7 +47,8 @@ const KIND_OF = [
   [['full-stack development'], /(?=[\s\S]*\b(?:react|angular|vue|next\.?js|front-?end)\b)(?=[\s\S]*\b(?:fastapi|flask|django|express|node\.?js|back-?end|spring boot)\b)/i],
   [['data analysis', 'data manipulation'], /\bpandas\b/i],
   [['data cleaning', 'data preprocessing'], /\b(?:data|text)[- ](?:clean|pre-?process)\w*/i],
-  [['data visualization', 'dashboards', 'BI tools'], /\b(?:power ?bi|tableau|matplotlib|seaborn|plotly|looker)\b/i],
+  [['dashboards', 'BI tools'], /\b(?:power ?bi|tableau|looker|grafana|streamlit)\b/i],
+  [['data visualization'], /\b(?:power ?bi|tableau|matplotlib|seaborn|plotly|looker)\b/i],
   [['cloud platforms', 'cloud computing'], /\b(?:aws|azure|gcp|google cloud)\b/i],
   [['containers', 'containerization', 'DevOps'], /\b(?:docker|kubernetes)\b/i],
   [['version control', 'Git'], /\bgit(?:hub|lab)?\b/i],
@@ -178,6 +179,26 @@ export function repeatedRun(text) {
     if (seen.has(key) && at - seen.get(key) >= RUN) return words.slice(at, at + RUN).join(' ');
     if (!seen.has(key)) seen.set(key, at);
   }
+  return '';
+}
+// Names such as BM25 or PostgreSQL that a letter spells unlike the resume and the job do: a model sometimes garbles one, or
+// makes one up.
+const EVERYDAY = /^(?:github|linkedin|leetcode|phd|btech|mtech|\d+(?:st|nd|rd|th|x|k|m|h|am|pm))$/i;
+export function strangeNames(text, sources) {
+  const plain = String(text || '').replace(/https?:\/\/\S+|\S+@\S+|\b[\w-]+(?:\.[\w-]+)+(?:\/\S*)?/g, ' '), parts = String(sources || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  // "GPT-4" and "Fast API" are also "GPT4" and "FastAPI"; "LLMs" are more than one "LLM".
+  const have = new Set(parts); parts.forEach((part, at) => { if (at) have.add(parts[at - 1] + part); });
+  const known = name => have.has(name) || have.has(name.replace(/s$/, ''));
+  const names = plain.match(/\b(?:[A-Za-z]+\d\w*|\d+[A-Za-z]\w*|[A-Z][a-z]+[A-Z]\w*)\b/g) || [];
+  return [...new Set(names)].filter(name => !EVERYDAY.test(name) && !known(name.toLowerCase())).concat([...plain.matchAll(/\b([A-Za-z]{2,}\d+) ([A-Z])\b(?!\.)/g)].map(match => match[0]).filter(name => !known(name.toLowerCase().replace(' ', ''))));
+}
+// The longest run of words a letter takes over from the resume as they stand there, when it is long enough to be a copied
+// bullet point.
+const COPIED = 16;
+export function copiedRun(text, resume) {
+  const words = value => String(value || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], own = words(resume), seen = new Set(), said = words(String(text || '').replace(/https?:\/\/\S+|\S+@\S+/g, ' '));
+  for (let at = 0; at + COPIED <= own.length; at++) seen.add(own.slice(at, at + COPIED).join(' '));
+  for (let at = 0; at + COPIED <= said.length; at++) if (seen.has(said.slice(at, at + COPIED).join(' '))) return said.slice(at, at + COPIED).join(' ');
   return '';
 }
 export const SLOGAN_NAME = /\b(?:at|with|join|joining|to|Dear)\s+(?:we(?:['’]?\s?re| are)|now|urgently)\s+hiring\b/i;

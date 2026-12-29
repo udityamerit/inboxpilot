@@ -50,3 +50,13 @@ export function yoursToAnswer(message, accounts, recipients = []) {
     || text.split('\n').find(line => /\b(?:send|share|mail|submit|forward)\b[^\n]{0,80}\b(?:resumes?|cvs?|applications?)\b/i.test(line) && (line.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).some(email => own.some(domain => email.toLowerCase().endsWith('@' + domain) || email.toLowerCase().endsWith('.' + domain))));
   return asked ? 'Your placement office asks for a reply. InboxPilot never sends from your university account, so answer it yourself from your university mail.' : '';
 }
+
+// Which job of its email an application answers, by the address that job names: '' for an email read as one job, null when
+// the email lists several and none of them is this one. Applications from early versions did not keep that address
+// (`checkedTo`); theirs is the recipient.
+export function jobAddress(draft, alert) {
+  const openings = alert?.openings || [], written = draft.checkedTo ?? draft.to ?? '';
+  if (!openings.length) return draft.checkedTo || '';
+  if (openings.some(item => (item.recruiterEmail || '') === written)) return written;
+  return draft.checkedTo === '' ? '' : null;
+}
