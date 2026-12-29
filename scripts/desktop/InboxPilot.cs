@@ -258,6 +258,9 @@ namespace InboxPilotDesktop
         public string Url { get; private set; }
         public string Token { get; private set; }
         public bool Owned { get; private set; }
+        // An update on its way: "downloading" or "installing", or "none". Closing InboxPilot stops a download.
+        public string Update { get; private set; }
+        public string UpdateVersion { get; private set; }
         public event Action<string> Ready = delegate { };
         public event Action<string> Failed = delegate { };
         public event Action Stopped = delegate { };
@@ -265,7 +268,7 @@ namespace InboxPilotDesktop
         // about (its id, or empty), and whether that application can still be cancelled.
         public event Action<string, string, string, bool> Notice = delegate { };
 
-        public Service(Control ui) { this.ui = ui; }
+        public Service(Control ui) { this.ui = ui; Update = "none"; UpdateVersion = ""; }
 
         public void Start()
         {
@@ -274,6 +277,7 @@ namespace InboxPilotDesktop
             Url = null;
             Token = null;
             Owned = false;
+            Update = "none";
             problem = null;
             if (!File.Exists(Paths.Server))
             {
@@ -342,6 +346,16 @@ namespace InboxPilotDesktop
                 if (words.Length > 0) { Log.Write(words); Post(() => { if (source == process) problem = words; }); }
                 return;
             }
+            if (line.StartsWith("update:", StringComparison.Ordinal))
+            {
+                var parts = line.Substring(7).Split(':');
+                if (parts.Length == 2 && (parts[0] == "downloading" || parts[0] == "installing" || parts[0] == "none"))
+                {
+                    var version = Decode(parts[1]);
+                    Post(() => { if (source == process) { Update = parts[0]; UpdateVersion = version; } });
+                }
+                return;
+            }
             // Notices are shown, never logged.
             if (line.StartsWith("notice:", StringComparison.Ordinal))
             {
@@ -381,6 +395,7 @@ namespace InboxPilotDesktop
             try { code = source.ExitCode; } catch { }
             Log.Write("The local service exited with code " + code);
             if (stopping || source != process) return;
+            Update = "none";
             if (!ready) { Failed(problem); return; }
             if (Owned) Stopped();
         }
@@ -462,6 +477,8 @@ namespace InboxPilotDesktop
         string appUrl, appToken, sessionScriptId;
         public bool CloseToTray;
         public bool Quitting;
+        // Asked before the window is closed for good by the person who uses it. Never asked when Windows shuts down.
+        public Func<bool> MayClose = () => true;
         public event Action Hidden = delegate { };
         public event Action OpenInBrowserInstead = delegate { };
 
@@ -714,6 +731,12 @@ namespace InboxPilotDesktop
                 Hidden();
                 return;
             }
+            // Only for the person's own choice: Windows shutting down, setup and Task Manager are never held up.
+            if (!Quitting && e.CloseReason == CloseReason.UserClosing && !MayClose())
+            {
+                e.Cancel = true;
+                return;
+            }
             base.OnFormClosing(e);
         }
 
@@ -778,7 +801,7 @@ namespace InboxPilotDesktop
         readonly MainWindow window;
         readonly Service service;
         readonly NotifyIcon tray;
-        bool quitting, trayTipShown, windowClosed, trayForNotice;
+        bool quitting, trayTipShown, windowClosed, trayForNotice, asking;
         string noticeApplication = "";
         int restarts;
         DateTime lastRestart = DateTime.MinValue;
@@ -789,6 +812,7 @@ namespace InboxPilotDesktop
             // The window's handle carries messages from the service and from other copies of the app to this thread.
             var handle = window.Handle;
             window.FormClosed += delegate { windowClosed = true; Quit(); };
+            window.MayClose = MayClose;
             window.Hidden += OnHidden;
             window.OpenInBrowserInstead += OnOpenInBrowserInstead;
 
@@ -796,7 +820,7 @@ namespace InboxPilotDesktop
             var open = new ToolStripMenuItem("Open InboxPilot", null, delegate { Show(); }) { Font = new Font(menu.Font, FontStyle.Bold) };
             menu.Items.Add(open);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("Quit InboxPilot", null, delegate { Quit(); }));
+            menu.Items.Add(new ToolStripMenuItem("Quit InboxPilot", null, delegate { if (MayClose()) Quit(); }));
             tray = new NotifyIcon { Icon = Resources.AppIcon(SystemInformation.SmallIconSize.Width), Text = "InboxPilot", ContextMenuStrip = menu, Visible = background };
             tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) Show(); };
 
@@ -947,6 +971,31 @@ namespace InboxPilotDesktop
             lastRestart = DateTime.Now;
             window.Status("InboxPilot is starting again…");
             service.Start();
+        }
+
+        // Closing InboxPilot stops the download of an update, so it says so first. True when InboxPilot may close.
+        bool MayClose()
+        {
+            if (quitting || service.Update == "none") return true;
+            // The question is open already.
+            if (asking) return false;
+            asking = true;
+            try
+            {
+                if (window.Visible) window.ShowOnTop();
+                var owner = window.Visible ? window : null;
+                bool stay;
+                if (service.Update == "installing")
+                    stay = MessageWindow.Ask(owner, "The update is being installed",
+                        "You do not need to close InboxPilot. It closes by itself in a moment and opens again with version " + service.UpdateVersion + ".",
+                        "Keep it open", "Close anyway", closingIsYes: true);
+                else
+                    stay = MessageWindow.Ask(owner, "The update is still downloading",
+                        "Version " + service.UpdateVersion + " is not installed yet. Keep InboxPilot open until it is done, or close it now and continue the next time you open it.",
+                        "Keep it open", "Close anyway", closingIsYes: true);
+                return !stay || quitting;
+            }
+            finally { asking = false; }
         }
 
         public void Quit()

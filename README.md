@@ -118,6 +118,8 @@ InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-
 
 Choose **Update now**: InboxPilot downloads the new installer, checks its checksum and InboxPilot's release signature, installs it and opens again. Your profile, resumes, accounts and **Start with Windows** setting are kept. Tick **Install updates automatically** (under **Check for updates**) to have InboxPilot do this by itself: it downloads each update in the background, shows a two-minute notice with **Install now** and **Not now**, and waits while a scan is running. If an update cannot be installed, InboxPilot keeps the previous version, opens again and says so.
 
+You have the new version only after InboxPilot has opened again; until then the banner says which version you have. If you close InboxPilot while an update is downloading, it asks first. Close it anyway and the banner says **The update was not finished** the next time, and **Continue** downloads only the missing part.
+
 An update that does not work goes back by itself: the version before stays on your PC until the new one has started, has read your data and has its page open with every part working. If that does not happen within a few minutes, the version before returns with your data as it was, says so, and waits for the next version.
 
 Versions before 0.3.2 cannot update themselves: download the installer once and open it. Updating from a portable ZIP copy works the same way; afterwards, use the Start menu shortcut and delete the old ZIP folder. A copy run from source (`npm start`) shows a download link instead.
@@ -362,7 +364,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/db/`, `src/store.mjs` | The encrypted SQLite database, its key vault and the job queue; the starting settings and Windows' data protection. |
 | `src/activity.mjs` | Writes the activity list. |
 | `src/security/` | The session secret, the allow list for connections, the lock, the audit log, log masking and the check of release signatures. |
-| `src/updates.mjs`, `src/download.mjs`, `src/start-check.mjs` | Finds, downloads, checks and installs updates, and tells setup whether the new version works. `scripts/installer/try-update.ps1` tries this on GitHub with updates that are broken on purpose. |
+| `src/updates.mjs`, `src/download.mjs`, `src/start-check.mjs` | Finds, downloads, checks and installs updates, and tells setup whether the new version works. `scripts/installer/try-update.ps1` tries this on GitHub with updates that are broken on purpose, and `scripts/desktop/try-close.ps1` closes the app while an update is on its way. |
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
 | `src/instance.mjs` | Finds the service already running for a data folder (`service.json`), so a second start reuses it. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |

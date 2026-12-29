@@ -79,3 +79,24 @@ jobs:
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath output\package
           $package = Get-ChildItem output\package -Directory | Select-Object -First 1
           .\scripts\installer\try-update.ps1 -PackageDirectory $package.FullName -Only ($env:UPDATES -split ',')
+
+  # Closes the app just built while an update is on its way, and while Windows shuts down (scripts/desktop/try-close.ps1).
+  closing:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: InboxPilot-windows-x64
+          path: output/app
+      - name: Closing during an update asks first, and never holds up Windows
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem output\app -Filter '*-windows-x64.zip'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath output\package
+          $package = Get-ChildItem output\package -Directory | Select-Object -First 1
+          .\scripts\desktop\try-close.ps1 -PackageDirectory $package.FullName

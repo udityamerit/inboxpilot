@@ -28,7 +28,7 @@ import { Metrics } from './metrics.mjs';
 import { join } from 'node:path';
 import { CloudProvider, ModelRouter } from './cloud.mjs';
 import { MAX_SECONDS, SAMPLE_RATE, VoiceService } from './voice.mjs';
-import { UpdateChecker, VERSION } from './updates.mjs';
+import { UpdateChecker, VERSION, updateLine } from './updates.mjs';
 import { dataIdFor, findRunning, runningSession, requestLink, writeServiceFile, removeServiceFile } from './instance.mjs';
 import { Session } from './security/session.mjs';
 import { installEgressGate } from './security/egress.mjs';
@@ -430,7 +430,7 @@ async function main() {
     destroy: async () => { await eraseFiles(folders); health.clear(); return openVault(dataDirectory); },
   });
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
-  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
+  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy(), ...(desktop ? { onUnderway: (underway, version) => process.stdout.write(updateLine(underway, version)) } : {}) });
   await lock.start();
   server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, erase, health, trial });
   try { await listen(server, port); }
@@ -464,6 +464,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     trial.closing();
+    updates.stop();
     server.closeAllConnections();
     server.close();
     lock.close().catch(error => console.error(`Could not close your data cleanly: ${error.code || error.message}`));

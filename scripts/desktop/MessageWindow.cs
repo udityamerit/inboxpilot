@@ -11,7 +11,7 @@ namespace InboxPilotShared
     {
         static readonly Color Ink = Color.FromArgb(0x17, 0x3F, 0x50), Body = Color.FromArgb(0x3D, 0x58, 0x66), Danger = Color.FromArgb(0xA0, 0x3A, 0x2C), Line = Color.FromArgb(0xBF, 0xCF, 0xD7);
 
-        MessageWindow(string heading, string text, string yes, string no, bool danger, float scale)
+        MessageWindow(string heading, string text, string yes, string no, bool danger, bool closingIsYes, float scale)
         {
             Func<int, int> px = value => (int)Math.Round(value * scale);
             Text = "InboxPilot";
@@ -44,8 +44,8 @@ namespace InboxPilotShared
                 return button;
             };
             var accept = add(yes, true, DialogResult.OK);
-            var cancel = no == null ? accept : add(no, false, DialogResult.Cancel);
-            CancelButton = cancel;
+            var cancel = no == null ? accept : add(no, false, DialogResult.No);
+            CancelButton = closingIsYes ? accept : cancel;
             // Enter never deletes anything by accident.
             var first = danger ? cancel : accept;
             AcceptButton = first;
@@ -53,18 +53,21 @@ namespace InboxPilotShared
             ClientSize = new Size(width, y + height + px(24));
         }
 
-        static bool Open(IWin32Window owner, string heading, string text, string yes, string no, bool danger)
+        // `closingIsYes`: Esc and the window's own X answer yes, for a question whose yes changes nothing. Windows closing the
+        // question at its end does the same.
+        static bool Open(IWin32Window owner, string heading, string text, string yes, string no, bool danger, bool closingIsYes = false)
         {
             float scale;
             using (var graphics = Graphics.FromHwnd(owner == null ? IntPtr.Zero : owner.Handle)) scale = Math.Max(1f, graphics.DpiX / 96f);
-            using (var window = new MessageWindow(heading, text, yes, no, danger, scale))
+            using (var window = new MessageWindow(heading, text, yes, no, danger, closingIsYes, scale))
             {
                 window.StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
-                return (owner == null ? window.ShowDialog() : window.ShowDialog(owner)) == DialogResult.OK;
+                var answer = owner == null ? window.ShowDialog() : window.ShowDialog(owner);
+                return closingIsYes ? answer != DialogResult.No : answer == DialogResult.OK;
             }
         }
 
         public static void Tell(IWin32Window owner, string heading, string text) { Open(owner, heading, text, "OK", null, false); }
-        public static bool Ask(IWin32Window owner, string heading, string text, string yes, string no, bool danger = false) { return Open(owner, heading, text, yes, no, danger); }
+        public static bool Ask(IWin32Window owner, string heading, string text, string yes, string no, bool danger = false, bool closingIsYes = false) { return Open(owner, heading, text, yes, no, danger, closingIsYes); }
     }
 }

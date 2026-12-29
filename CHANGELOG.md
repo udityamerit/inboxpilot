@@ -4,6 +4,19 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- **InboxPilot says so when you close it during an update.** Closing the window or choosing Quit stopped the download without a word, and it was easy to believe that the new version was installed. Now a short question comes first: keep InboxPilot open until the update is done, or close it anyway and continue the next time. Shutting down Windows is never held up.
+- **An update that was cut off is not forgotten.** When InboxPilot opens again, the update bar says "The update was not finished". **Continue** downloads only the part that is missing.
+
+### Changed
+
+- The update bar always says which version you have now, and that you have the new one only after InboxPilot has opened again.
+
+### Fixed
+
+- An update whose download ended in the moment InboxPilot was being closed could still install itself and open InboxPilot again. It now waits for the next time.
+
 ## [0.11.1] - 2026-12-29
 
 ### Fixed

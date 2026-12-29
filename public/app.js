@@ -434,32 +434,42 @@ function renderUpdate(update) {
   }
   const bar = $('update-bar');
   const active = ['downloading', 'installing'].includes(update?.phase) || !!update?.installAt || !!update?.installRequested;
-  if (!update?.available || (!active && !update.installError && localStorage.getItem('inboxpilot-update-later') === update.latest)) { bar.hidden = true; return; }
-  const installer = inApp && update.kind === 'installer', size = update.size ? ` (${megabytes(update.size)} MB)` : '';
+  // A download that was cut off, for example because InboxPilot was closed, is known before the first look for updates.
+  const unfinished = !active && !!update?.unfinished, version = unfinished ? update.unfinished : update?.latest;
+  // Later on an update puts off that one. It does not hide that its download was cut off afterwards.
+  const putOff = unfinished ? `${version} unfinished` : version;
+  if ((!update?.available && !unfinished) || (!active && !update.installError && localStorage.getItem('inboxpilot-update-later') === putOff)) { bar.hidden = true; return; }
+  const installer = inApp && (update.kind === 'installer' || unfinished), size = update.size ? ` (${megabytes(update.size)} MB)` : '';
   const kept = 'Your profile, resumes, accounts and settings are kept.';
-  let title = `InboxPilot ${update.latest} is available`, copy, button = 'Update now', later = 'Later', progress = null;
+  // Which version is open now, and when the new one is really there.
+  const now = `You still have version ${update.current}.`, then = `Only then do you have version ${version}.`;
+  let title = `InboxPilot ${version} is available`, copy, button = 'Update now', later = 'Later', progress = null;
   if (!installer) {
     copy = update.kind === 'installer'
       ? `You have version ${update.current}. Download the installer${size} and open it. It closes InboxPilot, installs the new version and keeps your profile, resumes, accounts and Start with Windows setting. If Windows says it protected your PC, choose More info, then Run anyway.`
       : `You have version ${update.current}. Download the new ZIP${size}, close InboxPilot, extract the ZIP to a new folder and open InboxPilot.exe there (Start InboxPilot.cmd in versions before 0.3.0). Your profile, resumes and accounts stay on this computer. If Start with Windows is on, turn it off here first and on again in the new version.`;
     button = '';
   } else if (update.phase === 'installing') {
-    title = `Installing InboxPilot ${update.latest}`; copy = `InboxPilot closes and opens again in a moment. ${kept}`; button = ''; later = '';
+    title = `Installing InboxPilot ${update.latest}`; copy = `${now} InboxPilot closes and opens again in a moment. ${then} ${kept}`; button = ''; later = '';
   } else if (update.phase === 'downloading') {
     progress = update.size ? Math.min(100, Math.round(update.received / update.size * 100)) : 0;
     title = `Downloading InboxPilot ${update.latest}`;
-    copy = `${progress}% of ${megabytes(update.size)} MB. ${update.installRequested || update.auto ? 'When it finishes, InboxPilot checks it and installs it by itself.' : 'You can keep working meanwhile.'}`;
+    copy = `${progress}% of ${megabytes(update.size)} MB. ${now} ${update.installRequested || update.auto ? `Keep InboxPilot open: when the download is done, it checks it, installs it and opens again. ${then}` : 'Keep InboxPilot open until the download is done. You can keep working meanwhile.'}`;
     button = '';
   } else if (update.installAt) {
     title = `InboxPilot ${update.latest} installs in ${countdown(update.installAt)}`;
-    copy = `It is downloaded and checked. InboxPilot closes, installs it and opens again. ${kept} Choose Not now to install it after InboxPilot next starts.`;
+    copy = `${now} The new version is downloaded and checked. InboxPilot closes, installs it and opens again. ${then} ${kept} Choose Not now to install it after InboxPilot next starts.`;
     button = 'Install now'; later = 'Not now';
   } else if (update.phase === 'ready') {
     title = `InboxPilot ${update.latest} is ready to install`;
-    copy = `It is downloaded and checked. Choose Install now: InboxPilot closes, installs it and opens again. ${kept}${update.auto && update.postponed ? ' It also installs after InboxPilot next starts.' : ''}`;
+    copy = `${now} The new version is downloaded and checked. Choose Install now: InboxPilot closes, installs it and opens again. ${then} ${kept}${update.auto && update.postponed ? ' It also installs after InboxPilot next starts.' : ''}`;
     button = 'Install now';
+  } else if (unfinished) {
+    const here = update.size && update.received ? ` ${megabytes(update.received)} of ${megabytes(update.size)} MB are here already.` : '';
+    title = 'The update was not finished'; button = 'Continue';
+    copy = `${now} Version ${version} is not installed yet.${here} ${update.auto && !update.postponed && !update.checkedAt ? 'InboxPilot goes on with it by itself in a moment. ' : ''}Choose Continue: InboxPilot downloads the rest, checks it, installs it and opens again. ${then} ${kept}`;
   } else {
-    copy = `You have version ${update.current}. Choose Update now: InboxPilot downloads version ${update.latest}${size}, checks it, installs it and opens again. ${kept}`;
+    copy = `${now} Choose Update now: InboxPilot downloads version ${version}${size}, checks it, installs it and opens again. ${then} ${kept}`;
   }
   $('update-title').textContent = title; $('update-copy').textContent = copy;
   $('update-progress').hidden = progress === null; if (progress !== null) $('update-progress').value = progress;
@@ -467,10 +477,10 @@ function renderUpdate(update) {
   $('update-install').hidden = !button; $('update-install').textContent = button; $('update-install').disabled = false;
   $('update-later').hidden = !later; $('update-later').textContent = later;
   // The download link stays as a fallback when an in-app update fails.
-  $('update-download').hidden = installer && !update.installError;
+  $('update-download').hidden = (installer && !update.installError) || !update.downloadUrl;
   $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl;
   $('update-auto-row').hidden = !installer || update.auto || update.phase === 'installing';
-  bar.dataset.version = update.latest; bar.hidden = false;
+  bar.dataset.version = putOff; bar.hidden = false;
 }
 // Asks often while something is happening, otherwise every 30 seconds. Telling the service whether this page is visible
 // lets an automatic update reopen InboxPilot in the notification area when nobody is looking at the window.
@@ -504,7 +514,7 @@ $('check-updates').onclick = async function () {
   this.disabled = true;
   try {
     const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update);
-    const how = update.canInstall && update.kind === 'installer' ? (update.auto ? 'It downloads and installs by itself.' : 'Choose Update now above.') : 'Use Download update above.';
+    const how = update.canInstall && update.kind === 'installer' ? (update.auto ? 'It downloads and installs by itself.' : update.unfinished ? 'Choose Continue above.' : 'Choose Update now above.') : 'Use Download update above.';
     notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. ${how}` : `You have the latest version (${update.current}).`), !!update.error);
     loadUpdate();
   }
