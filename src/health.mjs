@@ -139,6 +139,10 @@ export class HealthLog {
     const file = plain(input?.file, /^[a-z][a-z-]{1,30}\.js$/), line = Number.isInteger(input?.line) && input.line > 0 && input.line < 1e6 ? input.line : 0;
     this.problem('window', plain(input?.view, /^(?:automation|applications|ask|profile|ats|accounts|workspace|setup|health)$/, 'page'), Object.assign(new Error(), { name: KINDS.has(input?.kind) ? input.kind : 'Error', code: 'PAGE_ERROR', stack: '' }), { place: file && line ? `public/${file}:${line}` : '' });
   }
+  // Whether that version had this problem here: a request that failed, or a mistake of this kind in this file of the page.
+  had(version, { action = '', file = '', kind = '' }) {
+    return this.data.problems.some(item => item.version === version && (action ? item.action === action : item.code === 'PAGE_ERROR' && item.kind === kind && !!file && !!item.places[0]?.startsWith(`public/${file}:`)));
+  }
   time(kind, ms) {
     if (!Object.hasOwn(TIMES, kind) || !(ms >= 0)) return;
     this.data.times[kind] = [...(this.data.times[kind] || []), number(ms)].slice(-MAX_TIMES); this.soon();

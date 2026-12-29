@@ -2,6 +2,8 @@ param(
     # The package folder the build made (output\app\InboxPilot-<version>-windows-x64).
     [Parameter(Mandatory=$true)][string]$PackageDirectory,
     [string]$WorkDirectory = (Join-Path ([IO.Path]::GetTempPath()) 'inboxpilot-try-update'),
+    # Only these updates, by version. Without it, all of them run one after another. The workflow runs them side by side.
+    [string[]]$Only = @(),
     # Setup closes every open copy of InboxPilot and works on the real install and data folders, so this runs only on a
     # computer made for tests.
     [switch]$OnThisComputer
@@ -97,9 +99,13 @@ $builds = [ordered]@{
         if ($new -eq $text) { throw 'The data change was not made.' }
         [IO.File]::WriteAllText($file, $new); Add-Content -LiteralPath (Join-Path $folder 'public\ats-ui.js') -Value "`nthrow new Error('broken on purpose');" } }
 }
-"Making $($builds.Count + 1) setups..."
-foreach ($name in $builds.Keys) { $builds[$name].Setup = New-Setup $builds[$name].Version $builds[$name].Change }
-$good = New-Setup '99.1.0' $null
+$newest = '99.1.0'
+$unknown = @($Only | Where-Object { $_ -ne $newest -and $_ -notin @($builds.Values | ForEach-Object { $_.Version }) })
+if ($unknown.Count) { throw "There is no update $($unknown -join ', ')." }
+$chosen = @($builds.Keys | Where-Object { -not $Only.Count -or $builds[$_].Version -in $Only }); $withNewest = -not $Only.Count -or $newest -in $Only
+"Making $($chosen.Count + [int]$withNewest) setups..."
+foreach ($name in $chosen) { $builds[$name].Setup = New-Setup $builds[$name].Version $builds[$name].Change }
+if ($withNewest) { $good = New-Setup $newest $null }
 
 $old = Join-Path $WorkDirectory 'published'; New-Item -ItemType Directory -Path $old | Out-Null
 gh release download -R udityamerit/inboxpilot-releases -p '*-x64-setup.exe' -D $old; if ($LASTEXITCODE -ne 0) { throw 'The published setup could not be downloaded.' }
@@ -108,11 +114,11 @@ Assert-Same (Invoke-Setup $published @('/S')) 0 'installing the published versio
 $before = Get-Installed; "Published version: $before"
 $script:data = Get-Data 'seed'; "Data: $script:data"
 Start-Process -FilePath (Join-Path $installed 'InboxPilot.exe'); Wait-App $before
-foreach ($name in $builds.Keys) {
+foreach ($name in $chosen) {
     Invoke-Update $name $builds[$name].Setup 1 $before
     $note = [IO.File]::ReadAllText((Join-Path $updates 'returned.json')) | ConvertFrom-Json
     Assert-Same $note.version $builds[$name].Version "$name, note for the version before"
 }
-Invoke-Update 'the version just built' $good 0 '99.1.0'
+if ($withNewest) { Invoke-Update 'the version just built' $good 0 $newest }
 Stop-App
 'All updates did what they should.'

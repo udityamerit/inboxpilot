@@ -15,9 +15,14 @@ const KEPT = { accounts: 'Gmail accounts', attachments: 'resumes' };
 // Requests that only read. Each one works through a part of the app: state, resumes, applications, skills.
 const READS = ['/api/automation/state', '/api/ats/jobs', '/api/profile/fit-rules', '/api/profile/resume/progress', '/api/ask/list', '/api/commands/state'];
 
+// Mistakes in the page's own code. Any other error there, such as a connection that broke, says nothing about the version.
+const MISTAKES = new Set(['TypeError', 'ReferenceError', 'RangeError', 'SyntaxError']);
+
 export class StartCheck {
-  constructor({ folder = UPDATE_FOLDER, version = VERSION, pageWait = 120_000, noPage = 20_000, onFailure = () => {} } = {}) {
-    Object.assign(this, { folder, version, pageWait, noPage, onFailure, on: false, works: false, page: false, answer: null, restore: '', writing: Promise.resolve() });
+  // `seen` says whether the version before had the same problem on this PC (HealthLog.had). Such a problem is no reason to
+  // go back: it would be there again, and the person would never get the version that solves it.
+  constructor({ folder = UPDATE_FOLDER, version = VERSION, pageWait = 120_000, noPage = 20_000, onFailure = () => {}, seen = () => false } = {}) {
+    Object.assign(this, { folder, version, pageWait, noPage, onFailure, seen, from: '', on: false, works: false, page: false, answer: null, restore: '', writing: Promise.resolve() });
   }
 
   async begin() {
@@ -36,7 +41,9 @@ export class StartCheck {
   // The data is about to be opened. When this version stores it in another way, the version before could not read it any
   // more, so setup is told which copy belongs to that version.
   async opening(updated) {
-    if (!this.on || !updated?.folder) return;
+    if (!this.on) return;
+    this.from = updated?.from || '';
+    if (!updated?.folder) return;
     this.copy = join(updated.folder, DB_FILE);
     let schema = MIGRATIONS.length;
     try { const db = new DatabaseSync(this.copy, { readOnly: true }); try { schema = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version || 0; } finally { db.close(); } } catch { return; }
@@ -48,7 +55,7 @@ export class StartCheck {
     if (!this.on || this.answer) return;
     try {
       await checkPage(pageFolder);
-      if (data) await checkData(data.automation, this.copy);
+      if (data) await checkData(data.automation, this.copy, action => this.before({ action }));
       this.works = true;
     } catch (error) { return this.fail(error.message || error.code || 'a part of the app', error); }
     if (this.page) return this.pass();
@@ -59,7 +66,8 @@ export class StartCheck {
   handedOut() { if (!this.on || this.served) return; this.served = true; if (this.timer && !this.window) { clearTimeout(this.timer); this.timer = setTimeout(() => this.fail('the window did not open'), this.pageWait); this.timer.unref?.(); } }
   // The page has loaded and shows your data, or asks for the passphrase.
   ready() { this.page = true; if (this.on && this.works) return this.pass(); }
-  problem(file) { if (this.on && !this.page && !this.answer) return this.fail(`the page (${file || 'unknown part'})`); }
+  problem(file, kind) { if (this.on && !this.page && !this.answer && MISTAKES.has(kind) && !this.before({ file, kind })) return this.fail(`the page (${file || 'unknown part'})`); }
+  before(problem) { return !!this.from && this.seen(this.from, problem); }
   // You quit InboxPilot before the window had answered: its parts work, so this version stays.
   closing() { if (this.on && this.works && !this.answer) return this.pass(); return this.writing; }
 
@@ -77,12 +85,12 @@ export async function checkPage(folder) {
 }
 
 const count = (db, name) => db.prepare('SELECT COUNT(*) AS n FROM records WHERE collection = ?').get(name).n;
-export async function checkData(automation, copy = '') {
+export async function checkData(automation, copy = '', before = () => false) {
   if (copy) {
     const before = new DatabaseSync(copy, { readOnly: true });
     try { for (const [name, words] of Object.entries(KEPT)) if (count(automation.store.db, name) < count(before, name)) throw new Error(`missing ${words}`); } finally { before.close(); }
   }
   for (const path of READS) {
-    try { JSON.stringify(await automationApi(path, {}, automation)); } catch (error) { throw Object.assign(new Error(`a request (${path})`), { code: error.code, cause: error }); }
+    try { JSON.stringify(await automationApi(path, {}, automation)); } catch (error) { if (!before(path)) throw Object.assign(new Error(`a request (${path})`), { code: error.code, cause: error }); }
   }
 }

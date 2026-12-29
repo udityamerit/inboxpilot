@@ -56,6 +56,11 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: 25
+    # Every kind of update on its own clean Windows, side by side. The good one follows a broken one, as it would on a PC.
+    strategy:
+      fail-fast: false
+      matrix:
+        updates: ['99.0.1,99.1.0', '99.0.2', '99.0.3', '99.0.4']
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,8 +73,9 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATES: ${{ matrix.updates }}
         run: |
           $zip = Get-ChildItem output\app -Filter '*-windows-x64.zip'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath output\package
           $package = Get-ChildItem output\package -Directory | Select-Object -First 1
-          .\scripts\installer\try-update.ps1 -PackageDirectory $package.FullName
+          .\scripts\installer\try-update.ps1 -PackageDirectory $package.FullName -Only ($env:UPDATES -split ',')

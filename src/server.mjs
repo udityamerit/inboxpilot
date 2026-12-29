@@ -126,7 +126,7 @@ async function healthApi(path, req, health, metrics, automation, trial) {
   if (req.method === 'GET' && path === '/api/health/live') return metrics.read(model);
   if (req.method !== 'POST') return null;
   const input = await readJson(req, 2000);
-  if (path === '/api/health/page') { health.page(input); trial?.problem(/^[a-z][a-z-]{1,30}\.js$/.test(input.file) ? input.file : ''); return { noted: true }; }
+  if (path === '/api/health/page') { health.page(input); trial?.problem(/^[a-z][a-z-]{1,30}\.js$/.test(input.file) ? input.file : '', input.kind); return { noted: true }; }
   // The page has loaded and shows what it should: the answer setup waits for after an update (start-check.mjs).
   if (path === '/api/health/ready') { trial?.ready(); return { noted: true }; }
   if (path === '/api/health/report') return { name: `InboxPilot-health-${new Date().toLocaleDateString('sv')}.zip`, data: health.zip(await facts()).toString('base64') };
@@ -359,7 +359,7 @@ async function main() {
   await finishErase(folders);
   // Before a new version opens your data, it makes a checked copy of it.
   let updated = await backupBeforeUpdate({ directory: dataDirectory, version: VERSION });
-  const trial = new StartCheck({ onFailure: error => health.problem('updates', 'check after an update', error) });
+  const trial = new StartCheck({ onFailure: error => health.problem('updates', 'check after an update', error), seen: (version, problem) => health.had(version, problem) });
   if (await trial.begin()) await trial.opening(updated);
   if (updated?.error) health.problem('data', 'copy before an update', updated.error);
   const vault = await openVault(dataDirectory);
