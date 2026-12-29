@@ -68,10 +68,14 @@ function googleRulesPart(account) {
   return out;
 }
 const openSteps = new Set();
+// Fewer days than before: what is older goes at once, so that is said first.
+const askFewerDays = async days => !(days >= 7 && days < (automationState?.settings.keepDays || 30)) || askUser({
+  title: `Keep only the last ${days} days?`, text: `InboxPilot then removes the summaries, applications and answers it made more than ${days} days ago. Your mail stays in Gmail.`, yes: 'Keep only these', no: 'Change nothing',
+});
 // Said before Google's sign-in opens, every time an account is connected for the first time.
 const askBeforeConnecting = () => askUser({
   title: 'Before you connect Gmail',
-  text: `InboxPilot reads the emails in this account to sort and summarise them, find dates and prepare applications for you.\n\n${onlineService() ? `The model you chose runs online, so the text of those emails goes to ${onlineService()}. Choose a model on this PC to keep them here.` : 'Your model runs on this PC, so the text of your emails stays here. It leaves this PC only if you choose an online model.'}\n\nWhat InboxPilot makes from your mail is kept locked on this PC for ${automationState?.settings.keepDays || 30} days at most, and is never sold, used for advertising or used to train a model. You can disconnect the account or delete everything at any time.`,
+  text: `InboxPilot reads the emails in this account to sort and summarise them, find dates and prepare applications for you.\n\n${onlineService() ? `The model you chose runs online, so the text of those emails goes to ${onlineService()}. Choose a model on this PC to keep them here.` : 'Your model runs on this PC, so the text of your emails stays here. It leaves this PC only if you choose an online model.'}\n\nWhat InboxPilot makes from your mail is kept locked on this PC, from 1 February 2027 for ${automationState?.settings.keepDays || 30} days at most. It is never sold, used for advertising or used to train a model. You can disconnect the account or delete everything at any time.`,
   yes: 'Continue to Google', no: 'Not now',
 });
 

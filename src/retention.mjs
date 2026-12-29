@@ -3,10 +3,14 @@ import { join } from 'node:path';
 import { note } from './activity.mjs';
 import { backupFolder, pruneCopies, updateCopies } from './db/backup.mjs';
 import { openStore } from './db/open.mjs';
+import { RULES_FROM } from './mail/switch.mjs';
 
 // How long InboxPilot keeps what it made from your mail: 30 days at most, or fewer if you choose (Settings, "Keep what
 // was read from mail for"). Google's rules for AI tools set that limit, and nothing at all may stay once an account is
 // disconnected. Your mail itself stays in Gmail: only InboxPilot's own copies and notes go.
+//
+// The limit begins with those rules, on 1 February 2027. Before that day nothing goes because of its age, so an update never
+// removes anything, unless you chose fewer days yourself.
 //
 // What you gave InboxPilot yourself is not made from mail and stays until you delete it: your profile, resumes and
 // knowledge base, your settings and routines, your keys, and your sign-ins to Google.
@@ -16,9 +20,11 @@ const DAY = 86400000;
 const ABOUT_THE_APP = new Set(['settings', 'security', 'sending', 'profile', 'resume', 'update', 'cloud', 'voice', 'account', 'account-error', 'data']);
 
 export const keepDays = settings => Math.min(KEEP_MAX, Math.max(KEEP_MIN, Number(settings?.keepDays) || KEEP_MAX));
-export const keptSince = (settings, now) => now - keepDays(settings) * DAY;
+// The limit in force on a day, in days: Infinity while there is none.
+export const limitDays = (settings, now) => now >= RULES_FROM || keepDays(settings) < KEEP_MAX ? keepDays(settings) : Infinity;
+export const keptSince = (settings, now) => now - limitDays(settings, now) * DAY;
 // The clock starts when InboxPilot wrote something down. Without a time it cannot be shown to be young enough, so it goes.
-const younger = (since, ...times) => { const at = +new Date(times.find(Boolean) ?? NaN); return at > since; };
+const younger = (since, ...times) => { if (since === -Infinity) return true; const at = +new Date(times.find(Boolean) ?? NaN); return at > since; };
 const timeOf = entry => typeof entry === 'string' ? entry : entry?.at;
 
 // Your writing style: the example letters, and a signature learned from them that you never changed. The letters you
@@ -106,6 +112,7 @@ export async function tidy(store, now = Date.now()) {
 // back to. One that cannot be cleaned goes as a whole when nothing of an account may stay.
 export async function tidyCopies({ directory, vault, settings, account = null, now = Date.now(), protector }) {
   await pruneCopies(directory, { now });
+  if (!account && limitDays(settings, now) === Infinity) return;
   for (const name of await updateCopies(directory)) {
     const folder = join(backupFolder(directory), name);
     let copy = null;

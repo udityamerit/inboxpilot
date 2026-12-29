@@ -24,7 +24,8 @@ test('a setting is changed by saying it, stays in the chat, and can be changed b
 });
 test('how long InboxPilot keeps what it read is a setting too, 30 days at most', async () => {
   const run = await start();
-  for (const [said, days] of [['keep my mail data for 14 days', 14], ['delete what you read from my emails after 10 days', 10], ['set the retention to 3 weeks', 21]]) { await run.say(said); assert.equal(run.settings().keepDays, days, said); }
+  for (const [said, days] of [['keep my mail data for 14 days', 14], ['delete what you read from my emails after 10 days', 10]]) { await run.say(said); assert.notEqual(run.settings().keepDays, days, 'fewer days remove something, so that waits for a yes'); assert.match(run.last().list[0].why, /removes the summaries, applications and answers/); await run.say('yes, change it'); assert.equal(run.settings().keepDays, days, said); }
+  await run.say('set the retention to 3 weeks'); assert.equal(run.settings().keepDays, 21, 'more days need none');
   await run.say('keep my mail for 90 days'); assert.equal(run.settings().keepDays, 21, 'never longer than Google allows');
   await run.say('delete my emails'); assert.match(JSON.stringify(await run.say('delete my data')), /choose Delete my data under Model & setup/); assert.equal(run.settings().keepDays, 21); assert.ok(run.store.read().alerts.length >= 0);
   assert.equal(run.mailbox.box.sent.length, 0);

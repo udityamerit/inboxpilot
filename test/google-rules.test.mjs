@@ -13,9 +13,9 @@ import { openStore, openVault } from '../src/db/open.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { GmailMcp } from '../src/mail/gmail-mcp.mjs';
 import { RequestMeter } from '../src/mail/meter.mjs';
-import { MailSwitch } from '../src/mail/switch.mjs';
+import { MailSwitch, RULES_FROM } from '../src/mail/switch.mjs';
 import { hash } from '../src/mail.mjs';
-import { expire, forgetAccount, keepDays, pruneLog, tidy, tidyCopies } from '../src/retention.mjs';
+import { expire, forgetAccount, keepDays, pruneLog, tidy, tidyCopies, limitDays } from '../src/retention.mjs';
 import { erase, finishErase, oldBackups } from '../src/security/erase.mjs';
 import { DataLock } from '../src/security/lock.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
@@ -171,6 +171,19 @@ test('the clean-up runs by itself, says what went in numbers, and learns your wr
   const count = state.audit.length; await run.engine.tidy(); assert.equal(run.store.read().audit.length, count, 'at most once an hour');
 });
 
+test('before 1 February 2027 an update removes nothing, and you hear of the limit before it begins', async () => {
+  const early = RULES_FROM - 30 * DAY, state = kept(), before = structuredClone(state); state.settings.keepDays = 30; before.settings.keepDays = 30;
+  assert.deepEqual([expire(state, early), state], [{ emails: 0, applications: 0 }, before]);
+  assert.deepEqual([limitDays(state.settings, RULES_FROM - 1), limitDays(state.settings, RULES_FROM), limitDays({ keepDays: 14 }, early)], [Infinity, 30, 14]);
+  const run = world({ messages: [] }), told = []; run.engine.notify = async title => told.push(title);
+  await run.store.update(data => { data.alerts = [{ id: 'old', accountId: 'p', createdAt: new Date(early - 60 * DAY).toISOString() }, { id: 'timeless', accountId: 'p' }]; data.style = { examples: [{ id: 'l1' }], signature: '', learnedAt: new Date(early - 80 * DAY).toISOString(), excluded: [], accountEmail: 'alex@gmail.com' }; });
+  run.clock.now = early; await run.engine.tidy({ now: true });
+  assert.deepEqual([ids(run.store.read().alerts), ids(run.store.read().style.examples), told], [['old', 'timeless'], ['l1'], []]);
+  run.clock.now = RULES_FROM - 13 * DAY; await run.engine.tidy({ now: true }); await run.engine.tidy({ now: true });
+  assert.deepEqual([ids(run.store.read().alerts), told], [['old', 'timeless'], ['Older entries go on 1 February']], 'said once');
+  run.clock.now = RULES_FROM + 1; await run.engine.tidy({ now: true }); assert.deepEqual(run.store.read().alerts, []);
+});
+
 // ---------- Disconnecting ----------
 test('disconnecting an account removes everything made from its mail, and nothing of the other account', () => {
   const state = kept(); forgetAccount(state, state.accounts[0]);
@@ -203,10 +216,10 @@ test('the audit log follows the limit and still shows a change made by something
 });
 
 test('the copies made before an update follow the same limits, and stay copies you can go back to', async t => {
-  const directory = await folder(t), vault = await openVault(directory, plain), store = await openStore({ directory, vault, protector: plain.protector }), now = Date.now();
+  const directory = await folder(t), vault = await openVault(directory, plain), store = await openStore({ directory, vault, protector: plain.protector }), now = START;
   await store.update(state => { Object.assign(state, kept()); state.alerts = [{ id: 'old', accountId: 'p', createdAt: new Date(now - 29.5 * DAY).toISOString() }, { id: 'mine', accountId: 'p', createdAt: new Date(now - DAY).toISOString() }, { id: 'uni', accountId: 'u', createdAt: new Date(now - DAY).toISOString() }]; });
   const { settings, accounts: [personal] } = store.read(); store.close();
-  assert.equal((await backupBeforeUpdate({ directory, version: '0.10.0' })).error, undefined);
+  assert.equal((await backupBeforeUpdate({ directory, version: '0.10.0', now: () => now })).error, undefined);
   const [name] = await updateCopies(directory), look = async () => { const copy = await openStore({ directory: join(directory, 'backup', name), vault, protector: plain.protector }), state = copy.read(); copy.close(); return state; };
   await tidyCopies({ directory, vault, settings, now, protector: plain.protector });
   let state = await look(); assert.deepEqual([ids(state.alerts), ids(state.accounts), state.profile.name, state.attachments.length], [['mine', 'uni'], ['p', 'u'], 'Alex Example', 1], 'with a day to spare');

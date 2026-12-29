@@ -22,17 +22,17 @@ Then open **Accounts & schedules** in InboxPilot and choose **Check again** on t
 - **Gmail through Google's own service for AI tools.** Google lets AI tools reach Gmail only this way from 1 February 2027. Each account changes over once the two settings above are in place.
 - **Google's question before an email goes out.** Google can ask for your OK. InboxPilot shows the question and the answers as Google wrote them, and never answers for you. Choose one of the **Always allow** answers and Google does not ask again for 90 days, so Automatic works without a click. InboxPilot still sends only what you approve or what your own rules allow.
 - **Delete my data**, under **Model & setup → Data protection**. It signs InboxPilot out of every Gmail account at Google, destroys the key that opens your data and deletes the data.
-- **Keep what was read from mail for 7 to 30 days**, under **Accounts & schedules**, or by saying it in Ask.
+- **Keep what was read from mail for 7 to 30 days**, under **Accounts & schedules**, or by saying it in Ask. Fewer than 30 days count at once, after your yes.
 - **What happens with your mail, said before you connect.** InboxPilot tells you before Google's sign-in opens.
 
 ### Changed
 
-- **What InboxPilot makes from your mail is removed after 30 days**, as Google's rules ask: summaries, applications, answers in Ask, and your learned writing style, which it learns again from your newer letters. The first start of this version removes what is older. Your mail, and everything you sent, stays in Gmail. Your profile, resumes and settings stay.
 - **Disconnecting an account removes everything made from its mail**, also from the copies made before an update.
-- The first lookback covers 30 days at most.
+- The first scan of a newly connected account looks back 30 days at most.
 
 ### From 1 February 2027
 
+- **What InboxPilot makes from your mail is removed after 30 days**, as Google's rules ask: summaries, applications, answers in Ask, and your learned writing style, which it learns again from your newer letters. **This update removes nothing**, and InboxPilot tells you in the two weeks before the limit begins. Your mail, and everything you sent, stays in Gmail. Your profile, resumes and settings stay.
 - InboxPilot can no longer open files attached to an email, because Google's service does not hand them over. It names the file and asks you to open it in Gmail.
 - Live looks for new mail every few minutes, so that Google's daily allowance lasts the whole day.
 - A draft you discard stays in Gmail until you delete it there.

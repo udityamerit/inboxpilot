@@ -16,7 +16,7 @@ import { GmailRest } from './mail/gmail-rest.mjs';
 import { GmailMcp } from './mail/gmail-mcp.mjs';
 import { MailSwitch } from './mail/switch.mjs';
 import { RequestMeter } from './mail/meter.mjs';
-import { keepDays, tidyCopies } from './retention.mjs';
+import { limitDays, tidyCopies } from './retention.mjs';
 import { erase as eraseFiles, finishErase, oldBackups } from './security/erase.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
@@ -385,7 +385,7 @@ async function main() {
         // The copies of your data, from before 0.4 and before each update, follow the same limit as everything read from mail.
         let copiesAt = 0;
         automation.onTidy = async () => {
-          const { settings } = store.read(), gone = await oldBackups(dataDirectory, { days: keepDays(settings) }).catch(() => 0);
+          const { settings } = store.read(), days = limitDays(settings, Date.now()), gone = days === Infinity ? 0 : await oldBackups(dataDirectory, { days }).catch(() => 0);
           if (gone) await store.record('data', 'InboxPilot removed the copy of your data it had made when it moved to its new storage.');
           if (Date.now() - copiesAt > 20 * 3600000) { copiesAt = Date.now(); await tidyCopies({ directory: dataDirectory, vault: lock.vault, settings }); }
         };

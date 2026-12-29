@@ -15,6 +15,7 @@ import { SEND_GAP, blockers, decide, named, sentToday } from './policy.mjs';
 import { canDraft, canSend, isPersonal, sendingAccount } from './routing.mjs';
 import { draftInboxes } from './scope.mjs';
 import { FORM_DAYS } from '../mail/gmail-mcp.mjs';
+import { limitDays } from '../retention.mjs';
 
 const OPEN = new Set(['review', 'outbox']);
 const MINUTE = 60000, HOUR = 60 * MINUTE;
@@ -23,7 +24,7 @@ const LATE = 5 * MINUTE;             // later than this, the app was closed or a
 const STALE = 24 * HOUR;             // older than this, an application is yours to look at again
 const BOUNCES = 2;                   // this many automatic applications sent back within a week, and sending stops
 const UNUSUAL = 10;                  // more sends without your own yes than this in one hour are not normal
-export const DECLINED_DAYS = 30;         // like everything read from mail (retention.mjs)
+export const DECLINED_DAYS = 90;         // or fewer, once the limit for everything read from mail is shorter (retention.mjs)
 const DAY = 24 * HOUR, ALLOWED_DAYS = 90; // Google forgets an “Always allow” after this long
 const PAUSE_REASONS = {
   AUTH_REVOKED: 'Google ended InboxPilot’s access to your personal Gmail. Connect it again, then resume.',
@@ -150,7 +151,7 @@ export class Outbox {
   // A job you turned down is not written to again by itself for 90 days.
   remove(state, draft) {
     state.drafts = state.drafts.filter(item => item.id !== draft.id);
-    const cutoff = this.now() - DECLINED_DAYS * 24 * HOUR;
+    const cutoff = this.now() - Math.min(DECLINED_DAYS, limitDays(state.settings, this.now())) * DAY;
     state.declined = Object.fromEntries(Object.entries(state.declined || {}).filter(([, at]) => +new Date(at) >= cutoff));
     if (draft.jobKey) state.declined[draft.jobKey] = this.stamp();
   }

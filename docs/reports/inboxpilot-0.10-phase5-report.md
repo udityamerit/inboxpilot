@@ -10,7 +10,7 @@ The plan called this phase 0.9. That number went to the version with settings by
 | --- | --- |
 | Gmail through Google's own service for AI tools | Built. Tested against an imitation of Google's service, not yet with real mail: your Google app needs two settings first (section 8) |
 | Sending without a click for each email | Possible under Google's rules. You choose **Always allow** once in Google's question, and Google remembers it for 90 days |
-| What is made from your mail is kept for 30 days at most | Built. You can choose 7 to 30 days |
+| What is made from your mail is kept for 30 days at most | Built. It begins on 1 February 2027. You can choose fewer days earlier |
 | Removal when an account is disconnected | Built, also in the copies made before an update |
 | **Delete my data** | Built, under **Model & setup → Data protection** |
 | New privacy texts | In the app, the README, the security page and the website |
@@ -19,7 +19,7 @@ The plan called this phase 0.9. That number went to the version with settings by
 
 | | Result |
 | --- | --- |
-| Unit tests | **463 of 463** pass |
+| Unit tests | **464 of 464** pass |
 | Commands read right | **1,334 of 1,334** |
 | Applications sent that were not asked for | **0** |
 | Requests to the old Gmail service in after-February mode | **0** |
@@ -33,7 +33,7 @@ Google's pages were read again on 29 December 2026, because the plan dates from 
 | Rule | What InboxPilot does |
 | --- | --- |
 | An AI tool reaches Gmail only through a Google service made for AI tools | Uses Google's Gmail MCP server, and nothing else for Gmail from 1 February 2027 |
-| Data made from mail is kept for 30 days at most | Looks once an hour and removes what is due |
+| Data made from mail is kept for 30 days at most | From 1 February 2027, looks once an hour and removes what is due |
 | Nothing is kept after an account is disconnected | Removes everything made from that account's mail at once |
 | Real mail is not used to train or test models | Tests use invented mail only |
 | The user hears what happens with their mail before they connect | A window says so before Google's sign-in opens |
@@ -86,7 +86,7 @@ flowchart LR
 
 ## 5. What is kept, and for how long
 
-| Kept for 30 days at most | Kept until you delete it |
+| Kept for 30 days at most from 1 February 2027 | Kept until you delete it |
 | --- | --- |
 | Summaries and matches of emails | Your profile and resumes |
 | Applications and their letters, sent ones too | Settings, keys and permissions |
@@ -96,7 +96,8 @@ flowchart LR
 
 - **Your mail and everything you sent stay in Gmail.** Only InboxPilot's own notes about them go.
 - **Your writing style** is learned again from your newer letters a few days before its limit.
-- **The first start of 0.10 removes what is already older than 30 days.**
+- **The update to 0.10 removes nothing.** You asked for updates that never remove information, and Google's limit begins on 1 February 2027. InboxPilot tells you once in the two weeks before, if something will go.
+- **Fewer days, if you want them.** Choose 7 to 29 days and that counts at once, after your yes.
 - **A copy made before an update** follows the same limits.
 
 **Delete my data** works in this order:
@@ -112,6 +113,7 @@ flowchart LR
 | --- | --- | --- |
 | Attached files are not opened | Google's service has no tool for them | The file is named, with a note to open it in Gmail. An email with an attached selection list is always shown to you |
 | Invitations in a calendar file are not read | They are attached files | The date is read from the text of the email, where it is given |
+| Older entries go | Google's 30-day limit | Emails and applications older than 30 days are no longer shown. They stay in Gmail |
 | A discarded draft stays in Gmail | Deleting needs permission to delete your mail, which InboxPilot does not ask for | The app says so |
 | New mail arrives a few minutes later | The daily allowance | Live looks every few minutes |
 
@@ -121,12 +123,12 @@ The first one matters most for placement mail, where lists often come as a file.
 
 | Check | Result |
 | --- | --- |
-| Unit tests | 463 of 463. New: 16 tests of the new way to Gmail, 15 of the limits, disconnecting and Delete my data, and one of the setting by chat |
+| Unit tests | 464 of 464. New: 16 tests of the new way to Gmail, 16 of the limits, disconnecting and Delete my data, and one of the setting by chat |
 | Command set | 1,334 of 1,334 read right, 0 sends that were not asked for |
 | Scan evaluation with a stand-in model | Same results as 0.9.1. One measure, "Fit reasons that name your own work", is at 89.5% against a target of 90%, as it was in 0.9.1 |
 | After-February mode in the app, with invented mail | A job was read, its letter became a draft, Google's question appeared, and the answer sent it. Discarding, the two steps on the account card and the notices were checked too |
 | The real service on an empty folder | Passphrase, a wrong passphrase refused, Delete my data in under a second, and a new start |
-| Updating a copy of existing data | A copy was made first. Accounts, resumes and profile were kept |
+| Updating a copy of existing data | A copy was made first. Nothing was removed |
 | Google's server, live | It answers and lists its 30 tools. A search is refused until your Google app has the settings |
 
 **Not tested yet:**

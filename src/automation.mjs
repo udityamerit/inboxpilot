@@ -17,8 +17,8 @@ import { chooseResume, identityMatches, readDocument, refreshResumeText } from '
 import { SCOPES } from './google.mjs';
 import { queueRevoke } from './background.mjs';
 import { listText, note, settingsChanges } from './activity.mjs';
-import { KEEP_MAX, KEEP_MIN, keepDays, tidy } from './retention.mjs';
-import { SETUP } from './mail/switch.mjs';
+import { KEEP_MAX, KEEP_MIN, expire, limitDays, tidy } from './retention.mjs';
+import { RULES_FROM, SETUP } from './mail/switch.mjs';
 import { isCloudModel, parseCloudModel } from './cloud.mjs';
 import { jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
 import { ProfileService } from './profile/service.mjs';
@@ -42,7 +42,7 @@ const str = { type:'string' }, arr = { type:'array',items:str };
 const LIVE_EVERY = 90000;
 // What was read from mail is looked over this often for what is past your limit (retention.mjs). Your writing style is
 // learned again a few days before its limit, while the account it came from is connected.
-const TIDY_EVERY = 3600000, STYLE_AHEAD = 3, STYLE_RETRY = 12 * 3600000;
+const TIDY_EVERY = 3600000, STYLE_AHEAD = 3, STYLE_RETRY = 12 * 3600000, TELL_AHEAD = 14 * 86400000;
 // The order emails are read in, by why code chose them: replies to your applications first.
 const READ_ORDER = { bounce: 0, reply: 0, call: 1, 'placement-round': 2, notice: 3 };
 // Errors that concern one account; the other accounts' scans go on.
@@ -553,12 +553,20 @@ export class Automation {
     if(!now&&this.now()-(this.tidied??-Infinity)<TIDY_EVERY)return;
     this.tidied=this.now();
     await this.freshStyle();
+    await this.foretell();
     await tidy(this.store,this.now());
     await this.onTidy?.();
   }
+  // Google's limit begins on a set day. You hear of it in the two weeks before, once, if anything will go then.
+  async foretell() {
+    const now=this.now();if(now<RULES_FROM-TELL_AHEAD||now>=RULES_FROM||this.store.peek(state=>!!state.settings.toldLimit))return;
+    const {emails,applications}=expire(this.store.read(),RULES_FROM);if(!emails&&!applications)return;
+    await this.store.update(state=>{state.settings.toldLimit=true;note(state,'data','From 1 February 2027 Google allows AI tools to keep what they made from your mail for 30 days. InboxPilot removes its older summaries and applications on that day. Your mail and what you sent stay in Gmail.',new Date(now).toISOString());});
+    await this.tell('Older entries go on 1 February','Google then allows AI tools to keep what they made from your mail for 30 days. InboxPilot removes its older summaries and applications. Your mail stays in Gmail.');
+  }
   async freshStyle() {
     const {style,settings,accounts}=this.store.read(),account=accounts.find(item=>item.email===style?.accountEmail),age=this.now()-+new Date(style?.learnedAt||0);
-    if(!style?.examples?.length||!account||account.enabled===false||this.mail.spent?.(account.id)||age<(keepDays(settings)-STYLE_AHEAD)*86400000||this.now()-(this.styled??-Infinity)<STYLE_RETRY)return;
+    if(!style?.examples?.length||!account||account.enabled===false||this.mail.spent?.(account.id)||age<(limitDays(settings,this.now()+STYLE_AHEAD*86400000)-STYLE_AHEAD)*86400000||this.now()-(this.styled??-Infinity)<STYLE_RETRY)return;
     this.styled=this.now();
     await this.learnStyle(account.id).catch(()=>{});
   }
@@ -730,7 +738,7 @@ export class Automation {
     else {
       // The history mark is taken before the search, so mail that arrives while the scan runs is found by the next check.
       historyId=account.scanCursor?.historyId||await this.historyMark(accountId);
-      const days=keepDays(state.settings),since=account.lastScan?Math.max(+new Date(account.lastScan)-2*86400000,this.now()-days*86400000):this.now()-Math.min(state.settings.lookbackDays,days)*86400000;
+      const days=Math.min(90,limitDays(state.settings,this.now())),since=account.lastScan?Math.max(+new Date(account.lastScan)-2*86400000,this.now()-days*86400000):this.now()-Math.min(state.settings.lookbackDays,days)*86400000;
       query=account.scanCursor?.query||`${state.settings.query} after:${Math.floor(since/1000)} before:${Math.floor(startedAt/1000)+1}`;
       page=await this.mail.listMessages(accountId,query,account.scanCursor?.pageToken||'');
     }
