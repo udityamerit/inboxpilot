@@ -177,6 +177,9 @@ const pageProblem = (error, file = '', line = 0) => {
   const own = /\/([a-z][a-z-]*\.js):(\d+):\d+/.exec(String(error?.stack || '')), view = document.querySelector('main > section:not([hidden])')?.id.replace('-view', '') || '';
   if (token && (own || file)) fetch('/api/health/page', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Token': token }, body: JSON.stringify({ file: own?.[1] || file, line: Number(own?.[2] || line), kind: error?.name || 'Error', view }) }).catch(() => {});
 };
+// Said once, when the page shows your data or asks for your passphrase: after an update, setup waits for it (start-check.mjs).
+let saidReady = false;
+const pageReady = () => { if (saidReady) return; saidReady = true; api('/api/health/ready', {}).catch(() => {}); };
 window.addEventListener('error', event => pageProblem(event.error, String(event.filename || '').split('/').pop(), event.lineno));
 window.addEventListener('unhandledrejection', event => pageProblem(event.reason));
 // Network activity: each connection the service made (the address only), from its egress gate.
@@ -608,7 +611,7 @@ async function init() {
     await api('/api/update'); // Confirms the session before anything else loads.
     loadUpdate();
     lockState = await api('/api/lock');
-    if (lockState.locked) { $('status-label').textContent = 'Locked'; showLockScreen(lockState); return; }
+    if (lockState.locked) { $('status-label').textContent = 'Locked'; showLockScreen(lockState); pageReady(); return; }
     document.dispatchEvent(new Event('session-ready'));
     await refresh(true);
   }

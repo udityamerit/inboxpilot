@@ -16,6 +16,8 @@
 //                 /UPDATE  silent update started by the app itself: keeps the desktop shortcut only if there is one,
 //                          and with /LAUNCH opens InboxPilot again even when the update fails (the previous version stays)
 //                 /BACKGROUND  with /LAUNCH, open InboxPilot in the notification area instead of a window
+// After an update that opens InboxPilot, setup keeps the previous version until the new one has answered that it works
+// (Trial, and src\start-check.mjs in the app). Without that answer the previous version comes back and is opened (exit code 1).
 //   uninstaller   /S  silent (personal data is kept)
 // Exit codes: 0 done, 1 failed, 2 closed before finishing, 3 another setup is already running.
 // Steps and errors are written to %TEMP%\InboxPilot-setup.log.
@@ -472,13 +474,14 @@ namespace InboxPilotSetup
     // The entry in Settings > Apps > Installed apps.
     static class Registration
     {
-        public static void Write(string folder, long sizeKb)
+        public static void Write(string folder, string version)
         {
+            long sizeKb = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length) / 1024;
             using (var key = Registry.CurrentUser.CreateSubKey(App.UninstallKey))
             {
                 var uninstaller = Path.Combine(folder, App.UninstallerName);
                 key.SetValue("DisplayName", App.Name);
-                key.SetValue("DisplayVersion", App.Version);
+                key.SetValue("DisplayVersion", version);
                 key.SetValue("Publisher", App.Name);
                 key.SetValue("DisplayIcon", File.Exists(Path.Combine(folder, App.DesktopName)) ? Path.Combine(folder, App.DesktopName) + ",0" : Path.Combine(folder, App.IconName));
                 key.SetValue("InstallLocation", folder);
@@ -510,6 +513,8 @@ namespace InboxPilotSetup
         public bool DesktopShortcut = true;
         public Action<int, string> Progress = delegate { };
         public readonly List<string> Notes = new List<string>();
+        // Where the version before is kept after an update, or null after a first install. Delete it once it is not needed.
+        public string Previous;
 
         public void Run()
         {
@@ -523,8 +528,11 @@ namespace InboxPilotSetup
 
             Progress(2, "Closing InboxPilot...");
             RunningCopies.Stop(null);
+            // A version kept by a setup that was ended before it could remove it, for example by a shutdown.
+            foreach (var left in Directory.GetDirectories(parent, Path.GetFileName(folder) + ".old-*"))
+                if (App.IsInstalledCopy(left) && !App.TryDelete(left)) Log.Write("Could not remove the earlier version at " + left);
 
-            var suffix = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var suffix = NewSuffix();
             var staging = folder + ".installing-" + suffix;
             try
             {
@@ -534,7 +542,7 @@ namespace InboxPilotSetup
                     source.CopyTo(target);
                 File.WriteAllText(Path.Combine(staging, App.MarkerName), "InboxPilot " + App.Version + " installed by setup on " + DateTime.Now.ToString("yyyy-MM-dd") + Environment.NewLine);
                 Progress(88, "Replacing the previous version...");
-                Swap(staging, folder, suffix);
+                Previous = Swap(staging, folder, suffix);
             }
             finally
             {
@@ -544,8 +552,7 @@ namespace InboxPilotSetup
             Progress(92, "Creating shortcuts...");
             Shortcuts.Create(Shortcuts.StartMenu, folder);
             if (DesktopShortcut) Shortcuts.Create(Shortcuts.Desktop, folder);
-            long bytes = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
-            Registration.Write(folder, bytes / 1024);
+            Registration.Write(folder, App.Version);
             try { Links.Register(folder); }
             catch (Exception error) { Log.Write("Could not register inboxpilot:// links: " + error.Message); }
             try
@@ -591,7 +598,10 @@ namespace InboxPilotSetup
                 throw new UserError("This setup file is incomplete. Download InboxPilot again.");
         }
 
-        static void Swap(string staging, string folder, string suffix)
+        public static string NewSuffix() { return Guid.NewGuid().ToString("N").Substring(0, 8); }
+
+        // Puts staging in the folder's place. Returns where the version before is now, or null when there was none.
+        public static string Swap(string staging, string folder, string suffix)
         {
             string previous = null;
             if (Directory.Exists(folder))
@@ -612,7 +622,7 @@ namespace InboxPilotSetup
                         // A program started in the folder keeps the folder itself in use while every file in it can still be
                         // replaced: for example Ollama and its model runners when InboxPilot 0.3.3 or older started them.
                         // Then the folder stays and its contents are swapped.
-                        if (attempt >= 4 && SwapContents(staging, folder, aside)) return;
+                        if (attempt >= 4 && SwapContents(staging, folder, aside)) return aside;
                         if (attempt >= 12) throw new UserError("Windows is still using files in " + folder + ". Close InboxPilot and any window open in that folder, then try again.");
                         Thread.Sleep(500);
                     }
@@ -624,7 +634,7 @@ namespace InboxPilotSetup
                 if (previous != null) { try { Directory.Move(previous, folder); } catch { } }
                 throw;
             }
-            if (previous != null && !App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+            return previous;
         }
 
         // Moves the folder's entries to previous, then the new version's entries into the folder. When an entry cannot be
@@ -655,7 +665,7 @@ namespace InboxPilotSetup
                 throw;
             }
             Log.Write("The folder " + folder + " was in use by another program, so its contents were replaced");
-            if (!App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+            try { if (Directory.Exists(staging) && App.IsEmptyOrMissing(staging)) Directory.Delete(staging); } catch { }
             return true;
         }
 
@@ -664,6 +674,112 @@ namespace InboxPilotSetup
             if (Directory.Exists(source)) Directory.Move(source, target);
             else File.Move(source, target);
             if (moved != null) moved.Add(new KeyValuePair<string, string>(source, target));
+        }
+    }
+
+    // After an update the version before stays on the PC until the new one has shown that it works. The app's service looks at
+    // its parts and waits for its window, then writes its answer (src\start-check.mjs). Without a good answer the version
+    // before comes back by itself, with the data it knows.
+    static class Trial
+    {
+        const int Longest = 240, WithoutService = 45;
+        static string InUpdates(string name) { return Path.Combine(App.WindowDataFolder, "updates", name); }
+        static string Question { get { return InUpdates("start-check.json"); } }
+        static string Answer { get { return InUpdates("start-result.json"); } }
+
+        // Written before the new version opens, so that it knows it is asked.
+        public static void Ask(bool window)
+        {
+            Directory.CreateDirectory(InUpdates(""));
+            File.Delete(Answer);
+            File.WriteAllText(Question, "{\"version\":\"" + App.Version + "\",\"window\":" + (window ? "true" : "false") + "}");
+        }
+
+        // Waits for the answer, then removes the version that is not needed any more. False: the version before is back.
+        public static bool Finish(string folder, string previous, bool background)
+        {
+            string restore;
+            if (Passed(folder, out restore))
+            {
+                Clear();
+                if (!App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+                return true;
+            }
+            try { Return(folder, previous, restore); }
+            catch (Exception error) { Log.Write("Could not bring the previous version back from " + previous + ": " + error); }
+            Clear();
+            try { App.Launch(folder, background); } catch (Exception error) { Log.Write("Could not open InboxPilot: " + error.Message); }
+            return false;
+        }
+
+        static void Clear()
+        {
+            foreach (var file in new[] { Question, Answer }) { try { File.Delete(file); } catch { } }
+        }
+
+        static bool Passed(string folder, out string restore)
+        {
+            restore = "";
+            var clock = Stopwatch.StartNew();
+            double seen = 0;
+            while (clock.Elapsed.TotalSeconds < Longest)
+            {
+                Thread.Sleep(2000);
+                string answer = "";
+                try { if (File.Exists(Answer)) answer = File.ReadAllText(Answer); } catch (IOException) { continue; }
+                var copy = Regex.Match(answer, "\"restore\"\\s*:\\s*\"(update-[\\w.]+-to-[\\w.]+-\\d{8}-\\d{6})\"");
+                if (copy.Success) restore = copy.Groups[1].Value;
+                var ok = Regex.Match(answer, "\"ok\"\\s*:\\s*(true|false)");
+                if (ok.Success)
+                {
+                    var reason = Regex.Match(answer, "\"reason\"\\s*:\\s*\"([^\"]*)\"");
+                    Log.Write(ok.Groups[1].Value == "true" ? "InboxPilot " + App.Version + " works" : "InboxPilot " + App.Version + " found a problem: " + reason.Groups[1].Value);
+                    return ok.Groups[1].Value == "true";
+                }
+                // Its service does not run: it ended right after it started, or never started.
+                if (RunningCopies.Find(folder).Count > 0) seen = clock.Elapsed.TotalSeconds;
+                else if (clock.Elapsed.TotalSeconds - seen > WithoutService) { Log.Write("InboxPilot " + App.Version + " did not stay open"); return false; }
+            }
+            Log.Write("InboxPilot " + App.Version + " did not answer");
+            return false;
+        }
+
+        static void Return(string folder, string previous, string restore)
+        {
+            var version = App.InstalledVersion(previous);
+            Log.Write("Bringing back InboxPilot " + version);
+            RunningCopies.Stop(null);
+            var failed = Installer.Swap(previous, folder, Installer.NewSuffix());
+            try { BringBackData(version, restore); }
+            catch (Exception error) { Log.Write("Could not bring the data of " + version + " back: " + error.Message); }
+            Registration.Write(folder, version);
+            try { Links.Register(folder); } catch (Exception error) { Log.Write("Could not register inboxpilot:// links: " + error.Message); }
+            // The version before says what happened, and does not install the same update by itself again.
+            var note = "{\"version\":\"" + App.Version + "\",\"at\":\"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + "\"}";
+            foreach (var name in new[] { "pending.json", "returned.json" }) File.WriteAllText(InUpdates(name), note);
+            if (failed != null && !App.TryDelete(failed)) Log.Write("Could not remove " + failed);
+            Log.Write("InboxPilot " + version + " is back");
+        }
+
+        // Only an update that stores the data in another way names a copy to bring back: the one it made before it began.
+        // The newer data is put aside like any other copy, never deleted here.
+        static void BringBackData(string version, string restore)
+        {
+            var data = App.DataFolders[0];
+            if (!File.Exists(Path.Combine(data, "inboxpilot.db"))) return;
+            if (restore != "")
+            {
+                var copy = Path.Combine(data, "backup", restore);
+                if (!File.Exists(Path.Combine(copy, "inboxpilot.db"))) throw new IOException("the copy " + restore + " is missing");
+                var aside = Path.Combine(data, "backup", "update-" + App.Version + "-to-" + version + "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
+                Directory.CreateDirectory(aside);
+                foreach (var name in new[] { "inboxpilot.db", "inboxpilot.db-wal", "inboxpilot.db-shm", "vault.json" })
+                    if (File.Exists(Path.Combine(data, name))) File.Move(Path.Combine(data, name), Path.Combine(aside, name));
+                foreach (var name in new[] { "inboxpilot.db", "vault.json" })
+                    if (File.Exists(Path.Combine(copy, name))) File.Copy(Path.Combine(copy, name), Path.Combine(data, name));
+                Log.Write("The data from before the update is back");
+            }
+            File.WriteAllText(Path.Combine(data, "data-version.json"), "{\"version\":\"" + version + "\"}");
         }
     }
 
@@ -755,6 +871,10 @@ namespace InboxPilotSetup
         readonly ProgressBar bar;
         bool working, finished;
         public int ExitCode = 2;
+        // After an update: the version before, kept until the new one works, and whether the new one was opened from here.
+        public string Previous;
+        public bool Opened;
+        public string InstalledTo { get { return folder; } }
 
         public SetupForm(bool uninstall, string folder)
         {
@@ -894,7 +1014,7 @@ namespace InboxPilotSetup
             {
                 if (!uninstall && launchBox.Checked)
                 {
-                    try { App.Launch(folder); }
+                    try { if (Previous != null) Trial.Ask(true); App.Launch(folder); Opened = true; }
                     catch (Exception error) { Log.Write("Could not open InboxPilot: " + error); MessageWindow.Tell(this, "InboxPilot is installed", "It could not be opened just now. Open InboxPilot from the Start menu."); }
                 }
                 Close();
@@ -917,7 +1037,7 @@ namespace InboxPilotSetup
                 {
                     List<string> notes;
                     if (uninstall) { var job = new Uninstaller { Folder = target, DeleteData = deleteData, Progress = report }; job.Run(); notes = job.Notes; }
-                    else { var job = new Installer { Folder = target, DesktopShortcut = desktop, Progress = report }; job.Run(); notes = job.Notes; }
+                    else { var job = new Installer { Folder = target, DesktopShortcut = desktop, Progress = report }; job.Run(); notes = job.Notes; Previous = job.Previous; }
                     BeginInvoke(new Action(() => Done(null, notes)));
                 }
                 catch (Exception error)
@@ -967,6 +1087,16 @@ namespace InboxPilotSetup
 
     static class Program
     {
+        // What happens to the version before once the new one is in place: it waits for the new one's answer when that was
+        // opened, and goes at once when it was not.
+        static bool Settle(string folder, string previous, bool opened, bool background)
+        {
+            if (previous == null) return true;
+            if (opened) return Trial.Finish(folder, previous, background);
+            if (!App.TryDelete(previous)) Log.Write("Could not remove the previous version at " + previous);
+            return true;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -994,23 +1124,26 @@ namespace InboxPilotSetup
                         if (options.Silent)
                         {
                             var desktop = !options.NoDesktop && (!options.Update || File.Exists(Shortcuts.Desktop));
-                            try { new Installer { Folder = target, DesktopShortcut = desktop }.Run(); }
+                            var job = new Installer { Folder = target, DesktopShortcut = desktop };
+                            var folder = App.Normalize(target);
+                            try { job.Run(); }
                             finally
                             {
                                 // An update from the app reopens it either way: after a failed update the previous version is still in place.
-                                var folder = App.Normalize(target);
                                 if (options.Launch && File.Exists(App.Entry(folder)))
                                 {
+                                    try { if (job.Previous != null) Trial.Ask(!options.Background); }
+                                    catch (Exception error) { Log.Write("Could not ask the new version for its answer: " + error.Message); }
                                     try { App.Launch(folder, options.Background); }
                                     catch (Exception error) { Log.Write("Could not open InboxPilot: " + error.Message); }
                                 }
                             }
-                            return 0;
+                            return Settle(folder, job.Previous, options.Launch, options.Background) ? 0 : 1;
                         }
                         using (var form = new SetupForm(false, target))
                         {
                             Application.Run(form);
-                            return form.ExitCode;
+                            return form.ExitCode == 0 && !Settle(form.InstalledTo, form.Previous, form.Opened, false) ? 1 : form.ExitCode;
                         }
                     }
 

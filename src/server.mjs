@@ -8,6 +8,7 @@ import { AppError, plainMessage } from './errors.mjs';
 import { protectText } from './store.mjs';
 import { dataFolders, openStore, openVault } from './db/open.mjs';
 import { backupBeforeUpdate } from './db/backup.mjs';
+import { StartCheck } from './start-check.mjs';
 import { DB_FILE } from './db/database.mjs';
 import { DataLock } from './security/lock.mjs';
 import { backgroundJobs, revokeAll } from './background.mjs';
@@ -119,19 +120,21 @@ async function lockApi(path, req, lock, url, erase) {
 
 // App health (health.mjs): the live charts, what was recorded, and the report to share. It works while InboxPilot is
 // locked too, then without the amounts.
-async function healthApi(path, req, health, metrics, automation) {
+async function healthApi(path, req, health, metrics, automation, trial) {
   const state = automation?.store.read(), model = state?.settings.model || '', facts = async () => ({ settings: state?.settings || {}, usage: state ? usageOf(state) : {}, live: await metrics.read(model).catch(() => null) });
   if (req.method === 'GET' && path === '/api/health') return health.publicState();
   if (req.method === 'GET' && path === '/api/health/live') return metrics.read(model);
   if (req.method !== 'POST') return null;
   const input = await readJson(req, 2000);
-  if (path === '/api/health/page') { health.page(input); return { noted: true }; }
+  if (path === '/api/health/page') { health.page(input); trial?.problem(/^[a-z][a-z-]{1,30}\.js$/.test(input.file) ? input.file : ''); return { noted: true }; }
+  // The page has loaded and shows what it should: the answer setup waits for after an update (start-check.mjs).
+  if (path === '/api/health/ready') { trial?.ready(); return { noted: true }; }
   if (path === '/api/health/report') return { name: `InboxPilot-health-${new Date().toLocaleDateString('sv')}.zip`, data: health.zip(await facts()).toString('base64') };
   if (path === '/api/health/clear') return health.clear();
   return null;
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, erase = null, voice = null, health = new HealthLog({ version: VERSION }), metrics = new Metrics({ provider }) } = {}) {
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, erase = null, voice = null, health = new HealthLog({ version: VERSION }), metrics = new Metrics({ provider }), trial = null } = {}) {
   let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
@@ -165,6 +168,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (req.method === 'GET' && staticFiles.has(url.pathname)) {
         const [filename, contentType] = staticFiles.get(url.pathname);
         const body = await readFile(new URL(filename, publicDir));
+        if (url.pathname === '/') trial?.handedOut();
         res.writeHead(200, { 'Content-Type': contentType }); res.end(body); return;
       }
       // Tells a second start that InboxPilot runs here. The session secret is never part of it (see security/session.mjs).
@@ -185,7 +189,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
         throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
       }
       if (url.pathname === '/api/health' || url.pathname.startsWith('/api/health/')) {
-        const result = await healthApi(url.pathname, req, health, metrics, automation);
+        const result = await healthApi(url.pathname, req, health, metrics, automation, trial);
         if (result) return json(200, result);
         throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
       }
@@ -355,6 +359,8 @@ async function main() {
   await finishErase(folders);
   // Before a new version opens your data, it makes a checked copy of it.
   let updated = await backupBeforeUpdate({ directory: dataDirectory, version: VERSION });
+  const trial = new StartCheck({ onFailure: error => health.problem('updates', 'check after an update', error) });
+  if (await trial.begin()) await trial.opening(updated);
   if (updated?.error) health.problem('data', 'copy before an update', updated.error);
   const vault = await openVault(dataDirectory);
   const local = new OllamaProvider(), session = new Session();
@@ -426,7 +432,7 @@ async function main() {
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
   const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
   await lock.start();
-  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, erase, health });
+  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, erase, health, trial });
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.
@@ -449,6 +455,7 @@ async function main() {
   console.log(lock.locked ? 'Your data is locked. Enter your passphrase in the InboxPilot window to open it.' : 'Your data is stored encrypted for this Windows account.');
   health.started(Date.now() - began);
   updates.start();
+  trial.parts({ data: lock.data, pageFolder: publicDir }).catch(() => {});
   // The browser gets a one-time link; the page exchanges it for the session secret.
   if (open) openInBrowser(`${url}/#claim=${session.claim()}`);
   else if (!desktop) showLink(`${url}/#claim=${session.claim()}`);
@@ -456,6 +463,7 @@ async function main() {
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
+    trial.closing();
     server.closeAllConnections();
     server.close();
     lock.close().catch(error => console.error(`Could not close your data cleanly: ${error.code || error.message}`));

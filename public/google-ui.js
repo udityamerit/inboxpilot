@@ -50,6 +50,7 @@ function googleRulesPart(account) {
     // The number at the start of a client ID is its project, so the links open the right one.
     const project = (account.personalClient || automationState.clientId || '').match(/^(\d+)-/)?.[1], at = page => `https://console.cloud.google.com/${page}${project ? `?project=${project}` : ''}`;
     out.push(make('p', on ? 'Google’s rules for AI tools are in force, and your Google app is not set up for them yet. InboxPilot cannot read this account until you do the two steps below.' : 'From 1 February 2027, Google needs two more settings in your Google app. Until then, everything works as before.', on ? 'review-warning' : 'field-hint'));
+    out.push(make('p', `The quickest way is a new Google app for this account, made in a few clicks.${/@(?:gmail|googlemail)\.com$/i.test(account.email) ? '' : ' If your school or company does not allow it, use the two steps below.'} Everything InboxPilot made from its mail stays.`, 'field-hint'), action('Set it up in a few clicks', async () => openConnectWindow(againFor(account))));
     const steps = make('details', undefined, 'google-steps'), list = make('ol', undefined, 'setup-steps'), first = make('li'), second = make('li'), third = make('li');
     steps.open = !!on || openSteps.has(account.id); steps.ontoggle = () => steps.open ? openSteps.add(account.id) : openSteps.delete(account.id);
     first.append('Open the ', link('Gmail MCP API', at('apis/library/gmailmcp.googleapis.com')), ' in Google Cloud and choose ', make('b', 'Enable'), '.');
@@ -58,10 +59,10 @@ function googleRulesPart(account) {
     // Google left clients that were not marked by 12 November 2026 as they are, so those need a new one.
     const cannot = make('p', undefined, 'field-hint');
     cannot.append(make('b', 'You cannot tick it?'), ' Google no longer changes clients that were not marked by 12 November 2026. ');
-    if (account.personalClient) cannot.append('Make a new Personal-mode app for this account, and connect the account with it under ', make('b', 'Or connect one account with its own Personal-mode app'), '.');
-    else cannot.append(link('Create a new client', at('auth/clients/create')), ' in the same project: choose ', make('b', 'Desktop app'), ' and tick the box there. Paste its ID and secret above under ', make('b', 'Google app setup'), ' and save. Then choose ', make('b', 'Connect again'), ' on each account.');
+    if (account.personalClient) cannot.append('Make a new Personal-mode app for this account, and connect the account with it under ', make('b', 'More ways to connect'), ', or choose ', make('b', 'Set it up in a few clicks'), '.');
+    else cannot.append(link('Create a new client', at('auth/clients/create')), ' in the same project: choose ', make('b', 'Desktop app'), ' and tick the box there. Paste its ID and secret above under ', make('b', 'More ways to connect'), ' in ', make('b', 'Google app setup'), ' and save. Then choose ', make('b', 'Connect again'), ' on each account.');
     cannot.append(' Nothing InboxPilot made from your mail is removed.');
-    list.append(first, second, third); steps.append(make('summary', 'The two steps in Google Cloud'), make('p', account.personalClient ? 'Do them while you are signed in to Google Cloud with this account.' : 'Do them once, while you are signed in to Google Cloud with the account you made your Google app with. They count for every account connected through it.', 'field-hint'), list, cannot, action('Check again', async () => {
+    list.append(first, second, third); steps.append(make('summary', account.personalClient ? 'The two steps in Google Cloud' : 'Or keep your Google app: two steps in Google Cloud'), make('p', account.personalClient ? 'Do them while you are signed in to Google Cloud with this account.' : 'Do them once, while you are signed in to Google Cloud with the account you made your Google app with. They count for every account connected through it.', 'field-hint'), list, cannot, action('Check again', async () => {
       const found = await api('/api/accounts/check', { id: account.id });
       notify(found.ready ? 'Done. This account is set up for Google’s rules.' : found.code === 'MCP_API_DISABLED' ? 'Google says the Gmail MCP API is not turned on yet. After you enable it, Google can take a few minutes.' : found.code === 'MCP_FORBIDDEN' ? 'Google does not let your app in yet. Check that “Use this client for an AI-powered agent” is ticked, then wait a few minutes. If you cannot tick it, make a new client: the steps are on the card.' : 'Google could not be asked right now. Try again in a few minutes.', !found.ready);
     }));
@@ -85,6 +86,81 @@ const askBeforeConnecting = () => askUser({
   text: `InboxPilot reads the emails in this account to sort and summarise them, find dates and prepare applications for you.\n\n${onlineService() ? `The model you chose runs online, so the text of those emails goes to ${onlineService()}. Choose a model on this PC to keep them here.` : 'Your model runs on this PC, so the text of your emails stays here. It leaves this PC only if you choose an online model.'}\n\nWhat InboxPilot makes from your mail is kept locked on this PC, from 1 February 2027 for ${automationState?.settings.keepDays || 30} days at most. It is never sold, used for advertising or used to train a model. You can disconnect the account or delete everything at any time.`,
   yes: 'Continue to Google', no: 'Not now',
 });
+
+// ---------- Connecting in a few clicks ----------
+// Google's own page makes a Google app for one account in one step and hands out a small file. InboxPilot finds that file in
+// Downloads, or reads the one you pick, and then Google's sign-in opens (src/google-app-file.mjs).
+let connecting = null;
+// What an account may do now stays, and a permission ticked above is added.
+const againFor = account => { const has = scope => (account.scopes || []).includes(scope); return { accountId: account.id, email: account.email, calendar: $('grant-calendar').checked || has(SCOPE.calendar), send: $('grant-send').checked || has(SCOPE.send) || has(SCOPE.drafts) }; };
+function connectSay(text, bad = false) { const line = $('connect-status'); line.textContent = text; line.hidden = !text; line.classList.toggle('bad', bad); }
+function connectStep(step) {
+  for (const item of $('connect-steps').children) {
+    const own = Number(item.dataset.step);
+    item.classList.toggle('done', own < step); item.classList.toggle('now', own === step);
+    if (own === step) item.setAttribute('aria-current', 'step'); else item.removeAttribute('aria-current');
+  }
+  $('connect-open').classList.toggle('secondary', step > 1); $('connect-open').textContent = step > 1 ? 'Open Google’s page again' : 'Open Google’s page';
+  $('connect-signin').hidden = step < 3;
+}
+function openConnectWindow(options) {
+  connecting = { ...options, clientId: '' };
+  $('connect-title').textContent = options.email ? 'Set up this account in a few clicks' : 'Connect Gmail';
+  $('connect-lead').textContent = 'Three steps, once for each account. Google gives you a small file, and InboxPilot does the rest.';
+  $('connect-who').textContent = options.email ? `Sign in there with ${options.email}.` : 'Sign in there with the Gmail you want to connect.';
+  connectStep(1); connectSay(''); $('connect-window').showModal(); $('connect-open').focus();
+}
+async function connectTry(button, work) {
+  const own = connecting; button.disabled = true;
+  try { await work(own); } catch (error) { if (own && own === connecting) connectSay(friendlyError(error), true); } finally { button.disabled = false; }
+}
+$('connect-open').onclick = function () {
+  connectTry(this, async own => {
+    const { page, watching } = await api('/api/oauth/setup', {});
+    if (own !== connecting) return;
+    window.open(page, '_blank', 'noopener,noreferrer'); connectStep(2);
+    connectSay(watching ? 'InboxPilot is waiting for the file from Google.' : 'InboxPilot cannot look into your Downloads folder. When Google has given you the file, choose it yourself.', !watching);
+    if (watching) connectLook(own, own.look = {});
+  });
+};
+async function connectLook(own, look) {
+  while (own === connecting && own.look === look) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    let found; try { found = await api('/api/oauth/look', {}); } catch { continue; }
+    if (own !== connecting || own.look !== look) return;
+    if (found.clientId) { try { await connectSignIn(own, found.clientId); } catch (error) { connectSay(friendlyError(error), true); } return; }
+    if (found.problem) connectSay(found.problem, true);
+    if (!found.watching) { connectSay('InboxPilot has stopped waiting. Open Google’s page again, or choose the file yourself.', true); return; }
+  }
+}
+async function connectSignIn(own, clientId) {
+  own.look = null; own.clientId = clientId;
+  const { url } = await api('/api/oauth/connect', { personal: { clientId }, accountId: own.accountId || '', calendar: own.accountId ? own.calendar : $('grant-calendar').checked, send: own.accountId ? own.send : $('grant-send').checked, desktop: !!desktopHost });
+  if (own !== connecting) return;
+  connectStep(3); connectSay('InboxPilot has the file. Finish signing in to Google in your browser.');
+  window.open(url, '_blank', 'noopener,noreferrer');
+  // An error is shown in this window while it is open. Once connected, it closes.
+  watchGoogleConnection(problem => {
+    if (own !== connecting) return false;
+    if (problem) { connectSay(problem, true); $('connect-signin').focus(); return true; }
+    $('connect-window').close(); return true;
+  });
+}
+$('connect-signin').onclick = function () { connectTry(this, own => connectSignIn(own, own.clientId)); };
+$('connect-cancel').onclick = () => $('connect-window').close();
+$('connect-window').addEventListener('close', () => { const waiting = connecting?.look; connecting = null; if (waiting) api('/api/oauth/setup/stop', {}).catch(() => {}); });
+// The file you pick: for the window above, or for the Google app that several accounts share.
+let filePicked = null;
+const pickGoogleFile = use => { filePicked = use; $('google-file').value = ''; $('google-file').click(); };
+$('google-file').onchange = async () => { const file = $('google-file').files[0]; if (file) await filePicked?.(file.size > 20000 ? '' : await file.text()); };
+$('connect-file').onclick = function () { pickGoogleFile(text => connectTry(this, async own => connectSignIn(own, (await api('/api/oauth/file', { text })).clientId))); };
+$('oauth-file').onclick = function () {
+  pickGoogleFile(text => lockAction(this, async () => {
+    const { clientId } = await api('/api/oauth/file', { text });
+    $('oauth-client').value = clientId; $('oauth-secret').value = ''; $('oauth-secret').placeholder = 'Taken from the file';
+    notify('InboxPilot has read the file. Now choose Save Google app settings.');
+  }));
+};
 
 // ---------- Delete my data ----------
 $('erase-data').onclick = function () {

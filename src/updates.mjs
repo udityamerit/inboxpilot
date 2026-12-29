@@ -18,6 +18,7 @@ const MAX_INSTALLER = 512 * 1024 ** 2;
 const APP_FOLDER = fileURLToPath(new URL('..', import.meta.url));
 // The desktop app's own folder (%LOCALAPPDATA%\InboxPilot): downloaded installers and the update preference live here.
 const HOME = join(process.env.LOCALAPPDATA || tmpdir(), 'InboxPilot');
+export const UPDATE_FOLDER = join(HOME, 'updates');
 
 // True when version a is newer than version b (numeric dotted versions, optional leading "v").
 export function isNewer(a, b) {
@@ -40,11 +41,13 @@ async function sha256(file) {
 export class UpdateChecker {
   constructor({
     fetchImpl = globalThis.fetch, repo = RELEASE_REPO, current = VERSION, arch = process.arch, notify = async () => {}, now = () => Date.now(),
-    folder = join(HOME, 'updates'), settingsFile = join(HOME, 'update-settings.json'), canInstall = packagedCopy(APP_FOLDER),
+    folder = UPDATE_FOLDER, settingsFile = join(HOME, 'update-settings.json'), canInstall = packagedCopy(APP_FOLDER),
     spawnImpl = spawn, isBusy = () => false, installDelay = 120_000, retryDelay = 60_000, publicKey = RELEASE_PUBLIC_KEY, downloadWait = 1000,
   } = {}) {
     Object.assign(this, { fetchImpl, repo, arch, notify, now, folder, settingsFile, spawnImpl, isBusy, installDelay, retryDelay, publicKey, downloadWait });
     this.pendingFile = join(folder, 'pending.json');
+    // Written by setup when a new version did not work and the one before came back (scripts/installer/Setup.cs).
+    this.returnedFile = join(folder, 'returned.json');
     this.state = {
       current, latest: '', available: false, downloadUrl: '', pageUrl: `https://github.com/${repo}/releases/latest`, fileName: '', kind: '', size: 0, notes: '', publishedAt: '', checkedAt: '', error: '',
       // In-app updates: phase is '' (nothing yet), 'downloading', 'ready' (downloaded and checked) or 'installing'.
@@ -269,6 +272,19 @@ export class UpdateChecker {
         // Not tried again by itself, so a failing update cannot keep restarting the app.
         this.postponed = String(pending.version);
         this.state.installError = `InboxPilot could not install version ${pending.version} and kept version ${this.state.current}. Choose Update now to try again, or download the installer from the release page. Details are in ${join(tmpdir(), 'InboxPilot-setup.log')}.`;
+      }
+    } catch {}
+    try {
+      const { version, told } = JSON.parse(await readFile(this.returnedFile, 'utf8'));
+      if (typeof version !== 'string' || !isNewer(version, this.state.current)) await rm(this.returnedFile, { force: true });
+      else {
+        // It stays as it is until a newer version comes out: that one is offered and installed as usual.
+        this.postponed = version;
+        this.state.installError = `InboxPilot ${version} did not work properly on this PC, so InboxPilot went back to version ${this.state.current} by itself. Your data is kept. You get the next version as soon as it is out.`;
+        if (!told) {
+          await writeFile(this.returnedFile, JSON.stringify({ version, told: true }) + '\n');
+          await this.notify(`InboxPilot is back on version ${this.state.current}`, `Version ${version} did not work properly on this PC. Your data is kept.`).catch(() => {});
+        }
       }
     } catch {}
     try {

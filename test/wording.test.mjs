@@ -52,7 +52,8 @@ test('notices, questions and Windows notifications are in plain words', () => {
 
 test('the page itself is in plain words', () => {
   const text = read('public/index.html').replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '\n').split('\n').map(line => line.trim()).filter(Boolean);
-  plain(text, 'public/index.html');
+  // “Download JSON” is the name on Google's own button, which has to be found there.
+  plain(text.map(line => line.replace('Download JSON', 'Download')), 'public/index.html');
 });
 
 test('the browser’s own pop-ups, which show an address, are never used', () => {

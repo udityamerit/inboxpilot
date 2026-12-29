@@ -17,7 +17,7 @@ const FORMS=['save-profile','hub-save','save-schedule'];
 const lockForms=locked=>{formsFilled=!locked;for(const id of FORMS)$(id).disabled=locked;};
 lockForms(true);
 async function loadAutomation(fillForms=false) {
-  try {const requests=automationState?.requests;automationState=await api('/api/automation/state',undefined,automationState?undefined:AbortSignal.timeout(FIRST_ANSWER));renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);}
+  try {const requests=automationState?.requests;automationState=await api('/api/automation/state',undefined,automationState?undefined:AbortSignal.timeout(FIRST_ANSWER));renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);pageReady();}
   catch(error){
     // Never show empty pages as if nothing were there: say that loading failed, and try again.
     if(!automationState&&error.status!==423){profileNotShown('InboxPilot could not load your profile just now. Nothing was removed. It tries again by itself.');if(!loadAutomation.again)notify(friendlyError(error),true);loadAutomation.again=setTimeout(()=>loadAutomation(true),4000);return;}
@@ -101,7 +101,7 @@ function fillAutomationForms() {
   for(const key of ['name','email','identity','skills','projects','interests','persona'])$('profile-'+key).value=s.profile[key]||'';
   $('profile-confirmed').checked=s.profile.confirmed;
   window.fillProfileHub();
-  $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
+  $('oauth-client').value=s.clientId;
   $('schedule-portals').value=(s.settings.jobPortals||[]).join(', ');$('schedule-sync').value=s.settings.sync||'live';$('schedule-interval').value=s.settings.intervalMinutes||30;showSyncFields();
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('schedule-keep').value=s.settings.keepDays||30;$('reminder-minutes').value=s.settings.reminderMinutes;
   for(const [id,key] of [['schedule-enabled','enabled'],['schedule-notifications','notifications'],['schedule-calendar','calendar'],['auto-draft','autoDraft'],['rules-cloud','automaticCloud']])$(id).checked=!!s.settings[key];
@@ -391,6 +391,7 @@ function renderCloud() {
   }
 }
 function renderAccounts() {
+  $('shared-app-hint').hidden=!automationState.oauthConfigured;
   const root=$('accounts-list');root.replaceChildren();
   if(automationState.authError)root.append(make('p',`Last connection attempt failed: ${automationState.authError}`,'review-warning'));
   for(const account of automationState.accounts) {
@@ -481,7 +482,7 @@ $('save-oauth').onclick=function(){perform(this,async()=>{const {waiting}=await 
 // account every few seconds, then show it here and, in the desktop app, bring the InboxPilot window back to the front.
 let googleWatch=null,googleCheck=null;
 function stopGoogleWatch() {clearInterval(googleWatch);googleWatch=null;if(googleCheck)document.removeEventListener('app-activated',googleCheck);googleCheck=null;}
-function watchGoogleConnection() {
+function watchGoogleConnection(done=null) {
   stopGoogleWatch();
   const known=new Set((automationState?.accounts||[]).map(account=>account.id+'|'+account.connectedAt)),started=Date.now();
   const check=async()=>{
@@ -491,7 +492,7 @@ function watchGoogleConnection() {
     const added=state.accounts.find(account=>!known.has(account.id+'|'+account.connectedAt));
     if(!added&&!state.authError)return;
     stopGoogleWatch();automationState=state;renderAutomation();
-    if(added){notify(`Gmail connected: ${added.email}.`);if(added.personalClient){$('personal-secret').value='';$('personal-details').open=false;}}else notify(state.authError,true);
+    if(added){notify(`Gmail connected: ${added.email}.`);if(added.personalClient){$('personal-secret').value='';$('personal-details').open=false;}done?.('');}else if(!done?.(state.authError))notify(state.authError,true);
     bringAppToFront();
   };
   googleCheck=check;googleWatch=setInterval(check,2500);document.addEventListener('app-activated',check);
@@ -503,7 +504,8 @@ async function startGoogleSignIn(options) {
   window.open(result.url,'_blank','noopener,noreferrer');watchGoogleConnection();
   notify(desktopHost?'Finish signing in to Google in your browser. InboxPilot comes back here when you are done.':'Finish signing in to Google in the new tab. This page updates when you are done.');
 }
-$('connect-google').onclick=function(){perform(this,()=>startGoogleSignIn({}));};
+// One click when your own Google app is saved; otherwise the window that makes one in a few clicks (google-ui.js).
+$('connect-google').onclick=function(){perform(this,async()=>{if(automationState?.oauthConfigured)return startGoogleSignIn({});if(await askBeforeConnecting())openConnectWindow({});});};
 $('connect-personal').onclick=function(){perform(this,()=>startGoogleSignIn({personal:{clientId:$('personal-client').value.trim(),clientSecret:$('personal-secret').value.trim()}}));};
 // Opened again from the Start menu or the browser: show what changed while the window was in the background.
 document.addEventListener('app-activated',()=>{if(!googleWatch&&automationState)loadAutomation(false);});

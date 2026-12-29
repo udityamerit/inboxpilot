@@ -11,6 +11,7 @@ import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cl
 import { note } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
 import { replaceSharedClient, validClient } from './oauth-clients.mjs';
+import { ClientFiles } from './google-app-file.mjs';
 import { ATS_PARTS, checkResume, jobsToCompare } from './ats.mjs';
 import { fitRules } from './profile/explain.mjs';
 import { validateHubForm, removeHubItem, skillNames } from './profile/hub.mjs';
@@ -56,14 +57,21 @@ export async function automationApi(path,input,engine) {
     if(input.confirmed!==true)throw new AppError('PROFILE','Tick “I checked these facts and approve their use” to save your profile.');
     profile.confirmed=true;await store.update(state=>{state.profile={...profile,hub:state.profile.hub};});return {saved:true};
   }
+  // Connecting in a few clicks (google-app-file.mjs): Google's page, then the file it hands out, found or picked.
+  const files=engine.clientFiles||=new ClientFiles();
+  if(path==='/api/oauth/setup')return files.start();
+  if(path==='/api/oauth/look')return files.look();
+  if(path==='/api/oauth/file')return files.read(input.text);
+  if(path==='/api/oauth/setup/stop')return files.stop();
   if(path==='/api/oauth/config') {
+    input=files.whole(input);
     if(!validClient(input))throw new AppError('OAUTH_CONFIG','Enter a Google Desktop OAuth client ID and secret.');
     // Accounts connected through the app before stay connected through it until they sign in again (oauth-clients.mjs).
     let waiting=0;
     await store.update(state=>{waiting=replaceSharedClient(state,input);note(state,'security',`A Google OAuth client was saved for connecting Gmail.${waiting?` ${waiting===1?'One account still uses':`${waiting} accounts still use`} the earlier one until you choose Connect again.`:''}`);});return {saved:true,...(waiting?{waiting}:{})};
   }
   if(path==='/api/oauth/connect') {
-    const personal=input.personal&&typeof input.personal==='object'?{clientId:input.personal.clientId,clientSecret:input.personal.clientSecret}:null;
+    const personal=input.personal&&typeof input.personal==='object'?files.whole(input.personal):null;
     return engine.google.beginAuth({calendar:input.calendar===true,send:input.send===true,returnToApp:input.desktop===true,accountId:typeof input.accountId==='string'?input.accountId:'',personal});
   }
   if(path==='/api/accounts/remove') {
