@@ -4,7 +4,7 @@
 // ---------- Google's question ----------
 // It is shown as Google wrote it, with Google's answers. Nothing is chosen for you, and closing the window answers nothing.
 let answerGoogleBox = null;
-function showGoogleQuestion(form) {
+function showGoogleQuestion(form, reading = false) {
   const box = $('google-question'), text = $('google-question-text'), list = $('google-question-options'), send = $('google-question-send');
   answerGoogleBox?.('');
   // Google marks words in its question with ** **; nothing else in it is given a meaning.
@@ -13,10 +13,10 @@ function showGoogleQuestion(form) {
   list.replaceChildren(...form.options.map((option, index) => {
     const label = make('label', undefined, 'check-label'), input = make('input');
     Object.assign(input, { type: 'radio', name: 'google-answer', value: option.value, id: `google-answer-${index}` });
-    input.onchange = () => { send.disabled = false; $('google-question-always').hidden = !/ALWAYS/.test(input.value); };
+    input.onchange = () => { send.disabled = false; $('google-question-always').hidden = reading || !/ALWAYS/.test(input.value); };
     label.append(input, make('span', option.label)); return label;
   }));
-  send.disabled = true; $('google-question-always').hidden = true;
+  send.disabled = true; $('google-question-always').hidden = true; $('google-question-reading').hidden = !reading;
   return new Promise(resolve => {
     answerGoogleBox = answer => { answerGoogleBox = null; if (box.open) box.close(); resolve(answer); };
     box.showModal(); list.querySelector('input')?.focus();
@@ -36,6 +36,18 @@ async function afterSending(id, result) {
   notify(answer.denied ? 'You told Google not to allow it, so nothing was sent.' : 'Gmail accepted the approved application.');
   return !answer.denied;
 }
+// Google's question about reading an account: it is fetched now, and after an “Always allow” the next one follows at once.
+async function answerReading(id) {
+  let { google } = await api('/api/accounts/question', { id });
+  if (!google) { notify('Google has no question about this account now.'); return; }
+  while (google) {
+    const choice = await showGoogleQuestion(google, true);
+    if (!choice) { notify('Nothing was answered. Google’s question stays with this account until you answer it.'); return; }
+    const answer = await api('/api/accounts/answer', { id, choice });
+    google = answer.google;
+    if (!google) notify(answer.denied ? 'You told Google not to allow it. The question stays with this account.' : answer.once ? 'Google allowed this one email and asks again at the next one.' : 'Done. Google has your answer.');
+  }
+}
 const discardedText = (result, text) => result.left ? `${text} Its draft is still in your Gmail, because InboxPilot may not delete anything there. You can delete it yourself.` : text;
 const discardAsk = () => automationState.googleRules?.on ? 'It has not been sent. Its draft stays in your Gmail until you delete it there. You can write it again from the email later.' : 'It has not been sent. Its draft is deleted from your Gmail too. You can write it again from the email later.';
 
@@ -45,7 +57,11 @@ function link(text, href) { const node = make('a', text); node.href = href; node
 function googleRulesPart(account) {
   const out = [], on = automationState.googleRules?.on, state = account.mcp;
   if (account.earlierApp) out.push(make('p', `This account still signs in with your earlier Google app. Choose Connect again to change it over to the new one. Everything InboxPilot made from its mail stays.${on && !state?.ready ? ' Until then, InboxPilot cannot read this account.' : ''}`, 'review-warning'));
-  else if (state?.ready) out.push(make('p', on ? 'Set up for Google’s rules for AI tools.' : 'Set up for Google’s rules for AI tools, which start on 1 February 2027.', 'field-hint'));
+  else if (state?.ready) {
+    out.push(make('p', on ? 'Set up for Google’s rules for AI tools.' : 'Set up for Google’s rules for AI tools, which start on 1 February 2027.', 'field-hint'));
+    if (state.asks) out.push(make('p', on ? 'Google asks for your OK before InboxPilot may read some emails in this account. Until you answer, InboxPilot cannot read them.' : 'Google asks for your OK before InboxPilot may read some emails in this account under these rules. Everything works as before until 1 February 2027. Please answer by then.', on ? 'review-warning' : 'field-hint'), action('Answer Google', () => answerReading(account.id)));
+    else if (state.reads && new Date(state.reads.until) > new Date()) out.push(make('p', `Google lets InboxPilot read this account without asking each time (“${state.reads.label}”), until ${new Date(state.reads.until).toLocaleDateString()} at the latest.`, 'field-hint'));
+  }
   else if (GOOGLE_SETUP.includes(state?.code)) {
     // The number at the start of a client ID is its project, so the links open the right one.
     const project = (account.personalClient || automationState.clientId || '').match(/^(\d+)-/)?.[1], at = page => `https://console.cloud.google.com/${page}${project ? `?project=${project}` : ''}`;

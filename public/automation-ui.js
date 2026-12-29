@@ -497,7 +497,7 @@ function renderAccounts() {
     if((account.scopes||[]).includes(SCOPE.drafts))card.append(make('p','Keeps your application drafts and sends them.','field-hint'));
     else if((account.scopes||[]).includes(SCOPE.send))card.append(make('p','Can send what you approve. To keep drafts in this Gmail and to use Automatic, tick “Keep application drafts in this Gmail and send them” above, then choose Connect again.','review-warning'));
     if(account.scanCursor)card.append(make('p','More messages are queued for the next scan.'));
-    if(account.lastError&&!GOOGLE_SETUP.includes(account.mcp?.code))card.append(lineWithWay(account.lastError,'review-warning','accounts'));
+    if(account.lastError&&!GOOGLE_SETUP.includes(account.mcp?.code)&&!(account.mcp?.asks&&/Answer Google/.test(account.lastError)))card.append(lineWithWay(account.lastError,'review-warning','accounts'));
     card.append(...googleRulesPart(account));
     // Signing in again keeps the account's Google app and permissions, and adds any permission ticked above.
     const scopes=account.scopes||[];

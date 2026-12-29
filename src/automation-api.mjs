@@ -100,6 +100,17 @@ export async function automationApi(path,input,engine) {
     if(found?.ready)await store.update(state=>{const account=state.accounts.find(item=>item.id===input.id);if(account)Object.assign(account,{lastError:'',retryAfter:0});});
     return found||{ready:false,code:''};
   }
+  // Google's question about reading this account, as Google words it now, and your answer to it.
+  if(path==='/api/accounts/question'||path==='/api/accounts/answer') {
+    if(!store.read().accounts.some(item=>item.id===input.id))throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
+    const result=path==='/api/accounts/question'?{google:await engine.mail.question?.(input.id)||null}:await engine.mail.answer(input.id,String(input.choice||'').slice(0,60));
+    await store.update(state=>{
+      const account=state.accounts.find(item=>item.id===input.id);if(!account)return;
+      if(!account.mcp?.asks)Object.assign(account,{lastError:'',retryAfter:0});
+      if(result.label)note(state,'security',`You chose “${result.label}” in Google’s question about reading ${account.email}. Google forgets that after 90 days at the latest.`,undefined,[account.id]);
+    });
+    return result;
+  }
   if(path==='/api/cloud/save') {
     const id=input.provider,provider=cloudProvider(id);if(!provider||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
     const apiKey=typeof input.apiKey==='string'?input.apiKey.trim():'';

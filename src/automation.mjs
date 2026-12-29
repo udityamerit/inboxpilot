@@ -23,8 +23,8 @@ import { KEEP_MAX, KEEP_MIN, expire, limitDays, tidy } from './retention.mjs';
 import { RULES_FROM, SETUP } from './mail/switch.mjs';
 import { isCloudModel, parseCloudModel } from './cloud.mjs';
 import { LETTER_VERSION, jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
-import { roleForOne, titleIn } from './letter-facts.mjs';
-import { matchPosition, ownPosition, readPositions, severalLikely, titleNamed } from './pipeline/positions.mjs';
+import { greetedCompany, roleForOne, titleIn } from './letter-facts.mjs';
+import { employerIn, matchPosition, ownPosition, readPositions, severalLikely, titleNamed } from './pipeline/positions.mjs';
 import { ProfileService } from './profile/service.mjs';
 import { hubOf, validateHubForm } from './profile/hub.mjs';
 import { explainFit } from './profile/explain.mjs';
@@ -52,7 +52,9 @@ const TIDY_EVERY = 3600000, STYLE_AHEAD = 3, STYLE_RETRY = 12 * 3600000, TELL_AH
 // The order emails are read in, by why code chose them: replies to your applications first.
 const READ_ORDER = { bounce: 0, reply: 0, call: 1, 'placement-round': 2, notice: 3 };
 // Errors that concern one account; the other accounts' scans go on.
-const ACCOUNT_ERRORS = ['AUTH_REVOKED','GOOGLE_API','GOOGLE_OFFLINE','RATE_LIMIT','ACCOUNT_MISSING','MAIL_UNSUPPORTED',...SETUP];
+// Google wants your OK before it shows an email. That email waits for you; the rest of the mail is read.
+const ASKED = 'READ_CONFIRMATION';
+const ACCOUNT_ERRORS = [ASKED,'AUTH_REVOKED','GOOGLE_API','GOOGLE_OFFLINE','RATE_LIMIT','ACCOUNT_MISSING','MAIL_UNSUPPORTED',...SETUP];
 const FATAL = [...SETUP,'AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT','OLLAMA_OFFLINE','TIMEOUT','START_FAILED','NOT_INSTALLED','MODEL_UNAVAILABLE','MODEL_UNSUPPORTED','CLOUD_EXHAUSTED','CLOUD_KEY','CLOUD_NETWORK','CLOUD_PROVIDER','CANCELLED'];
 const fields = { category:{type:'string',enum:['job','interview','test','shortlist','webinar','general']}, importance:{type:'string',enum:['high','normal','low']}, summary:str, company:str, role:str, recruiterEmail:str, skills:arr, resumeSuggestions:arr };
 const schema = { type:'object',properties:fields,required:Object.keys(fields),additionalProperties:false };
@@ -428,10 +430,12 @@ export function groundOpenings(openings, parts, when) {
   for (const opening of openings) {
     const part = parts.find(item => item.email === opening.recruiterEmail), code = postFields(part?.text || '');
     // Where neither gives a real name, the company is the one at the recruiter's own address, if the post writes it.
-    const company = code.company || companyName(opening.company) || companyFromAddress(part?.text, opening.recruiterEmail), role = code.role || roleName(opening.role) || roleFromText(part?.text);
+    const named = code.company || companyName(opening.company) || companyFromAddress(part?.text, opening.recruiterEmail), role = code.role || roleName(opening.role) || roleFromText(part?.text);
+    // The text before an address can begin with the post of another company.
+    const company = named && role ? employerIn(part?.text, { company: named, role, address: opening.recruiterEmail }) : named;
     if (!company && !role) { stray.push(opening.recruiterEmail); continue; }
     const deadline = part ? deadlineFromText({ text: part.text }, when) : null;
-    kept.push({ ...opening, company, role, ...(code.eligibility ? { eligibility: code.eligibility } : {}), ...(deadline ? { deadline } : {}) });
+    kept.push({ ...opening, company, ...(company === named ? {} : { readAs: named }), role, ...(code.eligibility ? { eligibility: code.eligibility } : {}), ...(deadline ? { deadline } : {}) });
   }
   return { openings: kept, stray };
 }
@@ -448,6 +452,26 @@ const openingJob = (message, part, opening) => ({ ...message, originalSubject: m
 // One draft per job: the account that sends it, the address and the job's own names, or its email where it gives none.
 const jobKeyOf = (account, { recipient, company, role, messageId }) => hash(`${account}|${recipient}|${company.toLowerCase()}|${role.toLowerCase()}|${company && role ? '' : messageId}`);
 
+// A job whose company was read wrong gets the right name wherever it is stored: on the card of its email, and on the
+// application that is not sent yet. `readAs` is the name from before: a job you turned down under it stays turned down, and
+// when the email is read again and gives that name once more, the right one stays.
+const LIST_SUMMARY = /^This email lists \d+ openings with an address to apply to: /;
+export function correctCompany(state, { alertId, recipient, company }, at) {
+  const alert = state.alerts.find(item => item.id === alertId), job = alert?.openings?.length ? alert.openings.find(item => item.recruiterEmail === recipient) : alert, before = job?.company || '';
+  if (!job || !before || !company || before === company) return false;
+  Object.assign(job, { company, readAs: before });
+  if (alert.openings?.length > 1 && LIST_SUMMARY.test(alert.summary)) alert.summary = listAnalysis(alert.openings).summary;
+  const keys = account => [before, company].map(name => jobKeyOf(account, { recipient, company: name, role: job.role || '', messageId: alert.messageId }));
+  for (const draft of state.drafts) {
+    if (draft.alertId !== alertId || (draft.checkedTo ?? draft.to) !== recipient || !['review', 'outbox'].includes(draft.status)) continue;
+    if (draft.company === before) draft.company = company;
+    const [old, now] = keys(draft.accountId); if (draft.jobKey === old) draft.jobKey = now;
+  }
+  note(state, 'draft', `A job in “${String(alert.subject).slice(0, 80)}” is at ${company}, not at ${before}. Its card has the right name now.`, at, [alert.accountId]);
+  return true;
+}
+// Is this a job you turned down? Also when it was turned down under a company name that was put right since.
+const wasDeclined = (state, account, { readAs = '', ...job }) => !!state.declined?.[jobKeyOf(account, job)] || !!readAs && !!state.declined?.[jobKeyOf(account, { ...job, company: readAs })];
 // The addresses you applied to: an answer from one of them is a reply to your application.
 const appliedAddresses = state => new Set(state.drafts.filter(draft => ['sent', 'uncertain'].includes(draft.status) && draft.to).map(draft => draft.to.toLowerCase()));
 // Emails left out or held back, each with its reason, kept for 30 days (500 at most) so you can check what was filtered.
@@ -557,12 +581,22 @@ export class Automation {
   // An account that was connected again may have the permission an application was waiting for. The data is written only
   // when a line really comes off.
   async accountNotes() { if(this.store.peek(state=>state.drafts.some(draft=>withoutAccountNotes(draft,state.accounts))))await this.store.update(dropAccountNotes); }
+  // From two weeks before 1 February 2027 on, an answer that Google waits for is worth one notice: without it, some mail of
+  // that account cannot be read any more.
+  async tellQuestion() {
+    if(this.now()<RULES_FROM-TELL_AHEAD)return;
+    const waits=account=>account.enabled!==false&&account.mcp?.asks&&!account.mcp.told;
+    const accounts=this.store.peek(state=>state.accounts.filter(account=>waits(account)&&mayFetch(state,account.id)).map(account=>account.id));if(!accounts.length)return;
+    await this.store.update(state=>{for(const account of state.accounts)if(accounts.includes(account.id)&&waits(account))account.mcp.told=true;});
+    await this.tell('Google has a question for you',`${this.now()<RULES_FROM?'From 1 February 2027, Google':'Google'} shows InboxPilot some emails in one of your accounts only after your OK. Choose Answer Google under Accounts & schedules.`,{place:'accounts'});
+  }
   // Removes what is past your limit, and keeps your writing style fresh while its account is connected.
   async tidy({now=false}={}) {
     if(!now&&this.now()-(this.tidied??-Infinity)<TIDY_EVERY)return;
     this.tidied=this.now();
     await this.freshStyle();
     await this.foretell();
+    await this.tellQuestion();
     await tidy(this.store,this.now());
     await this.onTidy?.();
   }
@@ -636,7 +670,7 @@ export class Automation {
   }
   async accountError(accountId,error) {
     this.health?.problem('scan','scan',error);
-    await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+(SETUP.has(error.code)?60:5)*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
+    await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+(SETUP.has(error.code)||error.code===ASKED?60:5)*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
     await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.',accountId);
     // Without the personal account nothing can be sent, so Automatic waits for you too.
     const state=this.store.read();if(error.code==='AUTH_REVOKED'&&isPersonal(state.accounts.find(item=>item.id===accountId))&&anyAutomatic(state.settings))await this.outbox.selfPause('AUTH_REVOKED');
@@ -680,7 +714,7 @@ export class Automation {
       if(!isCloudModel(state.settings.model)){const runtime=await this.provider.inspect(state.settings.model); if(!runtime.running)await this.provider.start();}
       // Passages imported before an embedding model was installed get their vectors now, while the scan goes on.
       if((state.knowledge||[]).length)this.profiles.rebuild({refresh:false}).catch(()=>{});
-      const plans=[],results=[];
+      const plans=[],results=[],asked=new Map();
       for(const item of work) {
         try{plans.push(await this.collect(item));}
         catch(error){if(work.length===1||!ACCOUNT_ERRORS.includes(error.code))throw error;results.push({accountId:item.accountId,error});await this.accountError(item.accountId,error);}
@@ -699,7 +733,7 @@ export class Automation {
           if(plan.fetched.has(item.id)){message=plan.fetched.get(item.id);plan.fetched.delete(item.id);if(message.quick)message=await this.mail.message(accountId,item.id);}
           else{const pending=ahead.get(key)||this.mail.message(accountId,item.id).then(message=>({message}),error=>({error}));ahead.delete(key);const got=await pending;if(got.error)throw got.error;message=got.message;}
         }
-        catch(error){if(item.queued&&error.code==='GOOGLE_API'){this.progress.done++;await dequeue(item.id);continue;}throw error;}
+        catch(error){if(error.code===ASKED){asked.set(accountId,error);this.progress.done++;continue;}if(item.queued&&error.code==='GOOGLE_API'){this.progress.done++;await dequeue(item.id);continue;}throw error;}
         try {
           const from=Date.now(),shown=await this.processMessage(accountId,message,plan.drafting,PRIORITY[plan.reasons.get(item.id)]??PRIORITY.mail); plan.handled++;this.health?.time('email',Date.now()-from);
           // A likely scam is held back under Filtered instead of the brief; it counts as read.
@@ -707,6 +741,7 @@ export class Automation {
         } catch(error) {
           // An offline service or an exhausted model quota affects every email: stop and retry later instead of marking each one failed.
           if(FATAL.includes(error.code))throw error;
+          if(error.code===ASKED){asked.set(accountId,error);this.progress.done++;continue;}
           // One malformed email must not block the rest of the inbox. Preserve a visible review item.
           this.health?.problem('scan','read an email',error);
           const note=error instanceof AppError?error.message:'Processing failed.';
@@ -723,6 +758,8 @@ export class Automation {
         }finally{for(const id of written)await this.outbox.exclusive(id,()=>this.outbox.settle(id,{tell:false})).catch(()=>{});await this.outbox.announceAll(written);}
       }
       for(const plan of plans) {
+        // The marks stay where they were, so the emails that wait for your OK are found again.
+        if(asked.has(plan.accountId)){const error=asked.get(plan.accountId);results.push({accountId:plan.accountId,error});await this.accountError(plan.accountId,error);continue;}
         const more=!!plan.page.nextPageToken,at=new Date(this.now()).toISOString();
         await this.store.update(data=>{const current=data.accounts.find(item=>item.id===plan.accountId);if(!current)return;current.lastError='';current.retryAfter=0;current.lastCheck=at;
           if(plan.live){current.historyId=plan.cursor;return;}
@@ -765,7 +802,7 @@ export class Automation {
         this.progress={accountId,phase:'sorting',done:0,total:fresh.length};
         const summaries=await mapLimit(fresh,6,async item=>{
           try{return await this.mail.messageSummary(accountId,item.id);}
-          catch(error){if(error.code==='GOOGLE_API')return null;throw error;}
+          catch(error){if(['GOOGLE_API',ASKED].includes(error.code))return null;throw error;}
           finally{this.progress.done++;}
         });
         const kind=accountKind(account.email),applied=appliedAddresses(state),quick=new Map(summaries.filter(Boolean).map(summary=>[summary.id,quickSort(summary)]));
@@ -796,7 +833,7 @@ export class Automation {
               else if(read===false&&LIST_SUBJECT.test(message.subject)){picked.delete(summary.id);notYou.add(summary.id);}
               if(picked.has(summary.id))fetched.set(summary.id,message);
             }
-            catch(error){if(FATAL.includes(error.code))throw error;}
+            catch(error){if(error.code===ASKED)picked.add(summary.id);if(FATAL.includes(error.code))throw error;}
             finally{this.progress.done++;}
           });
         }
@@ -920,6 +957,9 @@ export class Automation {
       try{labelled=await labelOpenings(provider,settings.model,parts,profile);}
       catch(error){if(FATAL.includes(error.code))throw error;labelNote='The model could not judge the openings in this email, so none is drafted automatically. Check each post yourself.';labelled=parts.map(part=>({recruiterEmail:part.email,company:'',role:'',skills:[],applyByEmail:false,fit:''}));}
       grounded=groundOpenings(labelled,parts,when);
+      // A company that was put right before stays right when the email is read again.
+      const before=state.alerts.find(item=>item.accountId===accountId&&item.messageId===message.id)?.openings||[];
+      for(const opening of grounded.openings){const known=before.find(item=>item.recruiterEmail===opening.recruiterEmail);if(known?.readAs&&known.readAs===opening.company)Object.assign(opening,{company:known.company,readAs:known.readAs});}
     };
     const onlyList=recruiters.length>1&&applicationRequested&&!matches.length&&!timing?.start&&!message.calendars.length&&!CALL_SUBJECT.test(message.subject)&&!LIST_SUBJECT.test(message.subject);
     if(onlyList)await labelParts();
@@ -937,6 +977,7 @@ export class Automation {
     const alert={id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,...analysis,matches,attachmentNotes,links:safeLinks(message.text),event,contentKey:key,read:false,calendarStatus:existing?.calendarStatus||'not-added',createdAt:existing?.createdAt||new Date(this.now()).toISOString()};
     // Reading an email again keeps what was learned since: its calendar entry, and a later email that moved or cancelled it.
     for(const key of ['calendarEventId','calendarAccountId','calendarUrl','supersededBy','cancelledBy','linkQuestion'])if(existing?.[key])alert[key]=existing[key];
+    if(existing?.readAs&&existing.readAs===alert.company)Object.assign(alert,{company:existing.company,readAs:existing.readAs});
     if(event&&existing?.event&&!active(existing))alert.event={...event,status:existing.event.status,movedTo:existing.event.movedTo};
     if(deadline)alert.deadline=deadline;
     if(timing?.status==='unclear')alert.timeOptions=timing.options;
@@ -1061,24 +1102,26 @@ export class Automation {
     if(existing?.unwritten&&manual){await this.letters.work(existing.id,'write',{priority});return this.store.read().drafts.find(draft=>draft.id===existing.id)||existing;}
     if(existing)return existing;
     // A job you turned down is not drafted again by itself; you can still ask for it.
-    if(!declined&&state.declined?.[key])return null;
+    if(!declined&&wasDeclined(state,sender?.id||alert.accountId,{recipient,company,role,readAs:alert.readAs,messageId:message.id}))return null;
     const kind=jobKind(`${role}\n${message.text}`),origin=sourceOf(message.from,state.accounts),mode=manual||!source?'manual':modeFor(settings,origin);
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
-    let letter=null,failure='';
+    let letter=null,failure='',input=null;
     // A letter tailored to this job description, in the person's own style, grounded in their resume.
-    try{letter=await writeApplication({provider:this.modelFor(priority),model:settings.model,...await this.letterInput({alert,job:message,resume,state,reader:this.modelFor(priority)})});}
+    try{input=await this.letterInput({alert,job:message,resume,state,reader:this.modelFor(priority)});letter=await writeApplication({provider:this.modelFor(priority),model:settings.model,...input});}
     // The standard text is no letter: without one, the application waits in InboxPilot and is tried again (agent/letters.mjs).
     catch(error){failure=wordsOf(error);this.health?.problem('letters','write an application',error);}
+    // The company as the text itself shows it, once its positions are read.
+    const employer=input?.position?.company||company,jobKey=employer===company?key:jobKeyOf(sender?.id||alert.accountId,{recipient,company:employer,role,messageId:message.id});
     const reviewNotes=[...(letter?letter.notes:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend(sender)?[sender?`Connect ${sender.email} again and allow drafts and sending to send this application.`:'Connect your personal Gmail and allow drafts and sending to send this application. InboxPilot never sends from a university or work account.']:[])];
     // The subject the post asks for, else the letter's own; an answer to the person who wrote joins their conversation.
     const asked=askedSubject(message.text),wanted=(asked||letter?.subject||`Application for ${roleForOne(role)||'the advertised role'} - ${profile.name}`).replace(/[\r\n]/g,' ').slice(0,300);
     const place=conversation({message,recipient,account:sender,accountId:alert.accountId,subject:wanted}),joins=asked&&place.subject!==asked?{...place,threadId:'',subject:asked}:place;
-    const checks=!source?[]:emailChecks({...source,message,recipient,company,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
+    const checks=!source?[]:emailChecks({...source,message,recipient,company:employer,role,kind,eligibility:alert.eligibilityCheck||null,fit:alert.match||null,profile,accounts:state.accounts,alerts:state.alerts,alertId:alert.id});
     // In Manual mode only what speaks against the email itself is worth a warning.
     const held=mode==='automatic'?[]:checks.filter(check=>!check.ok&&['asks','recipient','scam','eligible'].includes(check.id)).map(check=>check.why);
-    const draft={id:randomUUID(),jobKey:key,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company,role,source:origin,mode,...joins,body:letter?letter.body:signLetter(template,{signature:settings.signature||state.style?.signature||'',name:profile.name}),attachmentIds:resume?[resume.id]:[],resumeBy:'app',signedWith:signatureKey(state),status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',letterVersion:LETTER_VERSION,...(letter?{}:{unwritten:{...failedLetter(1,failure,this.now()),settle:false}}),...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
+    const draft={id:randomUUID(),jobKey,accountId:sender?.id||alert.accountId,inboxId:alert.accountId,alertId:alert.id,to:recipient||'',checkedTo:recipient||'',company:employer,role,source:origin,mode,...joins,body:letter?letter.body:signLetter(template,{signature:settings.signature||state.style?.signature||'',name:profile.name}),attachmentIds:resume?[resume.id]:[],resumeBy:'app',signedWith:signatureKey(state),status:'review',sendAt:'',createdAt:new Date(this.now()).toISOString(),resumeSuggestions:alert.resumeSuggestions,reviewNotes,letterNotes:letter?letter.notes:[],firstTry:letter?!letter.firstNotes?.length:false,checks,held,tailored:!!letter,writer:letter?.model||'',letterVersion:LETTER_VERSION,...(letter?{}:{unwritten:{...failedLetter(1,failure,this.now()),settle:false}}),...(choice.reason?{resumeReason:choice.reason}:{}),...(alert.match?{fit:{score:alert.match.score,text:alert.match.text}}:{}),gmail:null,approval:null,ruleHash:ruleHash(settings,profile)};
     // A scan may have written the same application meanwhile; the first one stays.
-    const twin=await this.store.update(data=>{const found=data.drafts.find(same);if(found)return found.id;data.drafts=data.drafts.filter(item=>!(item.misread&&item.status==='review'&&!item.gmail?.id&&item.alertId===alert.id&&item.to===draft.to));data.drafts.push(draft);if(manual&&data.declined)delete data.declined[key];return '';});
+    const twin=await this.store.update(data=>{const found=data.drafts.find(same);if(found)return found.id;data.drafts=data.drafts.filter(item=>!(item.misread&&item.status==='review'&&!item.gmail?.id&&item.alertId===alert.id&&item.to===draft.to));data.drafts.push(draft);if(manual&&data.declined){for(const name of [company,employer,alert.readAs])if(name!==undefined)delete data.declined[jobKeyOf(sender?.id||alert.accountId,{recipient,company:name,role,messageId:message.id})];}return '';});
     if(twin)return this.store.read().drafts.find(item=>item.id===twin);
     await this.outbox.exclusive(draft.id,async()=>{await this.outbox.place(draft.id);if(settle&&mode==='automatic')await this.outbox.settle(draft.id);});
     return this.store.read().drafts.find(item=>item.id===draft.id)||draft;
@@ -1148,7 +1191,8 @@ export class Automation {
   // Did you turn this job down in the last 90 days?
   turnedDown(alert,{recruiterEmail,company,role},state) {
     const recipient=address(recruiterEmail),sender=sendingAccount(state.accounts,alert.accountId);
-    return !!recipient&&!!state.declined?.[jobKeyOf(sender?.id||alert.accountId,{recipient,company:company||'',role:role||'',messageId:alert.messageId})];
+    const readAs=alert.openings?.length?alert.openings.find(item=>item.recruiterEmail===recruiterEmail)?.readAs:alert.readAs;
+    return !!recipient&&wasDeclined(state,sender?.id||alert.accountId,{recipient,company:company||'',role:role||'',readAs,messageId:alert.messageId});
   }
   // The position a letter is for, where its post offers several: { title, skills, text, others, elsewhere }, or null. They are
   // read once, by `reader`, and kept with the email; without it, only what was read before counts. When the model fails, the
@@ -1167,7 +1211,9 @@ export class Automation {
     const {profile}=state,said=letter?roleName(titleIn(letter.subject,profile.name))||titleNamed(letter,positions):'';
     // A role such as "Python Developer | AI Engineer" names two of them; the letter says which one it is for.
     const title=[view.role,said].find(name=>name&&matchPosition(positions,name))||view.role||said;
-    return ownPosition(job.text,{positions,title,skills:view.skills||[],candidate:[resume?.text,profile.skills,profile.projects].join('\n'),interests:profile.interests,choose:!title,company:view.company,address:recruiterEmail});
+    const position=ownPosition(job.text,{positions,title,skills:view.skills||[],candidate:[resume?.text,profile.skills,profile.projects].join('\n'),interests:profile.interests,choose:!title,company:view.company,address:recruiterEmail,greeted:letter?greetedCompany(letter.body):''});
+    if(position&&view.company&&position.company!==view.company)await this.store.update(data=>{correctCompany(data,{alertId:view.id,recipient:recruiterEmail,company:position.company},new Date(this.now()).toISOString());});
+    return position;
   }
   // Everything a letter is written from, and checked against. `letter` is the one an application has already: where a post names
   // no single role, the application stays with the position its subject names.

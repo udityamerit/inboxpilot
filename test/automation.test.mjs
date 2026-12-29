@@ -4,7 +4,7 @@ import { mkdtemp,readFile,rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryStore,EncryptedStore,initialState } from '../src/store.mjs';
-import { Automation,localClock,validateSettings,personalizedSender,quickSort,accountKind,triageEmails,recruiterAddresses,splitOpenings,labelOpenings,yourIds,mentionsId } from '../src/automation.mjs';
+import { correctCompany, Automation,localClock,validateSettings,personalizedSender,quickSort,accountKind,triageEmails,recruiterAddresses,splitOpenings,labelOpenings,yourIds,mentionsId } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { SCOPES } from '../src/google.mjs';
 import { hash,approvalHash,mimeMessage,calendarEvent,parseMessage,address } from '../src/mail.mjs';
@@ -606,6 +606,14 @@ test('a list of openings is understood in one short model call: code writes the 
   assert.equal(list.summary,'This email lists 3 openings with an address to apply to: Data Science Intern at Nimbus Analytics, Sales Associate at ShopKart and ML Engineer Intern at Orbit Labs. One fits your profile, and 1 partly.');
   assert.equal(list.company,'','a list is not one company');
   assert.deepEqual(list.openings.find(item=>item.recruiterEmail==='talent@nimbus.example').skills,['Python','SQL','pandas'],'skills from the post\'s own line');
+});
+test('a company that was put right stays right when its email is read again',async()=>{
+  const f=placementFixture();await f.engine.scan('u1');
+  const list=()=>f.store.read().alerts.find(alert=>alert.messageId==='d1'),names=()=>list().openings.map(item=>item.company);
+  assert.deepEqual(names(),['Nimbus Analytics','ShopKart','Orbit Labs']);
+  await f.store.update(state=>{assert.equal(correctCompany(state,{alertId:list().id,recipient:'talent@nimbus.example',company:'Nimbus Data'},''),true);delete state.processed['u1:d1'];state.accounts.find(item=>item.id==='u1').retry=['d1'];});
+  const read=list().createdAt;await f.engine.scan('u1');
+  assert.ok(f.store.read().processed['u1:d1'],'it was read again');assert.equal(list().createdAt,read);assert.deepEqual(names(),['Nimbus Data','ShopKart','Orbit Labs']);
 });
 test('when code reads every post, the model names each role and gives its fit, and code decides apply by email',async()=>{
   const text=['Opening 1','Contoso Robotics is hiring a Backend Developer Intern.','What they look for: Go, PostgreSQL.','How to apply: email your CV to hr@contoso.example.','',

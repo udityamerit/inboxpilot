@@ -26,7 +26,7 @@ const LETTER = 'Dear Hiring Team,\n\nI am applying for the Backend Intern role a
 const POST = 'Contoso is hiring a Backend Intern. Python and Flask required. Send your resume to hr@contoso.example.';
 
 // InboxPilot after 1 February 2027: every email goes through Google's Gmail MCP server, and REST fails the test.
-function world({ mode = 'manual', messages, settings = {}, box: options = {}, accounts } = {}) {
+function world({ mode = 'manual', messages, settings = {}, box: options = {}, accounts, boxes = {} } = {}) {
   const clock = { now: START }, state = initialState();
   state.profile = { name: 'Alex Example', email: 'alex@gmail.com', identity: '', persona: 'student', skills: 'Python, Flask, SQL', projects: 'Tracker: a Flask app for daily tasks.', interests: 'Backend Intern', confirmed: true, hub: { academics: { degree: 'B.Tech', branch: 'Computer Science', graduationYear: '2027', cgpa: '8.1', cgpaScale: '10' }, preferences: { minFit: 50 } } };
   state.settings = { ...state.settings, scanMode: 'all', enabled: true, model: 'local', resumeId: 'r1', applications: mode, signature: 'Best regards,\nAlex Example', ...settings };
@@ -37,7 +37,7 @@ function world({ mode = 'manual', messages, settings = {}, box: options = {}, ac
   const box = new McpMailbox({ now: () => clock.now, messages: messages || [{ id: 'm1', threadId: 't1', from: 'hr@contoso.example', subject: 'Backend Intern at Contoso', text: POST, at: START - 60 * MINUTE }], ...options });
   const store = new MemoryStore(state), google = { store, access: new Map(), accessToken: async id => `token-${id}`, revoke: async () => true, close() {}, forget() {} };
   const rest = new Proxy({}, { get: (_, name) => { throw new Error(`Gmail's REST API was asked for ${String(name)}`); } });
-  const mail = new MailSwitch({ store, google, rest, mcp: new GmailMcp(google, { fetchImpl: box.fetchImpl, meter: new RequestMeter({ now: () => clock.now }), now: () => clock.now }), now: () => clock.now });
+  const mail = new MailSwitch({ store, google, rest, mcp: new GmailMcp(google, { fetchImpl: (url, sent) => (boxes[new Headers(sent.headers).get('authorization').replace('Bearer token-', '')] || box).fetchImpl(url, sent), meter: new RequestMeter({ now: () => clock.now }), now: () => clock.now }), now: () => clock.now });
   const provider = { inspect: async () => ({ running: true, models: [] }), embeddingModel: async () => null, generate: async request => ({ model: 'local', text: JSON.stringify(request.schema.properties.category
     ? { category: 'job', importance: 'high', summary: 'A job.', company: 'Contoso', role: 'Backend Intern', recruiterEmail: 'hr@contoso.example', skills: ['Python', 'Flask'], resumeSuggestions: [] } : { subject: 'Application for Backend Intern - Alex Example', body: LETTER }) }) };
   const notices = [], engine = new Automation({ store, google, mail, provider, now: () => clock.now, notify: async (title, body, extra) => { notices.push({ title, body, ...extra }); } });
@@ -117,6 +117,37 @@ test('an account whose Google app is not set up says so, and Check again clears 
   run.box.refuse = null;
   assert.equal((await run.api('/api/accounts/check', { id: 'p' })).ready, true);
   assert.deepEqual([run.store.read().accounts[0].lastError, run.store.read().accounts[0].retryAfter], ['', 0]);
+});
+
+test('an account whose emails need your OK waits for it: the rest of its mail and your other accounts are read', async () => {
+  const post = (id, from, subject, text) => ({ id, threadId: `t-${id}`, from, subject, text, at: START - 60 * MINUTE });
+  const uni = new McpMailbox({ now: () => START + 90 * MINUTE, inside: 'uni.example.ac.in', messages: [post('u-in', 'placement@uni.example.ac.in', 'Notice about the drive', 'The drive of Fabrikam starts on Monday.'), post('u-out', 'jobs@litware.example', 'Data Intern at Litware', 'Litware is hiring a Data Intern. Send your resume to jobs@litware.example.')] });
+  const uniAccount = { id: 'u', email: 'alex.23abc10042@uni.example.ac.in', enabled: true, scopes: [SCOPES.read], tokens: { refresh_token: 'u' }, mcp: { ready: true, code: '', at: new Date(START).toISOString() } };
+  const run = world({ boxes: { u: uni }, accounts: [uniAccount, { id: 'p', email: 'alex@gmail.com', enabled: true, scopes: [SCOPES.read, SCOPES.compose], tokens: { refresh_token: 'personal' } }] });
+  const account = () => run.store.read().accounts.find(item => item.id === 'u'), from = () => run.store.read().alerts.map(alert => alert.messageId).sort();
+  const result = await run.engine.scan('all');
+  assert.deepEqual(from(), ['m1', 'u-in']); assert.deepEqual(result.failed.map(item => item.accountId), ['u']); assert.match(result.failed[0].message, /Choose Answer Google/);
+  assert.equal(run.store.read().processed['u:u-out'], undefined, 'the email that waits is not counted as read');
+  assert.ok(account().asks === undefined && account().mcp.asks.get_message); assert.equal(account().retryAfter, START + 60 * MINUTE); assert.equal(account().lastScan, undefined);
+  // It is not asked again and again, and you hear of it once.
+  const count = uni.calls.length; run.pass(5); await run.engine.tick(); assert.equal(uni.calls.length, count);
+  await run.engine.tidy({ now: true }); await run.engine.tidy({ now: true });
+  assert.deepEqual(run.notices.filter(notice => /Google has a question/.test(notice.title)).map(notice => [notice.body, notice.place]), [['Google shows InboxPilot some emails in one of your accounts only after your OK. Choose Answer Google under Accounts & schedules.', 'accounts']]);
+  const { google } = await run.api('/api/accounts/question', { id: 'u' }); assert.equal(google.state, undefined, 'what only Google reads stays out of the page');
+  assert.equal((await run.api('/api/accounts/answer', { id: 'u', choice: 'ALLOW_TOOL_ALWAYS' })).google.title, 'Allow this?'); assert.match(account().lastError, /Answer Google/);
+  await run.api('/api/accounts/answer', { id: 'u', choice: 'ALLOW_TOOL_ALWAYS' });
+  assert.deepEqual([account().lastError, account().retryAfter, account().mcp.asks], ['', 0, undefined]);
+  assert.equal(run.store.read().audit.filter(entry => /You chose “Always allow this tool” in Google’s question about reading/.test(entry.message)).length, 2);
+  run.pass(5); await run.engine.tick(); assert.deepEqual(from(), ['m1', 'u-in', 'u-out'], 'the email that waited is read now');
+  await assert.rejects(run.api('/api/accounts/question', { id: 'gone' }), { code: 'ACCOUNT_MISSING' });
+});
+
+test('in a university inbox, sorting leaves out no email that only waits for your OK', async () => {
+  const post = (id, from, subject, text) => ({ id, threadId: `t-${id}`, from, subject, text, at: START - 60 * MINUTE });
+  const run = world({ settings: { scanMode: 'important' }, box: { inside: 'uni.example.ac.in' }, accounts: [{ id: 'u', email: 'alex.23abc10042@uni.example.ac.in', enabled: true, scopes: [SCOPES.read], tokens: { refresh_token: 'u' } }], messages: [post('u-out', 'news@litware.example', 'Campus update', 'Openings at Litware.')] });
+  run.engine.provider.generate = async () => ({ model: 'local', text: '{"important":[]}' });   // the model finds it not important, and only its whole text could show otherwise
+  await assert.rejects(run.engine.scan('u'), { code: 'READ_CONFIRMATION' });
+  assert.deepEqual([run.store.read().processed['u:u-out'], run.store.read().filtered.length], [undefined, 0]);
 });
 
 // ---------- 30 days ----------

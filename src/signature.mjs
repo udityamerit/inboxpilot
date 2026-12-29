@@ -91,3 +91,56 @@ export function signatureProblem(body, { signature = '', name = '' } = {}) {
   const { times, found } = splitSignature(body, { signature, name });
   return times > 1 ? 'Your signature is in the letter more than once.' : !found ? 'Your signature is missing at the end of the letter.' : '';
 }
+
+// ---------- Each link once ----------
+// Your signature ends every letter and carries your links, so the letter above it does not write them a second time.
+const LINK = /https?:\/\/[^\s<>"'|)\]]+|(?<![\w@./-])(?:[\w-]+\.)+(?:com|app|io|dev|in|me|org|net|ai|co|page|site|tech|xyz)\b(?![\w@.-]*@)(?:\/[^\s<>"'|)\]]*)?/gi;
+const linksOf = text => [...String(text || '').matchAll(LINK)].map(found => { const link = found[0].replace(/[.,;:!?]+$/, ''); return { link, at: found.index, end: found.index + link.length }; });
+const sameLink = link => shortLink(/^https?:/i.test(link) ? link : `https://${link}`).replace(/^https?:\/\//, '').replace(/^www\./i, '').replace(/\/+$/, '').toLowerCase();
+// A name such as "socket.io" may stand in a letter twice; an address may not.
+const seenIn = signature => { const seen = new Set(linksOf(signature).map(item => sameLink(item.link))); return link => { const key = sameLink(link), twice = seen.has(key); if (/^(?:https?:|www\.)|\//i.test(link)) seen.add(key); return twice; }; };
+// The links of a letter's own text that stand in the signature, or that it writes for the second time.
+export function linksTwice(main, signature = '') {
+  const twice = seenIn(signature);
+  return linksOf(main).filter(({ link }) => twice(link)).map(item => item.link);
+}
+export const repeatsLinks = (body, { signature = '', name = '' } = {}) => linksTwice(splitSignature(body, { signature, name }).main, signature).length > 0;
+// A sentence that only points to your pages: "You may also visit my GitHub at …", "My work can be seen at …".
+const POINTER = /^(?:you (?:may|can|could|will|are)|my (?:work|projects?|code|portfolio|github|linkedin|profiles?|links?)|please|kindly|for (?:more|further|additional)|more|further|additional(?:ly)?|(?:here are )?the (?:following )?links?|the (?:source |full )?(?:code|repository|repositories|demo)|feel free|i (?:also )?(?:invite|maintain|share|have (?:also )?(?:included|shared|provided|listed))|(?:github|linkedin|portfolio|website|links?|profiles?)\b)/i;
+const MADE = /\b(?:built|build|developed|created|designed|implemented|published|trained|wrote|deployed|engineered|led|improved|reduced)\b/i;
+// One named link in a row of them: "my GitHub at <link>", "<link> (Portfolio)", "GitHub: <link>".
+const NAMED = /(?:(?:my|the)\s+(?:[\w&/’'-]+\s+){0,4}(?:at|on|via|is)\s+|[A-Z][\w&/’'-]*(?: [\w&/’'-]+){0,2}:\s*)?$/, LABEL = /^\s*\([^()]{1,40}\)/, BETWEEN = /^\s*(?:,|;|and|or|,\s*(?:and|or)|as well as)\s*$/i;
+// "My resume is attached, and my work can be seen at …": the second half is the pointer.
+const HALF = /^(.*?[^\s,]),?\s+and\s+(?=(?:you (?:may|can|could)|my (?:work|code|projects?|github|linkedin|portfolio|profiles?))\b)/i, UNFINISHED = /\b(?:is|are|be|can|may|was|were|at|on|in|via|and|the|my|a|to|of|visit|see|view|find|explore)[.?!]$/i;
+const listed = items => items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
+function sentenceOnce(sentence, twice) {
+  const links = linksOf(sentence), again = links.map(item => twice(item.link));
+  if (!again.includes(true)) return sentence;
+  const bare = links.reduceRight((text, item) => text.slice(0, item.at) + text.slice(item.end), sentence);
+  if (!again.includes(false)) {
+    if (POINTER.test(sentence.trim()) && !MADE.test(bare)) return '';
+    const half = sentence.match(HALF)?.[1] || '';
+    if (half && half.length < links[0].at && !MADE.test(sentence.slice(half.length))) return `${half}.`;
+    // A sentence that says more keeps the rest: "TextTidy, available at <link>, cleans tables."
+    let text = sentence;
+    for (const item of links.reverse()) {
+      const before = text.slice(0, item.at), after = text.slice(item.end), bracket = before.match(/\s*\((?:[\w:’'-]+\s+){0,4}$/), way = before.match(/(,)?\s+(?:(?:which|that) (?:is|are|can be) )?(?:(?:also |publicly |freely |openly )?(?:available|hosted|shared|found|live|accessible|visible|seen|shown|documented) )?(?:(?:on|in|through|via) (?:my |the )?(?:[\w-]+ ){0,3})?(?:at|on|via|through|under|:)\s+$/i);
+      const closed = !!bracket && /^\s*\)/.test(after), cut = closed ? bracket.index : way ? way.index : -1;
+      if (cut < 0) return sentence;
+      text = before.slice(0, cut) + (closed ? after.replace(/^\s*\)/, '') : after);
+      // Nothing is cut out right after "is" or "can be".
+      if (UNFINISHED.test(`${text.slice(0, cut).trim()}.`)) return sentence;
+    }
+    return /[.?!]$/.test(text.trim()) && !UNFINISHED.test(text.trim()) && text.trim().split(/\s+/).length > 2 ? text : sentence;
+  }
+  // Some of a row of links are new: those stay.
+  const items = links.map((item, index) => { const from = index ? links[index - 1].end : 0, start = item.at - sentence.slice(from, item.at).match(NAMED)[0].length, end = item.end + (sentence.slice(item.end).match(LABEL)?.[0].length || 0); return { start, end, text: sentence.slice(start, end), again: again[index] }; });
+  if (items.some((item, index) => index && !BETWEEN.test(sentence.slice(items[index - 1].end, item.start)))) return sentence;
+  return `${sentence.slice(0, items[0].start)}${listed(items.filter(item => !item.again).map(item => item.text.trim()))}${sentence.slice(items.at(-1).end)}`;
+}
+// The letter's own text with each link once. A sentence that cannot be shortened safely stays: the letter's check names it.
+export function linksOnce(main, signature = '') {
+  if (!linksTwice(main, signature).length) return String(main || '');
+  const twice = seenIn(signature);
+  return String(main).split('\n\n').map(paragraph => paragraph.split('\n').map(line => line.split(/(?<=[.?!])\s+(?=[A-Z])/).map(sentence => sentenceOnce(sentence, twice)).filter(Boolean).join(' ')).filter((line, at, all) => line.trim() || !all[at])).map(lines => lines.filter(line => line.trim()).join('\n')).filter(Boolean).join('\n\n');
+}

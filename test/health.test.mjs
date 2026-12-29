@@ -66,6 +66,25 @@ test('the page gets the state and the ZIP, while locked too, and only with this 
   assert.equal((await (await post('/api/health/clear')).json()).problems.length, 0);
   assert.deepEqual(cleanSettings({ theme: 'Asha', model: '' }), { modelKind: 'none' });
 });
+test('what fails in the version of now comes first; a problem of an earlier version is named as one', async () => {
+  let now = Date.parse('2026-12-29T06:00:00Z'); const log = new HealthLog({ version: '1.0.0', now: () => now });
+  for (let index = 0; index < 9; index++) { now += 300000; log.problem('scan', 'scan', new AppError('GOOGLE_OFFLINE', 'x')); }
+  log.problem('google', 'new way message', new AppError('GOOGLE_API', 'x')); log.problem('google', 'new way message summary', new AppError('GOOGLE_API', 'x'));
+  log.version = '1.1.0'; assert.deepEqual(log.report().lookFirst, ['Only in earlier versions, not in 1.1.0 so far: Reading your mail, GOOGLE_OFFLINE (9 times, last in 1.0.0); Google accounts, GOOGLE_API (2 times, last in 1.0.0).']);
+  now += 60000; log.problem('google', 'new way message', new AppError('GOOGLE_API', 'x')); log.problem('letters', '/api/drafts/preview', new AppError('ATTACHMENT_MISSING', 'x')); log.problem('letters', '/api/drafts/update', new AppError('ATTACHMENT_MISSING', 'x'));
+  const { lookFirst, problems } = log.report(); assert.equal(lookFirst.length, 3); assert.match(lookFirst[0], /^(?:Google accounts|Writing applications): /); assert.equal(lookFirst.filter(line => /resume of an application was no longer/.test(line)).length, 1, 'one line for one problem');
+  assert.match(lookFirst[2], /^Only in earlier versions, not in 1\.1\.0 so far: Reading your mail, GOOGLE_OFFLINE/); assert.doesNotMatch(lookFirst[2], /GOOGLE_API/);
+  assert.deepEqual(problems.map(item => item.version), ['1.1.0', '1.1.0', '1.1.0', '1.0.0', '1.0.0', '1.0.0']);
+});
+
+test('each problem that was ever reported from a PC says in plain words what happened and what to do next', () => {
+  const log = new HealthLog({ version: '1.0.0' });
+  for (const code of ['MAIL_CONFIRMATION', 'READ_CONFIRMATION', 'GOOGLE_OFFLINE', 'ATTACHMENT_MISSING', 'GITHUB_LIMIT', 'PORTFOLIO_EMPTY', 'SENDING_PAUSED']) log.problem('google', 'scan', new AppError(code, 'x'));
+  const { problems, lookFirst } = log.report(); assert.equal(problems.length, 7);
+  for (const item of problems) { assert.doesNotMatch(`${item.why} ${item.look}`, /could not finish this step|something else than|Look up this code/, item.code); }
+  assert.ok(!lookFirst.some(line => /READ_CONFIRMATION|before it shows some emails|GitHub/.test(line)), 'a question of Google\'s or a used-up limit is not a fault');
+});
+
 test('many reports become one list, the problem most people have first', async () => {
   const { asText, readReports } = await import('../scripts/read-health-reports.mjs'), folder = await mkdtemp(join(tmpdir(), 'inboxpilot-reports-'));
   try {

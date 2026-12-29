@@ -1,3 +1,4 @@
+import { AppError } from '../errors.mjs';
 import { MailGateway } from './gateway.mjs';
 
 // Which way an account's mail goes: through Google's Gmail MCP server, or through Gmail's REST API.
@@ -7,6 +8,7 @@ import { MailGateway } from './gateway.mjs';
 // draft holds. From that day REST is not used for Gmail at all, whatever the settings say.
 export const RULES_FROM = Date.UTC(2027, 1, 1, 8);   // midnight in California
 const RETRY = 6 * 3600000;
+const ALLOWED_DAYS = 90;             // Google forgets an “Always allow” after this many
 // What is wrong with the Google app, not with the request: these show the steps to put it right.
 export const SETUP = new Set(['MCP_API_DISABLED', 'MCP_FORBIDDEN']);
 // Until the date, what REST does although an account has changed over.
@@ -15,6 +17,8 @@ const GAPS = new Set(['attachment', 'draft', 'listDrafts', 'deleteDraft', 'start
 // made twice. A send is never in here. These errors would be the same either way.
 const AGAIN = new Set(['listMessages', 'messageSummary', 'message', 'findSent', 'sentTo', 'updateDraft']);
 const SAME = new Set(['AUTH_REVOKED', 'ACCOUNT_MISSING', 'GOOGLE_OFFLINE', 'EGRESS_BLOCKED', 'CANCELLED']);
+// Expected, so App health does not hear of them: REST does it, and nothing went wrong.
+const QUIET = new Set(['RATE_LIMIT', 'READ_CONFIRMATION']);
 
 export class MailSwitch extends MailGateway {
   // `trouble(method, error)` hears of every call the new way could not do and REST did instead, for App health.
@@ -22,6 +26,9 @@ export class MailSwitch extends MailGateway {
     super('Gmail');
     Object.assign(this, { store, google, rest, mcp, now, only, trouble });
     this.checking = new Map();
+    this.forms = new Map();       // Google's question about reading an account, while you look at it
+    // Until the date, what Google has a question about is read through REST at once instead of being asked for each time.
+    if (mcp) mcp.held = (id, tool) => !this.strict() && !!this.account(id)?.asks?.[tool];
   }
 
   account(id) { return this.store.peek(state => { const { mcp = null } = state.accounts.find(item => item.id === id) || {}; return mcp && { ...mcp }; }); }
@@ -32,7 +39,47 @@ export class MailSwitch extends MailGateway {
   async mark(id, code = '') {
     const before = this.account(id);
     if (before && before.ready === !code && before.code === code && this.now() - +new Date(before.at) < RETRY / 2) return;
-    await this.store.update(state => { const account = state.accounts.find(item => item.id === id); if (account) account.mcp = { ready: !code, code, at: new Date(this.now()).toISOString() }; });
+    await this.store.update(state => { const account = state.accounts.find(item => item.id === id); if (account) account.mcp = { ...account.mcp, ready: !code, code, at: new Date(this.now()).toISOString() }; });
+  }
+  change(id, change) { return this.store.update(state => { const account = state.accounts.find(item => item.id === id); if (account?.mcp) change(account.mcp); }); }
+
+  // ---------- Google's question about reading ----------
+  // In the account of a school or a company Google may want your OK before it shows InboxPilot an email from outside. Kept
+  // is one call that Google asked about, so that you can answer when you like; the answer is always your own click.
+  async noted(id, { tool, args }) { if (this.account(id) && !this.account(id).asks?.[tool]) await this.change(id, mcp => { mcp.asks = { ...mcp.asks, [tool]: args }; delete mcp.reads; delete mcp.told; }); }
+  async settled(id, tool, reads = null) {
+    await this.change(id, mcp => { const { [tool]: _, ...asks } = mcp.asks || {}; if (Object.keys(asks).length) mcp.asks = asks; else delete mcp.asks; if (reads) mcp.reads = reads; });
+  }
+  opened(id, question, { message, title, options, state }) { this.forms.set(id, { ...question, options, state }); return { message, title, options }; }
+  // The question as Google words it now, or null when Google asks nothing any more.
+  async question(id) {
+    this.forms.delete(id);
+    for (const [tool, args] of Object.entries(this.account(id)?.asks || {})) {
+      // An email that is gone cannot be asked about. The next one from outside brings the question back.
+      const form = await this.mcp.ask(id, { tool, args }).catch(error => { if (error.httpStatus === 404) return null; throw error; });
+      if (form) return this.opened(id, { tool, args }, form);
+      await this.settled(id, tool);
+    }
+    return null;
+  }
+  // Your answer, one of those Google offers. After an “Always allow” the next question follows at once, if there is one.
+  async answer(id, choice) {
+    const form = this.forms.get(id), option = form?.options.find(item => item.value === choice);
+    if (!form) throw new AppError('GOOGLE_QUESTION', 'Google’s question is no longer open. Choose Answer Google again.');
+    if (!option) throw new AppError('GOOGLE_QUESTION', 'Choose one of the answers Google offers.');
+    this.forms.delete(id);
+    let given = null;
+    try { given = await this.mcp.answer(id, form, { state: form.state, choice }); }
+    catch (error) {
+      if (error.code === 'READ_CONFIRMATION' && error.confirmation) return { google: this.opened(id, { tool: form.tool, args: form.args }, error.confirmation) };
+      if (error.code !== 'MAIL_DENIED') throw error;
+    }
+    if (!/^ALLOW/.test(choice)) return { denied: true };
+    if (!/ALWAYS/.test(choice)) return { once: true };
+    await this.settled(id, form.tool, /TOOL_ALWAYS/.test(choice) ? { label: option.label, until: new Date(this.now() + ALLOWED_DAYS * 86400000).toISOString() } : null);
+    // Long conversations are read in another way, which has a question of its own.
+    if (form.tool === 'get_message' && given?.threadId) await this.noted(id, { tool: 'get_thread', args: { threadId: given.threadId, messageFormat: 'MINIMAL' } });
+    return { label: option.label, google: await this.question(id).catch(() => null) };
   }
   // Tries the new way once. `again` is your click on Check again: a fresh sign-in is used, so that a change in Google Cloud
   // counts at once.
@@ -64,8 +111,9 @@ export class MailSwitch extends MailGateway {
       return result;
     } catch (error) {
       if (SETUP.has(error.code)) await this.mark(id, error.code);
+      if (error.question) await this.noted(id, error.question);
       // Never after a send that may have gone out, and never around a question of Google's.
-      if (!this.strict() && (SETUP.has(error.code) || error.code === 'RATE_LIMIT')) return rest();
+      if (!this.strict() && (SETUP.has(error.code) || QUIET.has(error.code))) return rest();
       if (!this.strict() && this.again(method, error)) { this.trouble(method, error); return rest(); }
       throw error;
     }
@@ -84,8 +132,9 @@ export class MailSwitch extends MailGateway {
     if (begun === 'mcp') {
       try { page = await this.mcp.listMessages(id, query, own); }
       catch (error) {
-        if (this.strict() || !(SETUP.has(error.code) || error.code === 'RATE_LIMIT' || this.again('listMessages', error))) throw error;
-        this.trouble('listMessages', error);
+        if (error.question) await this.noted(id, error.question);
+        if (this.strict() || !(SETUP.has(error.code) || QUIET.has(error.code) || this.again('listMessages', error))) throw error;
+        if (!QUIET.has(error.code)) this.trouble('listMessages', error);
         page = await this.rest.listMessages(id, query, ''); way = 'rest';
       }
     }

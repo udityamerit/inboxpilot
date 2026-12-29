@@ -1,5 +1,6 @@
 // What a letter may say about the person and the job, worked out by code before and after a small model writes it: which
 // requirements of the job their own material shows, which it does not, and wording that has no place in a letter.
+import { linksTwice } from './signature.mjs';
 
 // ---------- Words that mean the same ----------
 const SAME = [[/artificial intelligence/g, 'ai'], [/machine[- ]learning/g, 'ml'], [/large language models?/g, 'llm'], [/natural language processing/g, 'nlp'], [/gen(?:erative)?[- ]?ai\b/g, 'genai'], [/retrieval[- ]augmented generation/g, 'rag'],
@@ -270,10 +271,11 @@ function linkSentence(text) {
 const seeWork = links => `My work can be seen at ${links.slice(0, 2).map(([name, url]) => `${url} (${name})`).join(' and ')}.`;
 // For a post that asks for links to your work and a letter that has none: your GitHub and portfolio, as your resume or
 // signature names them.
-export function addLinks(body, sources) {
+// What the signature carries already is not said again.
+export function addLinks(body, sources, signature = '') {
   const urls = [...new Set(String(sources || '').match(/https?:\/\/[^\s)>\]"]+/g) || [])].map(url => url.replace(/[.,;]+$/, ''));
   const github = urls.find(url => /^https?:\/\/(?:www\.)?github\.com\/[\w-]+\/?$/i.test(url)), portfolio = String(sources || '').match(/portfolio[^\n]*?(https?:\/\/[^\s)>\]"]+)/i)?.[1]?.replace(/[.,;]+$/, '');
-  const links = [github && ['GitHub', github], portfolio && portfolio !== github && ['Portfolio', portfolio]].filter(Boolean), at = body.lastIndexOf('\n\n');
+  const links = [github && ['GitHub', github], portfolio && portfolio !== github && ['Portfolio', portfolio]].filter(item => item && !linksTwice(item[1], signature).length), at = body.lastIndexOf('\n\n');
   if (!links.length || at < 0 || HAS_LINK.test(body)) return body;
   const closing = split(body.slice(at + 2)), thanks = closing.findIndex(sentence => /\bthank/i.test(sentence));
   closing.splice(thanks < 0 ? closing.length : thanks, 0, seeWork(links));

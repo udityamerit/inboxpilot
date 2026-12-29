@@ -2,7 +2,7 @@
 // letter is tried again; and one that waits with a letter below today's checks gets a better one, with the old one kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Automation } from '../src/automation.mjs';
+import { Automation, correctCompany, groundOpenings } from '../src/automation.mjs';
 import { automationApi } from '../src/automation-api.mjs';
 import { LETTER_VERSION, checkLetter, writeApplication } from '../src/application-writer.mjs';
 import { wrongCompany } from '../src/agent/letters.mjs';
@@ -12,8 +12,9 @@ import { SCOPES } from '../src/google.mjs';
 import { addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, properSubject, readAI, repeatedRun, requirements, roleForOne, shows, smallMistakes, standsWithout, strangeNames, studying, titleIn, vocabulary, workFor, wrongGreeting } from '../src/letter-facts.mjs';
 import { hash } from '../src/mail.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
+import { linksOnce, linksTwice } from '../src/signature.mjs';
 import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
-import { groundPositions, matchPosition, ownPosition, positionNotes, severalLikely } from '../src/pipeline/positions.mjs';
+import { employerOf, groundPositions, matchPosition, ownPosition, positionNotes, severalLikely } from '../src/pipeline/positions.mjs';
 
 const START = Date.parse('2026-12-07T06:00:00Z'), MINUTE = 60000, NAME = 'Alex Example', SIGN = `Best regards,\n${NAME}`;
 const GOOD = `Dear Contoso Hiring Team,
@@ -324,6 +325,80 @@ test('a letter 0.11.7 moved to another company comes back, here and in Gmail; on
   // Also when the letter has another point, and InboxPilot cannot tell that the post is Contoso's.
   const weak = right.replace('My resume is attached.', 'I recently graduated. My resume is attached.'), other = desk({ text: MIXED.replace('Contoso is hiring for two positions.\n\n', '').replace('LLMs, Automation', 'LLMs, Automation\nYou join Contoso.'), positions: () => THREE, write: () => toFabrikam(AGENTIC), drafts: [{ id: 'd', ...moved, letterVersion: 4, body: weak, earlier: undefined }] }); await misread(other);
   await other.engine.outbox.place('d'); await other.beat(); assert.equal(other.asked.length, 1); assert.match(other.draft().body, /^Dear Contoso Hiring Team,/); assert.equal(other.box.sent.length, 0);
+});
+
+// ---------- Each link once ----------
+const PAGES = `Best regards,\n${NAME}\nEmail: alex.me@mail.example\nGitHub: github.com/alex\nLinkedIn: linkedin.com/in/alex-example\nPortfolio: alex-example.netlify.app`, POINTS = 'You may also visit my GitHub at https://github.com/alex and my portfolio at https://alex-example.netlify.app for further details.';
+test('a link of the signature is not written again in the letter, and what a sentence says besides stays', () => {
+  const once = text => { const less = linksOnce(text, PAGES); assert.deepEqual(linksTwice(less, PAGES), [], less); return less; };
+  assert.equal(once(`My resume is attached. ${POINTS} Thank you for your time.`), 'My resume is attached. Thank you for your time.');
+  assert.equal(once('My resume is attached.\n\nYou can find more at the following links: GitHub: https://github.com/Alex/, LinkedIn: https://www.linkedin.com/in/alex-example/, and Portfolio: http://alex-example.netlify.app/.\n\nThank you.'), 'My resume is attached.\n\nThank you.');
+  assert.equal(once('My resume is attached, and my work can be seen at https://github.com/alex. Thank you.'), 'My resume is attached. Thank you.');
+  assert.equal(once('I built TextTidy, available on my GitHub at https://github.com/alex, which cleans tables.'), 'I built TextTidy, which cleans tables.'); assert.equal(once('I built TextTidy (see https://github.com/alex), which cleans tables.'), 'I built TextTidy, which cleans tables.');
+  // A link to one piece of work is another link. It stays, once.
+  assert.equal(once('My work can be seen at https://github.com/alex/tracker (Tracker) and https://alex-example.netlify.app/ (Portfolio).'), 'My work can be seen at https://github.com/alex/tracker (Tracker).');
+  assert.equal(once('You may visit my GitHub at https://github.com/alex and my project Tracker at https://github.com/alex/tracker for details.'), 'You may visit my project Tracker at https://github.com/alex/tracker for details.');
+  assert.equal(once('Tracker (https://github.com/alex/tracker) records tasks. The code of Tracker is at https://github.com/alex/tracker.'), 'Tracker (https://github.com/alex/tracker) records tasks.');
+  assert.equal(once('GitHub: https://github.com/alex\nTracker: https://github.com/alex/tracker'), 'Tracker: https://github.com/alex/tracker');
+  for (const same of ['Node.js and socket.io ran the chat; socket.io carried the alerts.', 'Write to me at alex.me@mail.example.', 'See https://github.com/alex/tracker for the code.', 'Dear Team,\n\n\n\nI apply.']) assert.equal(linksOnce(same, PAGES), same);
+  // One that cannot be shortened safely stays whole, and the letter's check names it.
+  const hard = 'Ledger is documented at https://github.com/alex and used by flatmates.'; assert.equal(linksOnce(hard, PAGES), hard);
+  assert.match(checkLetter({ subject: '', body: `Dear Team,\n\n${hard}\n\n${PAGES}` }, { sources: PAGES, examples: [], jobText: '', strict: true, signature: PAGES }).join(' '), /link that your signature or the letter has already: https:\/\/github\.com\/alex\. /);
+});
+
+test('a new letter carries each link once: in the signature, also where the post asks for links', async () => {
+  const model = body => { const asked = []; return { asked, generate: async request => { asked.push(request); return { model: 'm', text: JSON.stringify({ subject: '', body }) }; } }; };
+  const input = { model: 'm', profile: { name: NAME, email: '', skills: 'Python, Flask', projects: 'Tracker: a Flask app', interests: '' }, resumeText: 'Python Flask Tracker\n\nDocument links\nGitHub: https://github.com/alex\nTracker: https://github.com/alex/tracker', job: { subject: 'Backend Intern', from: 'hr@contoso.example', receivedAt: '2026-12-07', text: 'Contoso hires a Backend Intern: Python, Flask. Share your GitHub and portfolio links.' }, alert: { company: 'Contoso', role: 'Backend Intern', skills: ['Python', 'Flask'] }, style: { examples: [{ body: `Dear Fabrikam Hiring Team,\n\nI apply. ${POINTS}` }] } };
+  const provider = model(GOOD.replace('Thank you for', `${POINTS} Thank you for`)), letter = await writeApplication({ ...input, signature: PAGES, provider });
+  assert.equal(letter.body, `${GOOD}\n\n${PAGES}`); assert.deepEqual(letter.notes, []); assert.equal(provider.asked.length, 1);
+  const prompt = promptOf(provider.asked[0]); assert.deepEqual(prompt.resumeLinks, ['Tracker: https://github.com/alex/tracker']); assert.doesNotMatch(prompt.pastApplicationsForStyleOnly[0], /https?:/); assert.match(provider.asked[0].messages[0].content, /never write a link that stands in it/);
+  // Without links in the signature the letter still gets the ones the post asks for.
+  assert.match((await writeApplication({ ...input, signature: SIGN, provider: model(GOOD) })).body, /My work can be seen at https:\/\/github\.com\/alex \(GitHub\)/);
+});
+
+test('a waiting letter that repeats the links of the signature loses only them, here and in Gmail; every other one stays word for word', async () => {
+  const closing = `${POINTS} Thank you for`, twice = `${GOOD.replace('Thank you for', closing)}\n\n${PAGES}`, weak = `${GOOD.replace('My resume is attached. Thank you for', `I recently graduated. My resume is attached. ${closing}`)}\n\n${PAGES}`, fine = `${GOOD}\n\n${PAGES}`, first = { subject: 'Application', body: 'Dear Contoso Hiring Team,\n\nThe very first letter.', notes: [], writer: '', signedWith: '', at: '2026-12-01T00:00:00Z' };
+  const letter = (id, body, more = {}) => ({ id, tailored: true, letterVersion: 6, body, letterNotes: [], ...more });
+  const run = desk({ settings: { signature: PAGES }, drafts: [letter('six', twice), letter('five', twice, { letterVersion: 5, earlier: first }), letter('weak', weak), letter('fine', fine), letter('mine', twice, { yours: true }), letter('gone', twice, { status: 'sent' })] });
+  for (const id of ['six', 'five', 'weak', 'fine', 'mine']) await run.engine.outbox.place(id); const reads = run.mail.reads; await run.beat();
+  for (const id of ['six', 'five']) { assert.equal(run.draft(id).body, fine, id); assert.equal((await run.inGmail(id)).body, fine); assert.equal(run.draft(id).letterVersion, LETTER_VERSION); }
+  assert.equal(run.draft('six').earlier.body, twice); assert.equal(run.draft('five').earlier.body, first.body, 'the letter from before stays the one to go back to');
+  assert.equal(run.draft('weak').body, weak.replace(`${POINTS} `, ''), 'nothing else is changed in a letter that has another point'); assert.equal(run.draft('weak').letterNotes.length, 1);
+  assert.deepEqual([run.draft('fine').body, run.draft('fine').earlier, run.draft('mine').body, run.draft('gone').body], [fine, undefined, twice, twice]); assert.equal(run.asked.length, 0, 'the model is not asked'); assert.equal(run.mail.reads - reads, 3, 'a letter with nothing to do is not looked up'); assert.equal(run.box.sent.length, 0);
+});
+
+// ---------- The company on the card ----------
+test('the company of a job is put right only where the text itself shows that the first post is over', () => {
+  const lab = 'Fabrikam Robotics Lab is looking for interns.\nPosition: Intern\nMotion planning.\n', form = 'Apply here: https://forms.example/x\n', mail = 'Send your resume to hr@contoso.example', at = (text, more = {}) => employerOf(text, { company: 'Fabrikam Robotics Lab', address: 'hr@contoso.example', title: 'Agentic AI Intern', others: ['Intern'], ...more });
+  assert.equal(at(`${lab}${form}\nContoso is hiring!\nAgentic AI Intern\nPython\n${mail}`), 'Contoso'); assert.equal(at(`${lab}\nContoso\nAgentic AI Intern\nPython\n${mail}`), 'Contoso', 'the name stands between the two');
+  assert.equal(at(`${lab}${form}\nAgentic AI Intern\nPython\nYou join Contoso.\n${mail}`), 'Contoso', 'the first post has its own form'); assert.equal(at(`${lab}\nAgentic AI Intern\nPython\nYou join Contoso.\n${mail}`), 'Fabrikam Robotics Lab');
+  assert.equal(at(`${lab}\nAgentic AI Intern\nPython\nYou join Contoso.\n${mail}`, { greeted: 'Contoso' }), 'Contoso', 'the letter reads it the same way');
+  // An agency or a partner, a company named again, one position, or a name nobody writes: nothing changes.
+  for (const text of [`${lab}${form}\nAgentic AI Intern\nPython\nOur recruitment partner Contoso collects applications.\n${mail}`, `Contoso is hiring for its client Fabrikam Robotics Lab!\nIntern\n${form}Agentic AI Intern\n${mail}`, `${lab}${form}\nContoso\nAgentic AI Intern\nYou work at Fabrikam Robotics Lab.\n${mail}`, `Fabrikam Robotics Lab hires.\nAgentic AI Intern\nContoso\n${mail}`, `${lab}${form}\nAgentic AI Intern\nPython\n${mail}`]) assert.equal(at(text, { greeted: 'Contoso' }), 'Fabrikam Robotics Lab', text);
+  assert.equal(employerOf(MIXED, { company: 'Contoso', address: 'hr@contoso.example', title: 'AI Engineer', others: ['Robotics Intern'] }), 'Contoso');
+  // Already when the email is read for the first time.
+  const { openings } = groundOpenings([{ recruiterEmail: 'hr@contoso.example', company: 'Fabrikam Robotics Lab', role: 'Agentic AI Intern', skills: [] }], [{ email: 'hr@contoso.example', text: MIXED.replace(' is looking for interns.', '').replace(' is hiring for two positions.', '') }], new Date(START).toISOString()); assert.deepEqual([openings[0].company, openings[0].role], ['Contoso', 'Agentic AI Intern']);
+});
+
+test('a card with the wrong company gets the right one; its letter stays word for word, and a job you turned down stays so', async () => {
+  const right = `${AGENTIC}\n\n${SIGN}`, subject = `Application for Agentic AI Intern - ${NAME}`, checks = [{ id: 'scam', ok: false, why: 'hr@contoso.example does not look like an address of Fabrikam Robotics Lab.' }], job = { recruiterEmail: 'hr@contoso.example', company: 'Fabrikam Robotics Lab', role: 'Agentic AI Intern', skills: ['Python', 'LLMs'], applyByEmail: true, fit: 'strong', positions: THREE };
+  const run = desk({ text: MIXED, drafts: [{ id: 'd', tailored: true, letterVersion: 6, company: 'Fabrikam Robotics Lab', role: 'Agentic AI Intern', subject, body: right, checks, held: [checks[0].why] }] });
+  await run.store.update(state => { const [alert] = state.alerts; alert.openings = [job, { recruiterEmail: 'jobs@northwind.example', company: 'Northwind', role: 'Data Intern', skills: [], applyByEmail: true, fit: 'some' }]; alert.summary = 'This email lists 2 openings with an address to apply to: Agentic AI Intern at Fabrikam Robotics Lab and Data Intern at Northwind. One fits your profile, and 1 partly.'; });
+  await run.engine.outbox.place('d'); const updates = run.box.calls.update; await run.beat();
+  const [alert] = run.store.read().alerts; assert.deepEqual([alert.openings[0].company, alert.openings[1].company, run.draft().company], ['Contoso', 'Northwind', 'Contoso']); assert.match(alert.summary, /Agentic AI Intern at Contoso and Data Intern at Northwind/);
+  assert.deepEqual([run.draft().body, run.draft().letterVersion, run.asked.length, run.box.calls.update], [right, LETTER_VERSION, 0, updates]); assert.ok(!run.draft().held.some(why => /Fabrikam/.test(why)), 'the warning about the address went with the wrong name');
+  assert.match(run.store.read().audit.at(-1).message, /is at Contoso, not at Fabrikam Robotics Lab/);
+  // Turned down, before or after its name was put right: it is not drafted again by itself.
+  const fresh = company => { const state = initialState(); state.accounts = [{ id: 'p' }]; state.alerts = [{ id: 'a1', accountId: 'p', messageId: 'm1', subject: 'Jobs', openings: [{ ...job, company }] }]; return state; };
+  const other = desk({ text: MIXED, positions: () => THREE, write: () => AGENTIC }); await other.store.update(state => { state.alerts[0].openings = [{ ...job, positions: undefined }]; });
+  const draft = await other.engine.draftForAlert('a1', 'hr@contoso.example'); assert.equal(draft.company, 'Contoso'); assert.match(draft.body, /^Dear Contoso Hiring Team,/);
+  const state = fresh('Fabrikam Robotics Lab'); state.drafts = [{ id: 'x', accountId: 'p', alertId: 'a1', to: 'hr@contoso.example', checkedTo: 'hr@contoso.example', status: 'sent', company: 'Fabrikam Robotics Lab' }]; assert.equal(correctCompany(state, { alertId: 'a1', recipient: 'hr@contoso.example', company: 'Contoso' }, ''), true); assert.equal(state.drafts[0].company, 'Fabrikam Robotics Lab', 'what was sent stays as it was'); assert.equal(correctCompany(state, { alertId: 'a1', recipient: 'hr@contoso.example', company: 'Contoso' }, ''), false);
+  await other.engine.outbox.discard(draft.id); const [stored] = other.store.read().alerts, { view, job: post } = await other.engine.jobOf(stored, 'hr@contoso.example'); assert.equal(await other.engine.prepareDraft(view, post), null);
+  const late = desk({ text: MIXED, positions: () => [], write: () => toFabrikam(AGENTIC) }), to = { recruiterEmail: 'hr@contoso.example', role: 'Agentic AI Intern' }, now = () => late.store.read().alerts[0]; await late.store.update(state => { state.alerts[0].openings = [{ ...job, positions: undefined }]; });
+  const wrong = await late.engine.draftForAlert('a1', 'hr@contoso.example'); assert.equal(wrong.company, 'Fabrikam Robotics Lab', 'nothing was read that shows it'); await late.engine.outbox.discard(wrong.id);
+  await late.store.update(state => { correctCompany(state, { alertId: 'a1', recipient: 'hr@contoso.example', company: 'Contoso' }, ''); }); const next = await late.engine.jobOf(now(), 'hr@contoso.example');
+  assert.equal(late.engine.turnedDown(now(), { ...to, company: 'Contoso' }, late.store.read()), true); assert.equal(await late.engine.prepareDraft(next.view, next.job), null);
+  assert.ok(await late.engine.draftForAlert('a1', 'hr@contoso.example'), 'you can still ask for it'); assert.equal(late.engine.turnedDown(now(), { ...to, company: 'Contoso' }, late.store.read()), false);
 });
 
 test('positions: only what the post says is kept, titles are told apart, and a post that cannot be parted stays whole', () => {

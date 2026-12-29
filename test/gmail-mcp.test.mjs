@@ -219,3 +219,63 @@ test('from 1 February 2027 REST is not used for Gmail at all', async () => {
   await assert.rejects(closed.mail.messageSummary('a1', 'm'), { code: 'MCP_FORBIDDEN' });
   assert.deepEqual(closed.log, []);
 });
+
+// ---------- Google's question about reading ----------
+// An account of a school: emails from outside need your OK in the new way, those from inside do not.
+const school = ({ now = NOW, ...options } = {}) => {
+  const box = new McpMailbox({ now: () => clock.now, inside: 'uni.example.ac.in', messages: [mail('in', { from: 'placement@uni.example.ac.in' }), mail('out'), mail('out2', { from: 'jobs@fabrikam.example' })], ...options }), clock = { now }, log = [], heard = [];
+  const state = initialState(); state.accounts = [{ id: 'a1', email: 'alex@uni.example.ac.in', enabled: true, tokens: { refresh_token: 'r' }, mcp: { ready: true, code: '', at: '' } }];
+  const store = new MemoryStore(state), rest = new Proxy({}, { get: (_, method) => async (...args) => { log.push(method); return method === 'listMessages' ? { messages: [], nextPageToken: '' } : { attachments: [], id: args[1] }; } });
+  const own = { ...google(), access: new Map() }, switched = new MailSwitch({ store, google: own, rest, mcp: new GmailMcp(own, { fetchImpl: box.fetchImpl, now: () => clock.now }), now: () => clock.now, trouble: method => heard.push(method) });
+  return { box, clock, log, heard, store, mail: switched, account: () => store.read().accounts[0].mcp };
+};
+
+test('until 1 February 2027, a question about reading is asked once and kept for you, and the older way reads on', async () => {
+  const run = school();
+  assert.equal((await run.mail.message('a1', 'in')).text, 'Text of in'); assert.deepEqual(run.log, [], 'an email from inside is read the new way');
+  await run.mail.message('a1', 'out'); await run.mail.message('a1', 'out2'); await run.mail.messageSummary('a1', 'out');
+  assert.deepEqual(run.log, ['message', 'message', 'messageSummary']);
+  assert.equal(run.box.named('get_message').filter(call => call.arguments.messageId !== 'in').length, 1, 'Google is not asked again for every email');
+  assert.deepEqual(run.heard, [], 'nothing went wrong, so App health stays quiet');
+  assert.deepEqual(run.account().asks, { get_message: { messageId: 'out', messageFormat: 'FULL_CONTENT' } });
+  // The rest goes on in the new way, and a look at the setup keeps the question.
+  run.log.length = 0; await run.mail.listMessages('a1', 'in:inbox'); assert.deepEqual(run.log, []);
+  await run.mail.check('a1', { again: true }); assert.ok(run.account().asks.get_message);
+  // The preview of an email that a search brought along needs no question.
+  await run.mail.messageSummary('a1', 'out2'); assert.deepEqual(run.log, []);
+});
+
+test('you answer Google\'s question about reading yourself; after “Always allow” it is not asked again', async () => {
+  const run = school({ messages: [mail('out'), mail('long', { threadId: 't-out' })] });
+  assert.equal(await run.mail.question('a1'), null, 'without a question there is nothing to answer');
+  await run.mail.message('a1', 'out');
+  const asked = await run.mail.question('a1');
+  assert.deepEqual(asked, { message: 'InboxPilot wants to **read an email** from hr@contoso.example', title: 'Allow this?', options: [{ value: 'ALLOW_ONCE', label: 'Allow once' }, { value: 'ALLOW_OWNER_ALWAYS', label: 'Always allow for this owner' }, { value: 'ALLOW_TOOL_ALWAYS', label: 'Always allow this tool' }, { value: 'DENY_ONCE', label: 'Don’t allow' }] });
+  await assert.rejects(run.mail.answer('a1', 'ALLOW_EVERYTHING'), { code: 'GOOGLE_QUESTION' });
+  assert.deepEqual(await run.mail.answer('a1', 'ALLOW_ONCE'), { once: true }); assert.ok(run.account().asks.get_message, 'one email is not the account');
+  await assert.rejects(run.mail.answer('a1', 'ALLOW_TOOL_ALWAYS'), { code: 'GOOGLE_QUESTION', message: /Choose Answer Google again/ });
+  await run.mail.question('a1'); assert.deepEqual(await run.mail.answer('a1', 'DENY_ONCE'), { denied: true }); assert.ok(run.account().asks.get_message); assert.equal(run.box.allowed.size, 0);
+  // A question that Google no longer knows comes back as a new one.
+  await run.mail.question('a1'); run.box.forms.clear();
+  assert.equal((await run.mail.answer('a1', 'ALLOW_TOOL_ALWAYS')).google.title, 'Allow this?'); assert.equal(run.box.allowed.size, 0);
+  // Long conversations are read in a way of their own, so its question follows at once.
+  const next = await run.mail.answer('a1', 'ALLOW_TOOL_ALWAYS'); assert.deepEqual([next.label, next.google.options.length], ['Always allow this tool', 4]); assert.deepEqual(Object.keys(run.account().asks), ['get_thread']);
+  assert.equal((await run.mail.answer('a1', 'ALLOW_TOOL_ALWAYS')).google, null);
+  assert.deepEqual([run.account().asks, run.account().reads], [undefined, { label: 'Always allow this tool', until: new Date(NOW + 90 * DAY).toISOString() }]);
+  run.log.length = 0; assert.equal((await run.mail.message('a1', 'out')).text, 'Text of out'); assert.deepEqual(run.log, [], 'the new way reads it now');
+  // Google forgets it after 90 days, and then the question is there again.
+  run.box.allowed.clear(); await run.mail.message('a1', 'out'); assert.deepEqual([!!run.account().asks.get_message, run.account().reads], [true, undefined]);
+  // The email it was about can be gone by then.
+  run.box.messages.length = 0; assert.equal(await run.mail.question('a1'), null); assert.equal(run.account().asks, undefined);
+});
+
+test('a question about reading never reaches past the date, and a send is never answered with it', async () => {
+  const run = school({ now: RULES_FROM });
+  await assert.rejects(run.mail.message('a1', 'out'), { code: 'READ_CONFIRMATION', refused: true, message: /Choose Answer Google under Accounts & schedules/ });
+  await assert.rejects(run.mail.message('a1', 'out2'), { code: 'READ_CONFIRMATION' });
+  assert.deepEqual(run.log, [], 'the older way is not used any more'); assert.ok(run.account().asks.get_message);
+  assert.equal((await run.mail.message('a1', 'in')).text, 'Text of in');
+  const draft = await run.mail.createDraft('a1', 'raw', '', { to: 'hr@contoso.example', subject: 'Application', body: 'Dear team', files: [] });
+  const sending = await run.mail.sendDraft('a1', draft.id).catch(error => error); assert.deepEqual([sending.code, sending.question], ['MAIL_CONFIRMATION', undefined]);
+  assert.deepEqual(Object.keys(run.account().asks), ['get_message']); assert.equal(run.box.sent.length, 0);
+});

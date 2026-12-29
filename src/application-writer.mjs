@@ -1,11 +1,11 @@
 import { AppError } from './errors.mjs';
 import { cleanResumeText } from './profile-extract.mjs';
-import { shortLinks, signOff, signatureProblem, splitSignature } from './signature.mjs';
+import { linksOnce, linksTwice, shortLinks, signOff, signatureProblem, splitSignature } from './signature.mjs';
 import { GRADUATED, HAS_LINK, LACKS, SLOGAN_NAME, aboutTheJob, addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, properSubject, readAI, repeatedRun, requirements, roleForOne, shows, smallMistakes, standsWithout, strangeNames, studying, vocabulary, workFor, wrongGreeting } from './letter-facts.mjs';
 import { askedElsewhere, onlyElsewhere, positionNotes } from './pipeline/positions.mjs';
 
 // Raised when letters are held to more than before: waiting letters are then read once more (agent/letters.mjs).
-export const LETTER_VERSION = 6;
+export const LETTER_VERSION = 7;
 
 // Gmail's plain-text part hard-wraps lines; rebuild paragraphs and inline "<url>" links.
 export function unwrap(text) {
@@ -76,7 +76,7 @@ The paragraphs, in order:
 3. Education, exactly as the resume states it (degree, institution, graduation, grade). If graduation is still ahead (see today), they are pursuing the degree, not finished.
 4. Experience: the internship or job most relevant to this role, naming the concrete contributions and tools from the resume that match the job's requirements, and which duty of this job they prepare the candidate for. This paragraph is only about that one job; projects and tools made elsewhere come in the next one. State only what the resume says about that very job or project: never move a skill, tool or result from one to another, and never add one the job email asks for.
 5. Projects: two or three of the candidate's projects that best match the job, each called by its name; when workToUse is given, write about the projects it lists and no others. For each, say what it does and which duty or requirement of this job it relates to. If requirementsNotMet is not empty, add one sentence that names one or two of them as something the candidate would be learning in this role ("In this role I would be learning ..."); never claim them, and never write that the candidate lacks experience or has not worked with something. Leave that sentence out when it is empty.
-6. Closing: the resume is attached, and a courteous line thanking them for their time and consideration. You may add one or two work links (the ones closest to this job), written out in full and copied exactly from resumeLinks, the signature or past applications (never build a URL yourself); do so whenever asksForLinks is true. Only the resume is attached: never say that a GitHub, LinkedIn or portfolio page is attached or listed below. Ask no questions.
+6. Closing: the resume is attached, and a courteous line thanking them for their time and consideration. The signature below the letter carries the candidate's own pages already: never write a link that stands in it, and write no sentence that points to those pages. You may add one link to a piece of work close to this job, and do so when asksForLinks is true, but only one that resumeLinks has, written out in full and copied exactly (never build a URL yourself). Only the resume is attached: never say that a GitHub, LinkedIn or portfolio page is attached or listed below. Ask no questions.
 7. End with the signature exactly as given.
 Take the role and company only from the job email. If it names no specific role, write "the opportunity" and never turn the candidate's interests into a role title. If it names no company, write "your organisation"; a slogan such as "We're Hiring" is never a company.
 requirementsMet lists what this job asks for and the candidate's own material shows: build the letter on these. requirementsNotMet lists what it asks for and their material does not show: never write that they have experience, a foundation, knowledge or familiarity in any of these. workToUse, when given, lists the jobs and projects chosen for this letter, each with the requirements it shows: name a requirement only with a job or project that shows it, and take what you say about each from the resume.
@@ -112,7 +112,7 @@ const CONTENT_STOP = new Set(['would', 'learning', 'learn', 'your', 'their', 'te
 // Facts the letter states must come from the candidate's own material or the job email.
 // `least` is the fewest words that make a full letter. `today` tells whether the degree is still ahead. `strict` holds a letter
 // the model wrote to more: it must say something about this very job.
-export function checkLetter(letter, { sources, examples, jobText, candidate = null, jobSkills = [], neverClaim = [], least = 120, today = null, strict = false, entries = [], resume = '', company = '', position = null }) {
+export function checkLetter(letter, { sources, examples, jobText, candidate = null, jobSkills = [], neverClaim = [], least = 120, today = null, strict = false, entries = [], resume = '', company = '', position = null, signature = '' }) {
   // Links the person already shared in their own applications are theirs to reuse.
   // GitHub's owner and repository names ignore case, so a link that differs only in case is the same link; so is one without the last slash.
   const sameLink = url => /^https?:\/\/(?:www\.)?github\.com\//i.test(url) ? url.toLowerCase().replace(/\/+$/, '') : url.replace(/\/+$/, '');
@@ -205,6 +205,8 @@ export function checkLetter(letter, { sources, examples, jobText, candidate = nu
     const stranger = wrongGreeting(main, company, position?.post || jobText);
     if (stranger) notes.push(`The letter is written to ${stranger}, but this job is at ${company}.`);
     if (position) notes.push(...positionNotes({ subject: letter.subject, body: main }, position));
+    const twice = linksTwice(main, signature);
+    if (twice.length) notes.push(`The letter writes a link that your signature or the letter has already: ${[...new Set(twice)].slice(0, 3).join(', ')}. Each link belongs there once.`);
     notes.push(...smallMistakes(main, { jobText }));
     if (asksForLinks(jobText) && /https?:\/\//.test(String(sources)) && !HAS_LINK.test(letter.body)) notes.push('The job asks for links to your work, and the letter has none.');
   }
@@ -230,17 +232,17 @@ const ownSkills = (jobText, skills, position) => { const named = namedSkills(job
 // What a letter may draw on and what it is checked against: your resume, profile, closest work and signature, and the job.
 // `position` is the job's own position where its post offers several (pipeline/positions.mjs).
 export function letterFacts({ profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [], position = null, today = new Date().toISOString() }) {
-  // References learned before the logistics rule are cleaned here too.
-  const examples = (style.examples || []).slice(0, 2).map(example => ({ ...example, body: withoutLogistics(example.body) }));
   // `full` is what the model sees; `sign` ends the letter, with its links written short.
   const own = signature || style.signature || '', full = signOff(own, profile.name), sign = shortLinks(full);
+  // References learned before the logistics rule are cleaned here too, and none shows the links of the signature a second time.
+  const examples = (style.examples || []).slice(0, 2).map(example => ({ ...example, body: linksOnce(withoutLogistics(example.body), sign) }));
   // The resume's hyperlinks travel separately so a long resume cannot push them out of the prompt.
   const [resumeBody, linkBlock = ''] = cleanResumeText(resumeText).split(/\n+Document links\n/);
   const resume = resumeBody.slice(0, 7000), resumeLinks = linkBlock.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 40), jobText = `${job.subject}\nFrom: ${job.from}\nReceived: ${humanDate(job.receivedAt)}\n${readAI(String(job.text).slice(0, 6000))}`;
   // Each job and project of the resume, with what the profile adds about it.
   const more = [String(profile.projects || ''), ...evidence].flatMap(text => String(text).split('\n')), entries = entriesOf(resumeBody).map(entry => ({ ...entry, text: [entry.text, ...more.filter(line => entry.named.test(line))].join('\n') }));
   const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, full, sign].join('\n'), ends = { signature: own, name: profile.name };
-  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}\n${readAI(position?.post || '')}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, company: String(alert.company || ''), position, ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
+  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}\n${readAI(position?.post || '')}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, company: String(alert.company || ''), position, signature: sign, ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
   // Sentences that claim what the job asks for and your own material does not show are left out, when the letter stands without them.
   const known = vocabulary(candidate, { tools: true }), asked = vocabulary(jobText), asks = requirements(ownSkills(jobText, alert.skills, position), candidate);
   const claimsTooMuch = sentence => LACKS.test(sentence) || (/\bbe learning\b/i.test(sentence) && knownAlready(sentence, candidate, alert.company).length > 0) || (!/\blearn(?:ing|t)?\b/i.test(sentence) && !aboutTheJob(sentence) && (borrowedClaims(sentence, known, asked, { done: true }).length > 0 || asks.notMet.some(skill => shows(vocabulary(sentence), skill))));
@@ -248,10 +250,12 @@ export function letterFacts({ profile, resumeText = '', job, alert, style = {}, 
   const elsewhere = body => new Set(misplaced(body, entries, asks.met).map(item => item.sentence.trim()));
   const withoutClaims = body => { const wrong = elsewhere(body); return body.split('\n\n').map((paragraph, index) => index < 1 ? paragraph : sentences(paragraph).filter((sentence, at) => (index === 1 && at === 0) || !(claimsTooMuch(sentence) || wrong.has(sentence.trim()) || (position && askedElsewhere(sentence, position).length))).join(' ')).filter(Boolean).join('\n\n'); };
   // The letter's own text without the small mistakes code can put right, and with the links a post asks for.
-  const tidy = body => { const text = polish(body, { jobText, resume: !!resumeText }); return asksForLinks(jobText) ? addLinks(text, [...resumeLinks, full].join('\n')) : text; };
+  const tidy = body => { const text = polish(linksOnce(body, sign), { jobText, resume: !!resumeText }); return asksForLinks(jobText) ? addLinks(text, [...resumeLinks, full].join('\n'), sign) : text; };
   // The same for a whole letter from before, its signature included.
   const tidied = body => { const closingAt = body.search(CLOSING); return `${tidy(splitSignature(closingAt >= 0 ? body.slice(0, closingAt) : body, ends).main.trim())}\n\n${sign}`.slice(0, 12000); };
-  return { examples, full, sign, ends, resume, resumeLinks, jobText, check, tidy, tidied, withoutClaims, tooMuch: body => { const wrong = elsewhere(body); return sentences(body).filter(sentence => claimsTooMuch(sentence) || wrong.has(sentence.trim())); }, asks, work: entries.length > 1 ? workFor(asks.met, entries) : null };
+  // The links to choose from: those the signature does not carry.
+  const workLinks = resumeLinks.filter(line => !linksTwice(line, sign).length);
+  return { examples, full, sign, ends, resume, resumeLinks: workLinks, jobText, check, tidy, tidied, withoutClaims, tooMuch: body => { const wrong = elsewhere(body); return sentences(body).filter(sentence => claimsTooMuch(sentence) || wrong.has(sentence.trim())); }, asks, work: entries.length > 1 ? workFor(asks.met, entries) : null };
 }
 
 // The model's answer as a letter: { letter, body, signed(text) }, without its own closing; `signed` ends a text with yours.
@@ -325,6 +329,8 @@ export async function writeApplication({ provider, model, profile, resumeText = 
 // A letter changed the way you asked ("make it shorter", "mention my Tracker project"). It is held to the same checks as any
 // other letter; returns { body, notes, model }. The subject stays as it was.
 export async function reviseLetter({ provider, model, profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [], letter, how }) {
+  // Asked for a link, the letter gets it.
+  const aboutLinks = /\b(?:links?|urls?|github|linkedin|portfolio|website)\b/i.test(how);
   const { full, sign, ends, resume, resumeLinks, jobText, check } = letterFacts({ profile, resumeText, job, alert, style, signature, evidence, neverClaim });
   const closingAt = letter.body.search(CLOSING), current = splitSignature(closingAt >= 0 ? letter.body.slice(0, closingAt) : letter.body, ends).main.trim(), length = (current.match(/\S+/g) || []).length;
   const shorter = /\b(?:short\w*|brief\w*|concise|trim|cut|tight\w*|crisp)\b/i.test(how), target = shorter ? Math.max(135, Math.round(length * 0.65)) : 0;
@@ -336,7 +342,7 @@ export async function reviseLetter({ provider, model, profile, resumeText = '', 
   ];
   const ask = async list => {
     const result = await provider.generate({ model, schema, numCtx: 12288, numPredict: 1500, timeoutMs: 300_000, messages: list });
-    const { body, signed } = readLetter(result.text, sign, ends), whole = signed(body), notes = check({ subject: letter.subject, body: whole });
+    const { body: written, signed } = readLetter(result.text, sign, ends), body = aboutLinks ? written : linksOnce(written, sign), whole = signed(body), notes = check({ subject: letter.subject, body: whole });
     const clean = signed(withoutLogistics(body)), left = clean === whole ? notes : check({ subject: letter.subject, body: clean });
     return { ...(left.length < notes.length ? { body: clean, notes: left } : { body: whole, notes }), all: notes, model: result.model, raw: result.text };
   };

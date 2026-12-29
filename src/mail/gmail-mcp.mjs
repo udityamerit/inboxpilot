@@ -31,6 +31,10 @@ async function readBody(response) {
 // Google's own wording, made into something a person can act on. `refused` says that nothing was done: a send that ends
 // this way did not go out.
 const refused = (code, message, status = 502) => Object.assign(new AppError(code, message, status), { refused: true });
+// Reading can need your OK as well: in the account of a school or a company, Google may ask before it shows an email from
+// outside. Such a question is about the account, not about an email that goes out. `question` is the call it was about.
+const READS = new Set(['search_threads', 'get_thread', 'get_message']);
+const readQuestion = (tool, args, confirmation) => Object.assign(refused('READ_CONFIRMATION', 'Google asks for your OK before InboxPilot may read some emails in this account. Choose Answer Google under Accounts & schedules.', 409), { question: { tool, args }, ...(confirmation ? { confirmation } : {}) });
 function refusal(text, status, error = {}) {
   const words = String(text || ''), reasons = (error.details || []).map(item => item?.reason), code = Number(error.code) || status;
   if (reasons.includes('UserDeniedAction') || /user declined the confirmation/i.test(words)) return refused('MAIL_DENIED', 'You chose not to allow it, so nothing was sent.', 409);
@@ -56,8 +60,9 @@ function confirmationNeeded(result = null) {
 export class McpClient {
   // `token()` gives an access token, and `expired()` forgets it after a 401 so the next one is fresh. `spend(cost)` counts
   // a request before it is made and throws when the day's requests are used up; `empty()` hears from Google that they are.
-  constructor({ token, expired = () => {}, spend = () => {}, empty = () => {}, endpoint = GMAIL_MCP, fetchImpl = (...args) => globalThis.fetch(...args) }) {
-    Object.assign(this, { token, expired, spend, empty, endpoint, fetch: fetchImpl, id: 0 });
+  // `held(tool)` says that Google's question about reading this way still waits for you, so nothing is asked meanwhile.
+  constructor({ token, expired = () => {}, spend = () => {}, empty = () => {}, held = () => false, endpoint = GMAIL_MCP, fetchImpl = (...args) => globalThis.fetch(...args) }) {
+    Object.assign(this, { token, expired, spend, empty, held, endpoint, fetch: fetchImpl, id: 0 });
   }
 
   meta() {
@@ -97,7 +102,8 @@ export class McpClient {
   // `answer` is your choice in Google's form for this very call: { state, choice }.
   async callTool(name, args, answer = null) {
     const reply = answer ? { requestState: answer.state, inputResponses: { approval_choice: { action: 'accept', content: { approval_choice: answer.choice } } } } : {};
-    const result = await this.rpc('tools/call', { name, arguments: args, ...reply });
+    if (!answer && READS.has(name) && this.held(name)) throw readQuestion(name, args);
+    const result = await this.rpc('tools/call', { name, arguments: args, ...reply }).catch(error => { throw error.code === 'MAIL_CONFIRMATION' && READS.has(name) ? readQuestion(name, args, error.confirmation) : error; });
     if (result.structuredContent) return result.structuredContent;
     const text = (result.content || []).find(part => part.type === 'text')?.text;
     try { return text ? JSON.parse(text) : {}; } catch { throw refusal('', 0); }
@@ -140,6 +146,7 @@ export class GmailMcp extends MailGateway {
   constructor(google, { fetchImpl, meter = new RequestMeter(), now = Date.now } = {}) {
     super('Gmail MCP');
     Object.assign(this, { google, fetchImpl, meter, now });
+    this.held = () => false;      // whether Google's question about reading an account with a tool waits for you (switch.mjs)
     this.summaries = new Map();   // what a search already told about a message, in memory only
     this.threads = new Map();     // long threads read whole, until they grow
   }
@@ -154,9 +161,10 @@ export class GmailMcp extends MailGateway {
     // Looking at a draft is one request; ten open ones are looked at every half hour, two every quarter.
     return { live: this.meter.every(app, this.sharing(accountId)), drafts: this.spent(accountId) ? Infinity : Math.max(15, drafts * 3) * 60000 };
   }
-  client(accountId) {
+  client(accountId, { held = tool => this.held(accountId, tool) } = {}) {
     const app = this.app(accountId);
     return new McpClient({
+      held,
       token: () => this.google.accessToken(accountId), expired: () => this.google.access?.delete(accountId),
       spend: cost => { if (this.meter.left(app) < cost) throw refused('RATE_LIMIT', this.usedUp()); this.meter.add(app, cost); },
       empty: () => this.meter.empty(app), ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
@@ -164,6 +172,15 @@ export class GmailMcp extends MailGateway {
   }
   // A read that shows nothing, to learn whether Google lets this account in here.
   async probe(accountId) { await this.client(accountId).callTool('search_threads', { query: 'in:inbox newer_than:1d', pageSize: 1, view: 'THREAD_VIEW_IDS_ONLY' }); return true; }
+
+  // ---------- Google's question about reading ----------
+  // A question counts for one exact call and for seven days, so it is fetched anew when you want to answer it. Null: Google
+  // asks nothing here any more.
+  async ask(accountId, { tool, args }) {
+    try { await this.client(accountId, { held: () => false }).callTool(tool, args); return null; }
+    catch (error) { if (error.code === 'READ_CONFIRMATION' && error.confirmation) return error.confirmation; throw error; }
+  }
+  async answer(accountId, { tool, args }, answer) { return this.client(accountId).callTool(tool, args, answer); }
 
   // ---------- Reading ----------
   remember(accountId, message, threadId) {
@@ -210,7 +227,7 @@ export class GmailMcp extends MailGateway {
   async message(accountId, id, { quick = false } = {}) {
     const mcp = this.client(accountId), message = await mcp.callTool('get_message', { messageId: id, messageFormat: 'FULL_CONTENT' });
     const from = sender(message), attachments = (message.attachments || []).map(file => ({ name: file.filename || '', mimeType: file.mimeType || 'application/octet-stream', id: '', size: 0, locked: true }));
-    const headers = quick || attachments.length ? {} : await mcp.callTool('get_message', { messageId: id, messageFormat: 'RAW' }).then(found => headersOf(found.raw), error => { if (error.refused && !['RATE_LIMIT', 'MCP_FORBIDDEN', 'MCP_API_DISABLED'].includes(error.code)) return {}; throw error; });
+    const headers = quick || attachments.length ? {} : await mcp.callTool('get_message', { messageId: id, messageFormat: 'RAW' }).then(found => headersOf(found.raw), error => { if (error.refused && !['RATE_LIMIT', 'MCP_FORBIDDEN', 'MCP_API_DISABLED', 'READ_CONFIRMATION'].includes(error.code)) return {}; throw error; });
     return {
       id: message.id || id, threadId: message.threadId || '', subject: message.subject || '(No subject)', from: from.email, replyTo: address(headers['reply-to'] || '') || from.email, fromName: from.name,
       messageId: headers['message-id'] || '', receivedAt: new Date(timeOf(message) || this.now()).toISOString(),

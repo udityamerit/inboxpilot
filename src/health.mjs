@@ -45,6 +45,10 @@ const CODES = {
   GOOGLE_API: ['Google refused a request.', 'Look at the answer number of this problem.'],
   MCP_API_DISABLED: ['The Gmail MCP API is not turned on for this Google app.', 'The account card shows the step. Check that it is clear enough.'],
   MCP_FORBIDDEN: ['This Google app is not set up as an AI assistant.', 'The account card shows the step. Check that it is clear enough.'],
+  READ_CONFIRMATION: ['Google wants the person’s OK before it shows some emails of an account.', 'Nothing is broken: the account card has Answer Google. Check that it is seen.'],
+  MAIL_CONFIRMATION: ['Google wants the person’s OK before InboxPilot may do this.', 'Up to version 0.11.8 this was mostly about reading, which InboxPilot then did the older way. Since 0.11.9 the account card has Answer Google.'],
+  MAIL_DENIED: ['The person told Google not to allow it.', 'Nothing to do.'],
+  MAIL_UNSUPPORTED: ['Google’s way for AI tools cannot do this step.', 'Say what the person can do in Gmail instead.'],
   MAIL_POLICY: ['The organisation behind a Google account does not allow this.', 'Say so before the person tries again.'],
   AUTH_REVOKED: ['The Google sign-in has ended.', 'Usual every 7 days while the Google app is in testing. Make connecting again one step.'],
   GOOGLE_AUTH: ['Google did not accept the sign-in details.', 'Check the steps for the Google app.'],
@@ -52,6 +56,19 @@ const CODES = {
   MISSING_SCOPE: ['A permission was not granted at sign-in.', 'Show more clearly which boxes to tick.'],
   SEND_UNCERTAIN: ['The connection broke while an application was sent.', 'Check how the result is looked up afterwards.'],
   SEND_REFUSED: ['Gmail refused to send an application.', 'Look at the answer number of this problem.'],
+  DRAFT_STORE: ['An application could not be stored in Gmail’s Drafts.', 'Check that it is tried again by itself.'],
+  DRAFT_DELETE: ['A draft could not be deleted in Gmail.', 'Say that the person can delete it in Gmail.'],
+  DRAFT_MISSING: ['An application was no longer there.', 'Check that the page shows the state of now.'],
+  DRAFT_CHANGED: ['A draft had been changed in Gmail in the meantime.', 'Expected: the new version has to be read first.'],
+  DRAFT_INVALID: ['A letter was not good enough to be shown.', 'Check the writing step with this model.'],
+  ATTACHMENT_MISSING: ['The resume of an application was no longer in InboxPilot.', 'Check that a waiting application gets the resume of now when its own is removed.'],
+  ATTACHMENT_CHANGED: ['A resume had changed since the application was approved.', 'Expected: it has to be approved again.'],
+  RESUME_REQUIRED: ['No resume was there to attach.', 'Show earlier where to add one.'],
+  SENDING_PAUSED: ['Sending was paused.', 'Expected: the person is asked whether to resume it.'],
+  GITHUB_LIMIT: ['GitHub’s reads for one internet connection were used up for this hour.', 'Nothing is broken: it works again within the hour. One import takes two of the 60 reads; other programs on the same connection count too.'],
+  GITHUB_ERROR: ['GitHub could not be read.', 'Look whether it works again later.'],
+  PORTFOLIO_ERROR: ['The portfolio page could not be opened.', 'Check what kind of page it is.'],
+  PORTFOLIO_EMPTY: ['The portfolio page had too little text to read.', 'Collect the kinds of pages that fail.'],
   DOCUMENT_ERROR: ['A document could not be read.', 'Collect the kinds of files that fail.'],
   DOCUMENT_TIMEOUT: ['Reading a document took too long.', 'Check large files with many pages.'],
   NO_TEXT: ['A document had no text, usually a scan.', 'Explain the way out more clearly.'],
@@ -79,7 +96,7 @@ const CODES = {
 const KINDS = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'AbortError', 'TimeoutError', 'DOMException', 'AppError']);
 const CODE = /^[A-Z][A-Z0-9_]{2,40}$/, ROUTE = /^\/api\/[a-z]+(?:[/-][a-z]+){0,5}$/, STEP = /^[a-z][a-z -]{1,40}$/, PLACE = /^(?:src|public)\/(?:[a-z][a-z0-9-]*\/){0,3}[a-z][a-z0-9-]*\.(?:mjs|js):\d{1,6}$/;
 // Codes that only answer something you typed or chose. They count little, but many of them point to an unclear page.
-const GUIDANCE = new Set(['SETTINGS', 'PROFILE', 'ROUTINE', 'ASK_QUESTION', 'FILE_TYPE', 'FILE_SIZE', 'FILE_DATA', 'NO_TEXT', 'JOB_TEXT', 'PASSPHRASE_WRONG', 'PASSPHRASE_WEAK', 'PASSPHRASE_WAIT', 'LOCKED', 'CANCELLED', 'UNAUTHORIZED', 'FORBIDDEN', 'LINK_EXPIRED', 'NOT_FOUND', 'COMMAND_LIST_CHANGED', 'COMMAND_DONE', 'BUSY', 'GITHUB_USER', 'PORTFOLIO_URL', 'OVERLEAF_URL', 'TIMEZONE', 'SCHEDULE', 'MODEL_REQUIRED', 'PROFILE_REQUIRED', 'NOT_INSTALLED', 'SENDING_PAUSED']);
+const GUIDANCE = new Set(['SETTINGS', 'PROFILE', 'ROUTINE', 'ASK_QUESTION', 'FILE_TYPE', 'FILE_SIZE', 'FILE_DATA', 'NO_TEXT', 'JOB_TEXT', 'PASSPHRASE_WRONG', 'PASSPHRASE_WEAK', 'PASSPHRASE_WAIT', 'LOCKED', 'CANCELLED', 'UNAUTHORIZED', 'FORBIDDEN', 'LINK_EXPIRED', 'NOT_FOUND', 'COMMAND_LIST_CHANGED', 'COMMAND_DONE', 'BUSY', 'GITHUB_USER', 'PORTFOLIO_URL', 'OVERLEAF_URL', 'TIMEZONE', 'SCHEDULE', 'MODEL_REQUIRED', 'PROFILE_REQUIRED', 'NOT_INSTALLED', 'SENDING_PAUSED', 'READ_CONFIRMATION', 'MAIL_DENIED', 'GOOGLE_QUESTION', 'DRAFT_CHANGED', 'ATTACHMENT_CHANGED', 'GITHUB_LIMIT']);
 const NEVER = new Set(['CANCELLED', 'LOCKED', 'UNAUTHORIZED', 'FORBIDDEN', 'LINK_EXPIRED', 'PASSPHRASE_WRONG', 'PASSPHRASE_WAIT']);
 
 // Places in InboxPilot's own files, and the name of a library, from an error's stack. Folders of the PC never pass.
@@ -158,9 +175,10 @@ export class HealthLog {
   crash(error) { this.problem('service', 'sudden end', error); this.write(); }
   clear() { this.data = { problems: [], timeline: [], times: {}, running: this.data.running, since: new Date(this.now()).toISOString() }; this.write(); return this.publicState(); }
 
+  // What fails in the version of now comes first. An earlier version may have had problems that are long solved.
   ranked() {
     const worth = { bug: 5, failure: 3, guidance: 1 };
-    return this.data.problems.map(item => ({ ...item, areaName: AREAS[item.area], why: CODES[item.code]?.[0] || (item.weight === 'guidance' ? 'InboxPilot asked for something else than what was entered.' : 'InboxPilot could not finish this step.'), look: CODES[item.code]?.[1] || (item.weight === 'bug' ? 'Open the place given for this problem.' : 'Look up this code in the source.'), rank: worth[item.weight] * Math.log2(1 + item.count) * (1 + Math.min(item.days.length, 10) / 5) })).sort((a, b) => b.rank - a.rank);
+    return this.data.problems.map(item => ({ ...item, current: item.version === this.version, areaName: AREAS[item.area], why: CODES[item.code]?.[0] || (item.weight === 'guidance' ? 'InboxPilot asked for something else than what was entered.' : 'InboxPilot could not finish this step.'), look: CODES[item.code]?.[1] || (item.weight === 'guidance' ? 'Check that the page says clearly what is needed.' : item.places.length ? 'Open the place given for this problem.' : 'Look up this code in the source.'), rank: worth[item.weight] * Math.log2(1 + item.count) * (1 + Math.min(item.days.length, 10) / 5) })).sort((a, b) => b.current - a.current || b.rank - a.rank);
   }
   times() { return Object.fromEntries(Object.entries(TIMES).filter(([kind]) => this.data.times[kind]?.length).map(([kind, label]) => [kind, { label, ...spread(this.data.times[kind]) }])); }
   publicState() {
@@ -171,7 +189,7 @@ export class HealthLog {
   // The report: the same facts as text to read, and as tables and one file to work with.
   report({ settings = {}, usage = {}, live = null } = {}) {
     const at = new Date(this.now()).toISOString(), problems = this.ranked(), times = this.times(), system = { ...this.system(), ...liveFacts(live) };
-    const data = { report: 'InboxPilot health report', format: 1, id: randomUUID(), savedAt: at, since: this.data.since, version: this.version, system, settings: cleanSettings(settings), usage: cleanUsage(usage), lookFirst: advice(problems, times, system), problems: problems.map(({ rank, ...item }) => item), times, timeline: this.data.timeline };
+    const data = { report: 'InboxPilot health report', format: 1, id: randomUUID(), savedAt: at, since: this.data.since, version: this.version, system, settings: cleanSettings(settings), usage: cleanUsage(usage), lookFirst: advice(problems, times, system, this.version), problems: problems.map(({ rank, ...item }) => item), times, timeline: this.data.timeline };
     return data;
   }
   zip(facts) {
@@ -228,10 +246,21 @@ const COUNTS = ['accounts', 'emails', 'cards', 'drafts', 'resumes', 'conversatio
 const cleanUsage = usage => Object.fromEntries(COUNTS.filter(key => Number.isInteger(usage[key]) && usage[key] >= 0).map(key => [key, usage[key]]));
 export const usageOf = state => ({ accounts: state.accounts.length, emails: Object.keys(state.processed || {}).length, cards: state.alerts.length, drafts: state.drafts.length, resumes: state.attachments.length, conversations: (state.conversations || []).length, commands: (state.commands || []).length, routines: (state.routines || []).length, passages: (state.knowledge || []).length });
 
-// What would help most, from what failed and how long things took.
-function advice(problems, times, system) {
-  const out = [], slow = times.answer?.median > 30000, own = system['model runs on'];
+// The same failure in the same part is one entry, whatever step or version it was seen in; the newest version is named.
+function alike(problems) {
+  const found = new Map();
+  for (const item of problems) {
+    const key = `${item.area} ${item.code}`, same = found.get(key);
+    if (!same) found.set(key, { ...item });
+    else Object.assign(same, { count: same.count + item.count, ...(item.last > same.last ? { last: item.last, version: item.version } : {}) });
+  }
+  return [...found.values()];
+}
+// What would help most, from what failed in this version and how long things took.
+function advice(all, times, system, version) {
+  const out = [], problems = alike(all.filter(item => item.current)), before = alike(all.filter(item => !item.current && item.weight !== 'guidance')).filter(item => !problems.some(now => now.area === item.area && now.code === item.code)), slow = times.answer?.median > 30000, own = system['model runs on'];
   for (const item of problems.filter(entry => entry.weight !== 'guidance').slice(0, 5)) out.push(`${item.areaName}: ${item.why} ${item.look}${item.places[0] ? ` (${item.places[0]})` : ''}`);
+  if (before.length) out.push(`Only in earlier versions, not in ${version} so far: ${before.slice(0, 6).map(item => `${item.areaName}, ${item.code} (${item.count} ${item.count === 1 ? 'time' : 'times'}, last in ${item.version})`).join('; ')}.`);
   if (slow) out.push(`The model usually takes ${Math.round(times.answer.median / 1000)} seconds for one answer${own === 'processor' ? ' and runs on the processor' : ''}. A smaller model or shorter texts would help most on this PC.`);
   if (times.start?.median > 15000) out.push(`Starting takes ${Math.round(times.start.median / 1000)} seconds.`);
   const unclear = problems.filter(entry => entry.weight === 'guidance' && entry.count >= 5)[0]; if (unclear) out.push(`${unclear.areaName}: the same message (${unclear.code}) came ${unclear.count} times. The page may not say clearly enough what to enter.`);

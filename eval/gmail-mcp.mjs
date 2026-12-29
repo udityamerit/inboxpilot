@@ -8,14 +8,26 @@ const dotless = email => { const [local, domain] = String(email).toLowerCase().s
 const day = text => Date.parse(`${text.replaceAll('/', '-')}T00:00:00Z`);
 export const CHOICES = [['ALLOW_ONCE', 'Allow once'], ['ALLOW_AUDIENCE_ALWAYS', 'Always allow for this recipient'], ['ALLOW_TOOL_ALWAYS', 'Always allow this tool'], ['DENY_ONCE', 'Don’t allow']];
 
+const READING = [CHOICES[0], ['ALLOW_OWNER_ALWAYS', 'Always allow for this owner'], CHOICES[2], CHOICES[3]];
+
 export class McpMailbox {
-  // `asks` is what Google does before an email goes out: it asks, unless you allowed the tool for good.
-  constructor({ messages = [], now = Date.now, asks = true, refuse = null } = {}) {
-    Object.assign(this, { now, asks, refuse, count: 0, messages: messages.map(message => ({ to: [], labels: ['INBOX'], attachments: [], ...message })), drafts: new Map(), calls: [], forms: new Map(), always: false });
+  // `asks` is what Google does before an email goes out: it asks, unless you allowed the tool for good. With `inside`, the
+  // domain of a school or a company, it also asks before it shows an email from anywhere else.
+  constructor({ messages = [], now = Date.now, asks = true, inside = '', refuse = null } = {}) {
+    Object.assign(this, { now, asks, inside, refuse, count: 0, messages: messages.map(message => ({ to: [], labels: ['INBOX'], attachments: [], ...message })), drafts: new Map(), calls: [], forms: new Map(), allowed: new Set() });
     this.fetchImpl = (url, options) => this.answer(url, options);
   }
   get sent() { return this.messages.filter(message => message.labels.includes('SENT')); }
   named(name) { return this.calls.filter(call => call.name === name); }
+
+  // The question Google has about this call: what it says, and what you may answer.
+  question(name, args) {
+    if (this.allowed.has(name)) return null;
+    if (name === 'send_message') return this.asks ? ['InboxPilot wants to **send an email** to ' + this.recipients(args).join(', '), CHOICES] : null;
+    const touched = !this.inside ? [] : name === 'get_message' ? this.messages.filter(message => message.id === args.messageId) : name === 'get_thread' ? this.messages.filter(message => message.threadId === args.threadId) : [];
+    const outside = touched.filter(message => !message.from.endsWith(`@${this.inside}`));
+    return outside.length ? ['InboxPilot wants to **read an email** from ' + outside[0].from, READING] : null;
+  }
 
   async answer(url, options) {
     if (url !== GMAIL_MCP) throw new Error(`Only Google's Gmail MCP server may be asked, not ${url}`);
@@ -29,17 +41,18 @@ export class McpMailbox {
     if (body.method !== 'tools/call') return say({ result: { tools: [] } });
     const fail = (message, extra = {}) => say({ result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: message }], ...extra } });
     try {
-      if (params.name === 'send_message' && this.asks && !this.always) {
+      const question = this.question(params.name, params.arguments);
+      if (question) {
         const bound = JSON.stringify([params.name, params.arguments]), form = this.forms.get(params.requestState), choice = params.inputResponses?.approval_choice;
         if (!form || form !== bound || !choice) {
           if (!meta[`${PREFIX}clientCapabilities`].elicitation?.form) return say({ error: { code: -32021, message: 'Use a client that supports form elicitation to perform this action.' } }, 400);
           const state = `form-${++this.count}`; this.forms.set(state, bound);
-          return say({ result: { resultType: 'input_required', requestState: state, inputRequests: { approval_choice: { method: 'elicitation/create', params: { mode: 'form', message: 'InboxPilot wants to **send an email** to ' + this.recipients(params.arguments).join(', '), requestedSchema: { type: 'object', properties: { approval_choice: { type: 'string', title: 'Allow this?', enum: CHOICES.map(item => item[0]), enumNames: CHOICES.map(item => item[1]) } }, required: ['approval_choice'] } } } } } });
+          return say({ result: { resultType: 'input_required', requestState: state, inputRequests: { approval_choice: { method: 'elicitation/create', params: { mode: 'form', message: question[0], requestedSchema: { type: 'object', properties: { approval_choice: { type: 'string', title: 'Allow this?', enum: question[1].map(item => item[0]), enumNames: question[1].map(item => item[1]) } }, required: ['approval_choice'] } } } } } });
         }
         this.forms.delete(params.requestState);
         const answer = choice.action === 'accept' ? choice.content.approval_choice : 'DENY_ONCE';
         if (answer === 'DENY_ONCE') return fail('Action canceled. The user declined the confirmation request.', { _meta: { 'google.com/error': { code: 400, status: 'FAILED_PRECONDITION', details: [{ reason: 'UserDeniedAction' }] } } });
-        if (answer === 'ALLOW_TOOL_ALWAYS') this.always = true;
+        if (answer === 'ALLOW_TOOL_ALWAYS') this.allowed.add(params.name);
       }
       const result = this[params.name](params.arguments);
       return say({ result: { resultType: 'complete', structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] } });

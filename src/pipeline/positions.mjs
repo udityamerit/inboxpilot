@@ -27,15 +27,18 @@ const START = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E3•●▪◦‣*·
 const TITLE = /\b(?:intern(?:ship)?|trainee|engineer|developer|analyst|scientist|designer|architect|consultant|associate|manager|administrator|tester|programmer|researcher|specialist|executive|apprentice)s?\b/i;
 const heading = line => String(line).normalize('NFKC').replace(START, '').replace(LABEL, '').trim();
 const LISTED = /\b(?:positions|roles|openings|profiles|vacancies)\b[^:\n]{0,30}[:\-–][^\n]*(?:,|\/|\||&|\band\b)/i;
-export function severalLikely(text, role = '') {
-  if (!role) return true;
+// The titles a post writes on lines of their own.
+export function titlesOf(text) {
   const found = [];
   for (const line of String(text || '').split('\n')) for (const part of heading(line).split(/\s*[|\t]\s*/)) {
     if (part.length < 4 || part.length > 70 || part.split(/\s+/).length > 8 || /[.?!]$|@/.test(part) || !TITLE.test(part) || !roleName(part)) continue;
     if (!found.some(title => sameTitle(title, part))) found.push(part);
   }
-  return found.length > 1 || LISTED.test(String(text || ''));
+  return found;
 }
+export const severalLikely = (text, role = '') => !role || titlesOf(text).length > 1 || LISTED.test(String(text || ''));
+// The company of a job, told by the titles alone, before the positions are read.
+export const employerIn = (text, { company, role, address }) => employerOf(text, { company, address, title: role, others: titlesOf(text).filter(title => !sameTitle(title, role)) });
 
 // ---------- Reading them ----------
 const SCHEMA = { type: 'object', properties: { positions: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, skills: { type: 'array', items: { type: 'string' } } }, required: ['title', 'skills'], additionalProperties: false } } }, required: ['positions'], additionalProperties: false };
@@ -106,23 +109,34 @@ function suits(position, candidate, interests) {
 const LEAD = /^(?:(?:a |an |some |any )?(?:very )?(?:strong|good|basic|sound|solid|working|practical|prior|hands-on|deep|excellent|proven)(?:,? (?:and )?))*(?:programming skills|knowledge|understanding|familiarity|experience|proficiency|exposure|expertise|interest|skills?)\s+(?:of|in|with|on|to|working (?:on|with))\s+/i;
 const plainSkills = skills => [...new Set(skills.flatMap(skill => skill.replace(LEAD, '').split(/\s+or\s+|\s+&\s+|[,;]\s*/i)).map(skill => skill.replace(LEAD, '').trim()).filter(Boolean))];
 // The company a position is at. The text before an address can begin with the post of another company, whose own way to apply
-// is a form. The name at the address then counts, where it stands after that company's positions and before this one.
-function companyOf(post, company, address, own, others) {
-  const at = companyFromAddress(post, address), text = joined(post), last = name => text.lastIndexOf(joined(name)), first = (name, from) => text.indexOf(joined(name), from);
-  if (!at || !company || joined(at) === joined(company) || last(company) < 0) return company;
-  const named = first(at, last(company)); if (named < 0 || last(at) < 0 || first(at, 0) < last(company)) return company;
-  return first(own.title, named) > named && others.some(item => { const title = first(item.title, last(company)); return title > 0 && title < named; }) ? at : company;
+// is a form. The name at the address then counts, where the text itself shows that the first post is over before this position
+// begins: that name, or how to apply to the first post, stands between the positions of the two. An agency or partner that only
+// collects applications is not the company. `title` is this position, `others` the titles of the rest, and `greeted` the company
+// a letter for it greets, which decides where the name comes only after the position.
+const WAY = /\b(?:apply|register|registration|fill)\b[^]{0,60}?\b(?:form|link|here|below|page|portal|website|online|weblink)\b|\b(?:form|link)\b[^]{0,30}?\b(?:apply|registration|weblink)\b/g;
+const PARTNER = /\b(?:agency|consultanc\w+|staffing|partner\w*|on behalf|(?:hiring|recruiting|openings?|roles?|positions?|vacanc\w+)\b[^.\n]{0,40}\bfor (?:our|its|their|a) clients?|recruiters?|recruitment (?:firm|company|team at)|placement (?:firm|company)|arranged by|managed by|through|via)\b/i;
+export function employerOf(post, { company = '', address = '', title = '', others = [], greeted = '' }) {
+  const at = companyFromAddress(post, address), text = joined(String(post || '').replace(/https?:\/\/\S+/gi, ' weblink ')), first = (name, from = 0) => tokens(name).length ? text.indexOf(joined(name), from) : -1, last = name => text.lastIndexOf(joined(name));
+  if (!at || !company || !title || joined(at) === joined(company) || last(company) < 0) return company;
+  if (String(post).split('\n').some(line => stands(line, at) && PARTNER.test(line))) return company;
+  const over = last(company), named = first(at), own = first(title);
+  // The other company is not named again, and one of its positions stands before this one.
+  const theirs = others.map(name => first(name, first(company))).filter(place => place >= 0 && place < own); if (own < 0 || over > own || named < over || !theirs.length) return company;
+  const start = Math.min(...theirs);
+  if (named > start && named < own) return at;
+  const applied = [...text.matchAll(WAY)].some(found => found.index > start && found.index > over && found.index < own);
+  return named > own && (applied || (greeted && joined(greeted) === joined(at))) ? at : company;
 }
 // What a letter is written from when its post offers several positions: { title, skills, text, others, elsewhere }, where
 // `elsewhere` is what the post asks only of the others. null when the post offers one, or none of them is surely this one.
 // `post` is the whole text again, which names are checked against, and `company` the one this position is at.
-export function ownPosition(post, { positions: read = [], title = '', skills = [], candidate = '', interests = '', choose = false, company = '', address = '' } = {}) {
+export function ownPosition(post, { positions: read = [], title = '', skills = [], candidate = '', interests = '', choose = false, company = '', address = '', greeted = '' } = {}) {
   // "Intern" alone names no position.
   const positions = read.filter(item => wordsOf(item.title).some(word => !LEVEL.has(word))).map(item => ({ ...item, skills: plainSkills(item.skills) }));
   if (positions.length < 2) return null;
   const own = title ? matchPosition(positions, title) : choose ? positions.map((item, at) => ({ item, at, worth: suits(item, candidate, interests) })).sort((a, b) => b.worth - a.worth || a.at - b.at)[0].item : null;
   if (!own) return null;
-  const others = positions.filter(item => item !== own), employer = companyOf(post, company, address, own, others), { text, narrowed } = focusOn(post, positions, own, [employer, companyFromAddress(post, address)]), key = skill => tokens(skill).map(single).join(' '), mine = new Set(own.skills.map(key));
+  const others = positions.filter(item => item !== own), employer = employerOf(post, { company, address, title: own.title, others: read.filter(item => item.title !== own.title).map(item => item.title), greeted }), { text, narrowed } = focusOn(post, positions, own, [employer, companyFromAddress(post, address)]), key = skill => tokens(skill).map(single).join(' '), mine = new Set(own.skills.map(key));
   const inText = skill => ` ${tokens(text).map(single).join(' ')} `.includes(` ${key(skill)} `);
   // "RESTful APIs" is no other skill than "REST API".
   const known = vocabulary(own.skills.join('\n'));

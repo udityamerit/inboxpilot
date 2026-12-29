@@ -2,6 +2,19 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.9] - 2026-12-30
+
+### Fixed
+
+- **A letter no longer repeats the links of your signature.** Letters could close with "You may also visit my GitHub at … and my portfolio at …" right above a signature that shows the same links. New letters leave that out, and InboxPilot takes it out of the letters that wait for you, here and in Gmail. Every other word stays. A letter you changed yourself is never touched, and a project link that a post asks for stays.
+- **The card names the company that has the job.** Where one text holds posts of several companies, the card could show the name of the wrong one. InboxPilot now goes by the post that belongs to the recruiter's address, and puts waiting cards right by itself. If the text does not show it clearly, the name stays as it was. A job you turned down stays turned down under both names.
+- **Google's question about reading a school or company account can be answered.** Google may want your OK before it shows InboxPilot an email from outside that school or company. InboxPilot had no place for your answer, asked again for every such email and noted a problem each time, although it then read the email the older way. The account's card under **Accounts & schedules** now has **Answer Google**, with the question as Google wrote it. Only you answer it.
+- After 1 February 2027, when the older way ends, an email that waits for your OK no longer stops the scan of your other mail and accounts. It is read once you have answered. InboxPilot reminds you once, from two weeks before that date.
+
+### Changed
+
+- **The problem report starts with what fails in the version you use now.** Problems of earlier versions are named in one line. The report says in plain words what a problem means and what comes next, also for a missing resume, GitHub's hourly limit and an empty portfolio page.
+
 ## [0.11.8] - 2026-12-30
 
 ### Fixed

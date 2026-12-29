@@ -18,6 +18,7 @@ import { isCloudModel } from '../cloud.mjs';
 import { greetedCompany, properSubject, readAI, titleIn } from '../letter-facts.mjs';
 import { companyName, roleName } from '../pipeline/names.mjs';
 import { PRIORITY } from '../pipeline/model-queue.mjs';
+import { repeatsLinks } from '../signature.mjs';
 import { OPEN as OPEN_COMMANDS, commandsOf } from './commands.mjs';
 import { named, ruleHash } from './policy.mjs';
 import { signatureKey } from './resumes.mjs';
@@ -243,18 +244,24 @@ export class Letters {
       // Without its email, or where the email lists several jobs and none is surely this one, the letter stays as it is.
       const address = alert && jobAddress(before, alert);
       if (!alert || address === null || (!address && alert.openings?.length)) { await seen(); return 'kept'; }
-      const whole = await this.source(before, true, { must: true });
-      // 0.11.6 and 0.11.7 held it to all the rest already. What is new is only for posts with several positions.
-      if ([4, 5].includes(before.letterVersion) && !whole.input.position) { await seen(); return 'kept'; }
+      const { settings, style, profile: person } = engine.store.read(), ends = { signature: settings.signature || style?.signature || '', name: person.name }, twice = repeatsLinks(before.body, ends);
+      const jobNow = () => { const mail = engine.store.read().alerts.find(item => item.id === alert.id) || alert; return mail.openings?.length ? mail.openings.find(item => item.recruiterEmail === address) || {} : mail; }, read = jobNow();
+      // 0.11.8 held it to all the rest already. What is new is that each link stands once, and which company a job is at where
+      // one text holds several posts.
+      if (before.letterVersion === 6 && !twice && !(read.positions?.length > 1)) { await seen(); return 'kept'; }
+      const whole = await this.source(before, true, { must: true }), named = jobNow().company;
+      if (named && named !== read.company) await this.judged(id, whole, named);
+      const only = before.letterVersion === 6 || ([4, 5].includes(before.letterVersion) && !whole.input.position);
+      if (only && !twice) { await seen(); return 'kept'; }
       const facts = letterFacts(whole.input), { alert: job, profile } = whole.input, own = !this.asked(before, whole.found);
       const proper = letter => own ? properSubject(letter, { role: job.role, company: job.company, name: profile.name }) : letter.subject;
-      const judge = letter => [...new Set([...wrongCompany(letter, alert, address), ...facts.check(letter, STRICT), ...(proper(letter) === letter.subject ? [] : ['The subject does not write the job as a title.'])])], notes = judge(before);
+      const mail = engine.store.read().alerts.find(item => item.id === alert.id) || alert, judge = letter => [...new Set([...wrongCompany(letter, mail, address), ...facts.check(letter, STRICT), ...(proper(letter) === letter.subject ? [] : ['The subject does not write the job as a title.'])])], notes = judge(before);
       if (!notes.length) { await seen([]); return 'kept'; }
       // The letter as it is, with its small mistakes put right. Where that is enough, the model is not asked.
       const tidy = { body: facts.tidied(before.body) }; tidy.subject = proper({ subject: before.subject, body: tidy.body });
       const rest = judge(tidy), better = faults(rest) < faults(notes), least = better ? rest : notes;
       if (better) small = async () => { const stored = await this.replace(id, before, { ...tidy, notes: rest, firstNotes: before.firstTry === false ? [''] : [], model: before.writer }, whole, { keep: true, first: true }); return stored === 'stored' ? 'tidied' : stored; };
-      if (!rest.length) return await small();
+      if (!rest.length || (only && better && !repeatsLinks(tidy.body, ends))) return await small();
       await this.model(whole.state.settings);
       const source = await this.source(before, false);
       const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
@@ -274,6 +281,16 @@ export class Letters {
       if (tries > 3) await seen(); else await this.outbox.change(id, draft => { draft.again = { tries, next: new Date(this.now + wait * MINUTE).toISOString() }; });
       return 'later';
     }
+  }
+
+  // The checks of an application whose company was read wrong, made again with the right name. Nothing in the letter changes.
+  judged(id, { state, found, view }, company) {
+    return this.outbox.change(id, draft => {
+      if (!draft.checks?.length) return;
+      const before = new Set(draft.checks.map(check => check.why)), checks = this.engine.judge({ ...found, view: { ...view, company } }, { recipient: draft.checkedTo, company, role: draft.role || view.role }, state);
+      draft.checks = checks;
+      if (draft.mode !== 'automatic') draft.held = [...new Set([...(draft.held || []).filter(text => !before.has(text)), ...checks.filter(check => !check.ok && ['asks', 'recipient', 'scam', 'eligible'].includes(check.id)).map(check => check.why)])];
+    });
   }
 
   // Puts a new letter in place of the text the application had when it was begun. What you changed meanwhile, here or in
