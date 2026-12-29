@@ -118,7 +118,7 @@ InboxPilot checks the [releases page](https://github.com/udityamerit/inboxpilot-
 
 Choose **Update now**: InboxPilot downloads the new installer, checks its checksum and InboxPilot's release signature, installs it and opens again. Your profile, resumes, accounts and **Start with Windows** setting are kept. Tick **Install updates automatically** (under **Check for updates**) to have InboxPilot do this by itself: it downloads each update in the background, shows a two-minute notice with **Install now** and **Not now**, and waits while a scan is running. If an update cannot be installed, InboxPilot keeps the previous version, opens again and says so.
 
-An update that does not work goes back by itself: the version before stays on your PC until the new one has started, has read your data and has its page open. If that does not happen within a few minutes, the version before returns with your data as it was, says so, and waits for the next version.
+An update that does not work goes back by itself: the version before stays on your PC until the new one has started, has read your data and has its page open with every part working. If that does not happen within a few minutes, the version before returns with your data as it was, says so, and waits for the next version.
 
 Versions before 0.3.2 cannot update themselves: download the installer once and open it. Updating from a portable ZIP copy works the same way; afterwards, use the Start menu shortcut and delete the old ZIP folder. A copy run from source (`npm start`) shows a download link instead.
 
