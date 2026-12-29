@@ -55,7 +55,7 @@ jobs:
   update:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:

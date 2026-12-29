@@ -44,6 +44,13 @@ function New-Setup([string]$Version, [scriptblock]$Change) {
     Remove-Item -LiteralPath $folder, $zip -Recurse -Force
     $setup
 }
+# Waits for setup alone. Start-Process -Wait would also wait for the InboxPilot that setup opens, which stays open.
+function Invoke-Setup([string]$Setup, [string[]]$Options) {
+    $run = Start-Process -FilePath $Setup -ArgumentList $Options -PassThru
+    $null = $run.Handle
+    if (-not $run.WaitForExit(420000)) { $run.Kill(); throw "Setup did not end. Setup log:`n$(Get-Content -LiteralPath $log -Tail 60 | Out-String)" }
+    $run.ExitCode
+}
 function Get-Installed { ([IO.File]::ReadAllText((Join-Path $installed 'package.json')) | ConvertFrom-Json).version }
 function Wait-App([string]$Version) {
     for ($try = 0; $try -lt 90; $try++) {
@@ -66,9 +73,9 @@ function Assert-Same($Actual, $Expected, [string]$What) { if ("$Actual" -ne "$Ex
 
 function Invoke-Update([string]$Name, [string]$Setup, [int]$ExpectedExit, [string]$ExpectedVersion) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $run = Start-Process -FilePath $Setup -ArgumentList '/UPDATE', '/LAUNCH' -PassThru -Wait
+    $code = Invoke-Setup $Setup @('/S', '/UPDATE', '/LAUNCH')
     $seconds = [int]$clock.Elapsed.TotalSeconds
-    Assert-Same $run.ExitCode $ExpectedExit "$Name, exit code"
+    Assert-Same $code $ExpectedExit "$Name, exit code"
     Assert-Same (Get-Installed) $ExpectedVersion "$Name, installed version"
     Wait-App $ExpectedVersion
     Assert-Same (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\InboxPilot').DisplayVersion $ExpectedVersion "$Name, version in Windows"
@@ -97,7 +104,7 @@ $good = New-Setup '99.1.0' $null
 $old = Join-Path $WorkDirectory 'published'; New-Item -ItemType Directory -Path $old | Out-Null
 gh release download -R udityamerit/inboxpilot-releases -p '*-x64-setup.exe' -D $old; if ($LASTEXITCODE -ne 0) { throw 'The published setup could not be downloaded.' }
 $published = (Get-ChildItem -LiteralPath $old -Filter '*.exe').FullName
-$run = Start-Process -FilePath $published -ArgumentList '/S' -PassThru -Wait; Assert-Same $run.ExitCode 0 'installing the published version'
+Assert-Same (Invoke-Setup $published @('/S')) 0 'installing the published version'
 $before = Get-Installed; "Published version: $before"
 $script:data = Get-Data 'seed'; "Data: $script:data"
 Start-Process -FilePath (Join-Path $installed 'InboxPilot.exe'); Wait-App $before

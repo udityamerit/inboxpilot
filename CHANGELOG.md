@@ -4,6 +4,19 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+### Added
+
+- **Continue with Google: connect Gmail in a few clicks.** A window leads you through three steps: open Google's page, choose Download JSON there, and allow InboxPilot. InboxPilot finds the file in your Downloads folder by itself, and there is nothing to copy or type. The app Google makes belongs to your account and is ready for Google's rules from 1 February 2027.
+- **Set it up in a few clicks** on an account that Google needs new settings for. Everything InboxPilot made from its mail stays.
+- **Google app setup** can fill in the client ID and secret from Google's file.
+- **An update that does not work goes back by itself.** The version before stays on your PC until the new one has started, has read your data and has its page open. If it does not, InboxPilot returns to the version before, with your data as it was, tells you so, and waits for the next version.
+
+### Changed
+
+- **Accounts & schedules** shows the quick way first. The ways to connect by hand are under **More ways to connect** and work as before. With a saved Google app for several accounts, connecting still takes one click.
+
 ## [0.10.3] - 2026-12-29
 
 ### Fixed
