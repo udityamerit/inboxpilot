@@ -171,6 +171,9 @@ h2 { font-size: clamp(1.6rem, 2.6vw, 2.1rem); letter-spacing: -.8px; line-height
 pre { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
 code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .86rem; color: var(--ink); overflow-wrap: anywhere; }
 .other-downloads { margin-top: 18px; }
+.other-ways { margin-top: 26px; }
+.other-ways > summary { cursor: pointer; color: var(--accent); font-size: 1rem; font-weight: 600; }
+.other-ways .guide-grid { margin-top: 18px; }
 .verify summary { cursor: pointer; color: var(--accent); font-size: .95rem; font-weight: 500; }
 
 .author { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; align-items: start; max-width: 900px; margin-top: 34px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 30px; }

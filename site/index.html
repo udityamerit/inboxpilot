@@ -300,7 +300,7 @@
     <section id="start" class="section">
       <div class="wrap">
         <h2>Get started</h2>
-        <p class="section-lead">Five steps, once. Connecting Gmail takes the longest, about 10 minutes.</p>
+        <p class="section-lead">Five steps, once.</p>
         <ol class="steps">
           <li>
             <h3>Install</h3>
@@ -316,7 +316,7 @@
           </li>
           <li>
             <h3>Connect Gmail</h3>
-            <p>Set up your own Google app once, as <a href="#connect">shown below</a>. Google's sign-in opens in your browser and sends you back to InboxPilot.</p>
+            <p>Choose <strong>Continue with Google</strong> and follow the three steps on the screen, as <a href="#connect">shown below</a>. There is nothing to copy or type.</p>
           </li>
           <li>
             <h3>Turn on scanning</h3>
@@ -329,10 +329,29 @@
     <section id="connect" class="section band">
       <div class="wrap">
         <h2>Connect your Gmail</h2>
-        <p class="section-lead">InboxPilot signs in to Gmail through a Google app of your own, so your mail travels only between Google and your computer. You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
+        <p class="section-lead">Open <strong>Accounts &amp; schedules</strong> in InboxPilot and choose <strong>Continue with Google</strong>. A window shows you each step.</p>
+        <div class="guide-grid">
+          <article class="guide guide-wide">
+            <h3>In a few clicks</h3>
+            <ol class="guide-steps">
+              <li><strong>Open Google's page</strong> and sign in with the Gmail you want to connect. Everything is chosen there already: tick the box to agree, then choose <strong>Continue</strong>. The first time, Google also asks you to accept its terms.</li>
+              <li>Choose <strong>Download JSON</strong> at the end of Google's page. InboxPilot finds the file in your Downloads folder by itself.</li>
+              <li><strong>Allow InboxPilot.</strong> Google's sign-in opens. Choose the same account and allow what Google lists. Your account then appears in InboxPilot.</li>
+            </ol>
+          </article>
+        </div>
+        <div class="guide-notes">
+          <p><strong>Your mail stays yours.</strong> Google makes a small app that belongs to your account, so your mail travels only between Google and your computer, with nobody in between. Do this once for each account.</p>
+          <p><strong>You decide what InboxPilot may do.</strong> It only reads your mail unless you tick <strong>Allow creating Calendar events</strong> or <strong>Keep application drafts in this Gmail and send them</strong> (personal Gmail only) before you connect.</p>
+          <p><strong>Connected your Gmail before?</strong> From 1 February 2027 Google needs two more settings. The quickest way: choose <strong>Set it up in a few clicks</strong> on the account in InboxPilot. Or do this once, with the Google account you made your Google app with: it counts for every account connected through it. First <a href="https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com">enable the Gmail MCP API</a> in the same project. It is only an addition: InboxPilot and your connected accounts keep working as before. Then open your client under <a href="https://console.cloud.google.com/auth/clients">Clients</a>. If you can tick <strong>Use this client for an AI-powered agent</strong>, tick it, save, and choose <strong>Check again</strong> on the account in InboxPilot.</p>
+          <p><strong>School or work accounts.</strong> An organization can block outside apps. If Google says your administrator blocked access, only that administrator can allow it. Outlook, Yahoo and other mail services cannot be connected yet.</p>
+        </div>
+        <details class="other-ways">
+          <summary>More ways to connect</summary>
         <div class="guide-grid">
           <article class="guide">
-            <h3>Once: create your Google app</h3>
+            <h3>One Google app for several accounts</h3>
+            <p class="guide-lead">You set it up once in Google Cloud, which takes about 10 minutes. After that, connecting an account takes one click.</p>
             <ol class="guide-steps">
               <li><a href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a>, for example “InboxPilot”.</li>
               <li>Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a> and the <a href="https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com">Gmail MCP API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
@@ -343,33 +362,32 @@
             </ol>
           </article>
           <article class="guide">
-            <h3>In InboxPilot: connect an account</h3>
+            <h3>Then, in InboxPilot</h3>
             <ol class="guide-steps">
-              <li>Open <strong>Accounts &amp; schedules</strong>, then <strong>Google app setup</strong>. Paste the client ID and secret and choose <strong>Save Google app settings</strong>.</li>
+              <li>Open <strong>Accounts &amp; schedules</strong>, then <strong>More ways to connect</strong> and <strong>Google app setup</strong>. Paste the client ID and secret, or choose <strong>Fill in from Google’s file</strong>, and choose <strong>Save Google app settings</strong>.</li>
               <li>Tick <strong>Allow creating Calendar events</strong> or <strong>Keep application drafts in this Gmail and send them</strong> (personal Gmail only) if you want them. Without them, InboxPilot only reads your mail.</li>
-              <li>Choose <strong>Connect a Gmail account</strong>. InboxPilot says what it does with your mail, and then Google's sign-in opens in your browser.</li>
+              <li>Choose <strong>Continue with Google</strong>. InboxPilot says what it does with your mail, and then Google's sign-in opens in your browser.</li>
               <li>Google says it <strong>hasn't verified this app</strong>. Choose <strong>Advanced</strong>, then <strong>Go to InboxPilot (unsafe)</strong> (Google shows the name you gave your app): it is your own Google app. Tick every permission Google lists and choose <strong>Continue</strong>.</li>
               <li>Choose <strong>Open InboxPilot</strong> when the browser offers it. Your account appears in the app.</li>
             </ol>
           </article>
           <article class="guide guide-wide">
-            <h3>Or: connect one account with its own Personal-mode app</h3>
-            <p class="guide-lead">Google's Personal mode makes a Google app that only the account that created it can sign in to. It needs no publishing and shows no unverified-app screen, and accounts stay connected. Each account needs its own Personal-mode app.</p>
+            <h3>One account with its own Personal-mode app, by hand</h3>
+            <p class="guide-lead"><strong>Continue with Google</strong> does this for you. By hand:</p>
             <ol class="guide-steps">
               <li>Sign in to the Google Cloud console with the account you want to connect and open <a href="https://console.cloud.google.com/auth/overview/personal">Personal mode</a>.</li>
               <li>Choose <strong>Desktop app</strong>, leave <strong>Use this client for an AI-powered agent</strong> ticked, tick the Terms of Service box and choose <strong>Continue</strong>. Copy the client ID and secret straight away: Google shows the secret only now.</li>
               <li>With the project Google created selected (<code>personal-mode-app</code> unless you chose another), enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a> and the <a href="https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com">Gmail MCP API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
-              <li>In InboxPilot, open <strong>Accounts &amp; schedules</strong> and, under <strong>Connect Gmail</strong>, open <strong>Or connect one account with its own Personal-mode app</strong>. Paste both, choose <strong>Connect with this app</strong> and sign in with the same account. The <strong>Allow creating Calendar events</strong> and <strong>Keep application drafts in this Gmail and send them</strong> ticks apply.</li>
+              <li>In InboxPilot, open <strong>Accounts &amp; schedules</strong> and, under <strong>Connect Gmail</strong>, open <strong>More ways to connect</strong> and <strong>One account with its own Personal-mode app, by hand</strong>. Paste both, choose <strong>Connect with this app</strong> and sign in with the same account. The <strong>Allow creating Calendar events</strong> and <strong>Keep application drafts in this Gmail and send them</strong> ticks apply.</li>
             </ol>
           </article>
         </div>
         <div class="guide-notes">
-          <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue. Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total.</p>
-          <p><strong>Connected your Gmail before?</strong> From 1 February 2027 Google needs two more settings. Do this once, with the Google account you made your Google app with: it counts for every account connected through it. First <a href="https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com">enable the Gmail MCP API</a> in the same project. It is only an addition: InboxPilot and your connected accounts keep working as before. Then open your client under <a href="https://console.cloud.google.com/auth/clients">Clients</a>. If you can tick <strong>Use this client for an AI-powered agent</strong>, tick it, save, and choose <strong>Check again</strong> on the account in InboxPilot.</p>
+          <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue. A Google app for several accounts stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total.</p>
           <p><strong>You cannot tick it?</strong> Google no longer changes clients that were not marked by <a href="https://developers.google.com/workspace/release-notes">12 November 2026</a>. <a href="https://console.cloud.google.com/auth/clients/create">Create a new client</a> in the same project: choose <strong>Desktop app</strong> and tick the box there. In InboxPilot, paste its ID and secret under <strong>Google app setup</strong>, save, and choose <strong>Connect again</strong> on each account. Nothing InboxPilot made from your mail is removed. Do not choose <strong>Disconnect account</strong> for this.</p>
           <p><strong>Set up in Testing before?</strong> Do the Branding and Audience steps, then connect each account again once: Google can still end a sign-in made in Testing 7 days after it was made.</p>
-          <p><strong>School or work accounts.</strong> An organization can block outside apps. If Google says your administrator blocked access, only that administrator can allow your app.</p>
         </div>
+        </details>
       </div>
     </section>
 
@@ -433,7 +451,7 @@
           <ul class="checklist">
             <li>Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime, which Windows 11 already includes.</li>
             <li><a href="https://ollama.com/download">Ollama</a> with at least one text model, or a free cloud API key.</li>
-            <li>A Google account, and your own Google app, which you create once as described in <a href="#connect">Connect your Gmail</a>, or a Personal-mode app for each account.</li>
+            <li>A Gmail or Google account. <a href="#connect">Connecting it</a> takes a few clicks.</li>
           </ul>
         </div>
         <div>
