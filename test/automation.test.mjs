@@ -12,6 +12,8 @@ import { identityMatches,chooseResume,latexResume } from '../src/documents.mjs';
 
 const now=Date.parse('2026-12-06T02:00:00Z');
 const message={id:'m1',threadId:'t1',subject:'Python Developer at Acme',from:'recruiter@example.com',replyTo:'recruiter@example.com',messageId:'<original@example.com>',text:'Acme is hiring a Python Developer. Apply to recruiter@example.com. Python is required.',receivedAt:new Date(now).toISOString(),attachments:[],calendars:[]};
+// A letter as the model writes it when all goes well: long enough, and about the job.
+const letterFor=job=>`Dear Hiring Team,\n\nI am applying for the position you advertise. The work asks for ${job}, and my own project prepares me for it: a task tracker in Python that people use every day.\n\nThe tracker stores its records carefully, answers through a small interface and reports a mistake in words its users understand. I wrote tests for each part before I changed it, and I kept notes on the choices I made, so that somebody else can follow them.\n\nWorking on it taught me to begin with the simplest version, to measure before I improve anything and to ask early when a requirement is unclear. I read the code of others with interest, and I accept a review as help rather than as criticism. These habits make a small program easy to look after, and they matter even more in a larger one.\n\nI would bring the same care to your team, from the first draft of a feature to the version your customers rely on, and I look forward to learning from the people who built it.\n\nMy resume is attached. Thank you for your time and consideration.`;
 const analysis={category:'job',importance:'high',summary:'Acme is hiring a Python Developer.',company:'Acme',role:'Python Developer',recruiterEmail:'recruiter@example.com',skills:['Python'],resumeSuggestions:['Highlight the existing Python project.']};
 function fixture({auto=false}={}) {
   const state=initialState();state.profile={name:'Alex Example',email:'alex@example.com',identity:'STU001',persona:'student',skills:'Python, SQL',projects:'Built a reporting tool.',interests:'Developer roles',confirmed:true};
@@ -21,7 +23,7 @@ function fixture({auto=false}={}) {
   state.attachments=[{id:'r1',name:'resume.txt',mimeType:'text/plain',data:bytes.toString('base64'),size:bytes.length,text:bytes.toString(),sha256:hash(bytes),approved:true,tags:'Python'}];
   const store=new MemoryStore(state),calls={list:0,send:0,calendar:0};
   const google={listMessages:async()=>{calls.list++;return {messages:[{id:message.id}]};},messageSummary:async(_account,id)=>({id,from:message.from,subject:message.subject,snippet:message.text.slice(0,200),labels:['INBOX']}),message:async()=>structuredClone(message),send:async()=>{calls.send++;return {id:'sent1'};},insertEvent:async(_id,event)=>{calls.calendar++;(calls.events||=[]).push(event);return {id:event.id,htmlLink:'https://calendar.google.com/event'};},updateEvent:async(accountId,eventId,changes)=>{(calls.updates||=[]).push({accountId,eventId,changes});return {id:eventId,htmlLink:'https://calendar.google.com/event'};},findSent:async()=>({id:'sent1'}),close(){}};
-  const provider={inspect:async()=>({running:true,models:[]}),start:async()=>({}),generate:async request=>({text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'custom:local',durationMs:1})};
+  const provider={inspect:async()=>({running:true,models:[]}),start:async()=>({}),generate:async request=>({text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'custom:local',durationMs:1})};
   const engine=new Automation({store,google,mail:google,provider,now:()=>now});return {store,google,provider,calls,engine};
 }
 test('encrypted persistence hides secrets and survives restart',async t=>{
@@ -73,7 +75,7 @@ test('interrupted sending is marked uncertain on startup',async()=>{
   const {engine,store}=fixture();await store.update(state=>state.drafts.push({id:'interrupted',status:'sending'}));await engine.initialize();assert.equal(store.read().drafts[0].status,'uncertain');
 });
 test('one invalid analysis becomes a review alert without blocking subsequent messages',async()=>{
-  const {engine,store,google,provider}=fixture();google.listMessages=async()=>({messages:[{id:'bad'},{id:'good'}]});google.message=async(_account,id)=>({...message,id});let count=0;provider.generate=async request=>({text:JSON.stringify(++count<=2?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  const {engine,store,google,provider}=fixture();google.listMessages=async()=>({messages:[{id:'bad'},{id:'good'}]});google.message=async(_account,id)=>({...message,id});let count=0;provider.generate=async request=>({text:JSON.stringify(++count<=2?{}:request.schema.properties.category?analysis:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'test'});
   await engine.scan('a1');assert.equal(store.read().alerts.length,2);assert.match(store.read().alerts[0].summary,/could not/);assert.ok(store.read().processed['a1:good']);
 });
 test('only explicit UTC calendar invites are accepted automatically',()=>{
@@ -185,7 +187,7 @@ test('an exhausted cloud quota stops the scan instead of marking every email fai
 });
 test('queued retries are processed even when the email is older than the scan window',async()=>{
   const {engine,store,google,provider}=fixture();
-  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'test'});
   await engine.scan('a1');const failed=store.read().alerts[0];assert.match(failed.summary,/could not/);
   await automationApi('/api/alerts/retry',{id:failed.id},engine);assert.deepEqual(store.read().accounts[0].retry,['m1']);
   failing=false;google.listMessages=async()=>({messages:[]});
@@ -194,13 +196,13 @@ test('queued retries are processed even when the email is older than the scan wi
 });
 test('low-importance job emails are summarized but not drafted automatically',async()=>{
   const {engine,store,provider}=fixture();
-  provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,importance:'low'}:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,importance:'low'}:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'test'});
   await engine.scan('a1');
   assert.equal(store.read().alerts[0].category,'job');assert.equal(store.read().drafts.length,0);
 });
 test('a queued email that is also in the scan window leaves the queue once read',async()=>{
   const {engine,store,provider}=fixture();
-  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'});
+  let failing=true;provider.generate=async request=>({text:JSON.stringify(failing?{}:request.schema.properties.category?analysis:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'test'});
   await engine.scan('a1');const failed=store.read().alerts[0];
   await automationApi('/api/alerts/retry',{id:failed.id},engine);assert.deepEqual(store.read().accounts[0].retry,['m1']);
   failing=false;await engine.scan('a1');
@@ -257,7 +259,7 @@ function sortingFixture(picks) {
   f.google.message=async(_account,id)=>{f.calls.read.push(id);return {...structuredClone(message),id,subject:inbox[id].subject,from:inbox[id].from};};
   f.provider.generate=async request=>{
     if(request.schema.properties.important){const text=request.messages[1].content;f.calls.triage.push(text);return {text:JSON.stringify({important:picks(JSON.parse(text).emails)})};}
-    return {text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:'Hello',reviewNotes:[]}),model:'test'};
+    return {text:JSON.stringify(request.schema.properties.category?analysis:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'test'};
   };
   return f;
 }
@@ -379,7 +381,7 @@ function placementFixture() {
     if(props.openings)return labelReply(request);
     if(props.category)return {text:JSON.stringify({...analysis,company:'',role:'',recruiterEmail:''})};
     f.calls.letters.push(request);f.calls.alertsAtLetter.push(f.store.read().alerts.length);
-    return {text:JSON.stringify({subject:'Application for Data Science Intern',body:'Hello, I have Python experience.',reviewNotes:[]}),model:'test'};
+    return {text:JSON.stringify({subject:'Application for Data Science Intern',body:letterFor('Python, SQL and careful data work'),reviewNotes:[]}),model:'test'};
   };
   return f;
 }
@@ -561,7 +563,7 @@ test('a batch round goes on your calendar only when it names you or you register
   assert.equal(alert.importance,'high');assert.equal(alert.notListed,undefined);assert.equal(f.calls.calendar,1);
   // A notice to everyone who registered: on your calendar only after a registration confirmation for that company.
   const notice=(id,body='All registered students must report on time.')=>({...round(id,body),subject:'Northwind Labs PPT & online test is scheduled on 11th December 2026 by 10.00 am at Hall 3'});
-  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Northwind Labs'}:{subject:'Application',body:'Hello.',reviewNotes:[]}),model:'custom:local',durationMs:1});
+  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Northwind Labs'}:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'custom:local',durationMs:1});
   await f.engine.processMessage('u1',notice('z1'));
   assert.equal(f.store.read().alerts.find(item=>item.messageId==='z1').calendarHint,'batch');assert.equal(f.calls.calendar,1);
   await f.engine.processMessage('a1',{...message,id:'reg',from:'Career Centre <cdc@portal.exampleuni.ac.in>',subject:'Confirmed: Your Registration for Northwind Labs Placement Drive',text:'Your registration is confirmed.'});
@@ -571,7 +573,7 @@ test('a batch round goes on your calendar only when it names you or you register
 test('your own university is never recorded as the company',async()=>{
   const f=fixture();
   f.store.data.accounts.push({id:'u1',email:'alex.23bcs10042@exampleuni.ac.in',enabled:true,scopes:[SCOPES.read],tokens:{access_token:'secret',refresh_token:'refresh',expiresAt:now+99999999}});
-  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Example Uni',role:''}:{subject:'Application',body:'Hello.',reviewNotes:[]}),model:'custom:local',durationMs:1});
+  f.engine.provider.generate=async request=>({text:JSON.stringify(request.schema.properties.category?{...analysis,company:'Example Uni',role:''}:{subject:'Application',body:letterFor('Python'),reviewNotes:[]}),model:'custom:local',durationMs:1});
   await f.engine.processMessage('u1',{...message,id:'v1',from:'Placement Office <placement@exampleuni.ac.in>',subject:'Fwd: Coho Secure | Security Intern – JD and Process Details (Example Uni)',text:'Please find the JD attached.'});
   const alert=f.store.read().alerts.find(item=>item.messageId==='v1');
   assert.equal(alert.company,'Coho Secure');assert.equal(alert.role,'Security Intern');

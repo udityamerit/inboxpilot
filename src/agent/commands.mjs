@@ -353,6 +353,8 @@ export class Commands {
       try {
         const now = this.store.read(), alert = now.alerts.find(item => item.id === job.alertId), found = await this.read(command.id, alert, job.key.slice(job.key.indexOf('|') + 1)), before = new Set(now.drafts.map(draft => draft.id));
         const draft = await this.engine.prepareDraft(found.view, found.job, { manual: true, source: found.source, settle: false, priority: PRIORITY.reply });
+        // Its letter is still missing: the application waits under Applications and is tried again there.
+        if (draft.unwritten) { failed.push(job); await this.change(command.id, item => { const current = item.jobs.find(entry => entry.key === job.key); current.verdict = 'failed'; current.why = `${draft.unwritten.why} InboxPilot tries again by itself.`; }); continue; }
         await this.change(command.id, item => { const current = item.jobs.find(entry => entry.key === job.key); current.draftId = draft.id; current.fresh = current.fresh || !before.has(draft.id); });
         made++;
       } catch (error) {
@@ -456,6 +458,7 @@ export class Commands {
   async do_letter(command, index) {
     const { drafts: [id], how } = command.steps[index].args, preview = await this.engine.previewDraft(id), { draft } = preview, state = this.store.read(), alert = state.alerts.find(item => item.id === draft.alertId);
     if (draft.status !== 'review') throw new AppError('DRAFT_STATE', 'This application does not wait for you any more.');
+    if (draft.unwritten) throw new AppError('DRAFT_STATE', 'The letter for this job is not written yet, so there is nothing to change. InboxPilot writes it as soon as it can.');
     if (!alert) throw new AppError('ALERT_MISSING', 'The email this letter answers is no longer here, so InboxPilot cannot change it safely.');
     const found = await this.read(command.id, alert, draft.checkedTo), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
     const input = await this.engine.letterInput({ alert: found.view, job: found.job, resume, state, all: true });
@@ -520,7 +523,7 @@ export class Commands {
       const draft = state.drafts.find(item => item.id === drafts[0]);
       return { topic: 'applications', text: `Your application for ${named(draft.role, draft.company)}, to ${draft.to || 'nobody yet'}.`, letter: { id: draft.id, company: draft.company, role: draft.role, subject: draft.subject, body: draft.body }, shown: { kind: 'drafts', ids: drafts } };
     }
-    const groups = { waiting: ['review', 'uncertain'], going: ['outbox', 'sending'], sent: ['sent'] }, status = { review: draft => draft.held?.[0] || 'Waits for you', outbox: draft => `Goes out ${format(draft.sendAt)}`, sending: () => 'Going out now', sent: draft => draft.bounced ? `Not delivered: ${draft.bounced.why}` : `Sent ${format(draft.sentAt)}`, uncertain: () => 'Gmail did not confirm it' };
+    const groups = { waiting: ['review', 'uncertain'], going: ['outbox', 'sending'], sent: ['sent'] }, status = { review: draft => draft.unwritten ? 'Its letter is still to be written' : draft.held?.[0] || 'Waits for you', outbox: draft => `Goes out ${format(draft.sendAt)}`, sending: () => 'Going out now', sent: draft => draft.bounced ? `Not delivered: ${draft.bounced.why}` : `Sent ${format(draft.sentAt)}`, uncertain: () => 'Gmail did not confirm it' };
     const found = state.drafts.filter(draft => (!drafts || drafts.includes(draft.id)) && (!which || groups[which].includes(draft.status)) && (!company || sameCompany(draft.company, company))).sort((a, b) => String(b.sentAt || b.createdAt).localeCompare(String(a.sentAt || a.createdAt))).slice(0, 30);
     const count = statuses => found.filter(draft => statuses.includes(draft.status)).length, parts = [[groups.waiting, count(groups.waiting) === 1 ? 'waits for you' : 'wait for you'], [groups.going, count(groups.going) === 1 ? 'is about to go out' : 'are about to go out'], [groups.sent, count(groups.sent) === 1 ? 'was sent' : 'were sent']].map(([group, says]) => [count(group), says]).filter(([n]) => n).map(([n, says]) => `${n} ${says}`);
     return { topic: 'applications', text: found.length ? `${plural(found.length, 'application')}${company ? ` to ${company}` : ''}: ${and(parts)}.` : `No application ${{ waiting: 'waits for you', going: 'is about to go out', sent: 'was sent yet' }[which] || 'yet'}${company ? ` to ${company}` : ''}.`, table: { columns: ['Company', 'Role', 'To', 'Status'], rows: found.map(draft => ({ cells: [draft.company || '', draft.role || '', draft.to || '', status[draft.status]?.(draft) || draft.status], alertId: draft.alertId, subject: draft.subject })) }, shown: { kind: 'drafts', ids: found.map(draft => draft.id) } };

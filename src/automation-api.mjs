@@ -185,6 +185,9 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/drafts/update')return engine.updateDraft(input);
   // Shows a draft as it stands in Gmail now, with the fingerprint an approval needs.
   if(path==='/api/drafts/preview')return engine.previewDraft(input.id);
+  // Writes a missing letter now, or goes back to the letter an application had before.
+  if(path==='/api/drafts/write')return engine.writeLetter(String(input.id||''));
+  if(path==='/api/drafts/earlier')return engine.swapLetter(String(input.id||''));
   if(path==='/api/style/learn')return engine.learnStyle(input.accountId);
   if(path==='/api/style/exclude')return engine.excludeStyleLetter(input.accountId,input.id);
   // Letters the person removed stay removed after forgetting and re-learning.

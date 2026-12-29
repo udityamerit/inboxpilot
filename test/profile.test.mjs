@@ -413,7 +413,7 @@ import { hash } from '../src/mail.mjs';
 import { withDrafts } from '../eval/drafts.mjs';
 
 const now = Date.parse('2026-12-06T02:00:00Z');
-function scanFixture({ text, analysis, auto = false, hub = {} }) {
+function scanFixture({ text, analysis, auto = false, hub = {}, learning = '' }) {
   const state = initialState();
   state.profile = { name: 'Asha Verma', email: 'asha.verma.synthetic@gmail.com', identity: '', persona: 'student', skills: 'Python, PyTorch, FastAPI', projects: 'ResumeLens: transformer resume parser.', interests: 'NLP engineer', confirmed: true,
     hub: { academics: { degree: 'B.Tech', branch: 'Computer Science and Engineering', graduationYear: '2027', cgpa: '8.1', cgpaScale: '10', class10: '88', class12: '84', backlogs: '0' }, preferences: { minFit: 75 }, ...hub } };
@@ -426,7 +426,7 @@ function scanFixture({ text, analysis, auto = false, hub = {} }) {
   const google = { listMessages: async () => ({ messages: [{ id: 'm1' }] }), messageSummary: async (_a, id) => ({ id, from: message.from, subject: message.subject, snippet: text.slice(0, 200), labels: ['INBOX'] }), message: async () => structuredClone(message), close() {} };
   withDrafts(google);
   const provider = { inspect: async () => ({ running: true, models: [] }), start: async () => ({}), embeddingModel: async () => null,
-    generate: async request => ({ text: JSON.stringify(request.schema.properties.category ? analysis : { subject: 'Application for the role', body: 'Dear Hiring Team,\n\nI am applying for the NLP Engineer Intern role at Contoso. I built ResumeLens, a transformer resume parser, with PyTorch and FastAPI, and I use Python for this kind of work. The parser reads resumes in many layouts, finds the fields that matter and serves them through a small API that other programs can call, which taught me to test language models on untidy text and to keep the code around them simple.\n\nI would like to bring the same care to the language tools your team builds, from cleaning text and training models to serving them reliably. I enjoy measuring a change before I keep it, and I write down what I learn so that others can use it. My resume is attached. Thank you for considering my profile.\n\nRegards,\nAsha Verma', reviewNotes: [] }), model: 'custom:local', durationMs: 1 }) };
+    generate: async request => ({ text: JSON.stringify(request.schema.properties.category ? analysis : { subject: 'Application for the role', body: 'Dear Hiring Team,\n\nI am applying for the NLP Engineer Intern role at Contoso. I built ResumeLens, a transformer resume parser, with PyTorch and FastAPI, and I use Python for this kind of work. The parser reads resumes in many layouts, finds the fields that matter and serves them through a small API that other programs can call, which taught me to test language models on untidy text and to keep the code around them simple.\n\nI would like to bring the same care to the language tools your team builds, from cleaning text and training models to serving them reliably. I enjoy measuring a change before I keep it, and I write down what I learn so that others can use it. ' + learning + 'Reading how a team works is part of the job for me: I follow its conventions, ask when something is unclear and leave each file a little easier to read than I found it.\n\nMy resume is attached. Thank you for considering my profile.\n\nRegards,\nAsha Verma', reviewNotes: [] }), model: 'custom:local', durationMs: 1 }) };
   return { store, sent: google.box.sent, engine: new Automation({ store, google, mail: google, provider, now: () => now }) };
 }
 const job = { category: 'job', importance: 'high', summary: 'Contoso is hiring an NLP Engineer Intern.', company: 'Contoso', role: 'NLP Engineer Intern', recruiterEmail: 'hr@contoso.example', skills: ['Python', 'PyTorch'], resumeSuggestions: [] };
@@ -456,7 +456,7 @@ test('scan: an eligible job is drafted with its fit; a fit below your minimum ho
   assert.equal(draft.status, 'review');
   assert.ok(draft.held.some(line => /below your minimum of 75/.test(line)), draft.held.join('\n'));
   // With the minimum lowered in Profile, the same job goes out.
-  const sent = scanFixture({ auto: true, analysis: partial, hub: { preferences: { minFit: 40 } }, text: 'Contoso is hiring an NLP Engineer Intern. Python, Kubernetes, Go and Terraform required. Send your resume to hr@contoso.example.' });
+  const sent = scanFixture({ auto: true, analysis: partial, learning: 'I would be learning Kubernetes and Terraform in this role. ', hub: { preferences: { minFit: 40 } }, text: 'Contoso is hiring an NLP Engineer Intern. Python, Kubernetes, Go and Terraform required. Send your resume to hr@contoso.example.' });
   await sent.engine.scan('a1'); await sent.engine.outbox.deliver();
   assert.equal(sent.sent.length, 1, sent.store.read().drafts[0].held.join('\n'));
 });

@@ -26,11 +26,25 @@ const generic = role => `Dear Hiring Team,\n\nI am writing to apply for the ${ro
 I have attached my resume for your consideration and would welcome the chance to discuss the role, location and joining arrangements with your team at a convenient time.\n\nBest regards,\nAlex Example`;
 const sent = (subject, text, receivedAt) => ({ subject, text, receivedAt, attachments: [{ name: 'resume.pdf' }] });
 // A professional letter body needs some substance; distinct sentences without numbers or logistics.
-const prose = ['backend', 'testing', 'reporting', 'database', 'interface', 'deployment', 'documentation', 'debugging', 'review', 'analysis']
-  .map(area => `My ${area} work taught me to plan carefully and explain my results clearly to the people relying on them.`).join(' ');
+const prose = ['My backend work covers request handling, validation and clear error messages for the people who call each endpoint.',
+  'My testing work pairs small unit checks with a few complete runs, so regressions are noticed before a release.',
+  'My reporting work turned scattered spreadsheets into one weekly summary that two teams still read.',
+  'My database work included indexes, migrations and a careful review of slow queries.',
+  'My interface work kept forms short and explained every mistake next to the field that caused it.',
+  'My deployment work replaced manual copying with a repeatable script and a written checklist.',
+  'My documentation work gave new contributors a guide they could follow without asking for help.',
+  'My debugging work relies on reproducing a fault first and then changing one thing at a time.',
+  'My review work focuses on naming, edge cases and whether the next reader will understand the code.',
+  'My analysis work compared several approaches and recorded why the simplest one was chosen.'].join(' ');
 // Different wording, so two fixture letters are not mistaken for copies of one template.
-const prose2 = ['pipeline', 'dashboard', 'migration', 'monitoring', 'security', 'accessibility', 'performance', 'onboarding', 'tooling', 'research']
-  .map(area => `During ${area} assignments I documented decisions, measured outcomes and shared concise summaries with stakeholders.`).join(' ');
+const prose2 = ['During one pipeline assignment I documented decisions and measured how long every stage took.',
+  'A dashboard I maintained answered the three questions that managers asked most often.',
+  'For a migration I wrote a rehearsal plan, tried it twice and kept the old copy until everyone agreed.',
+  'Monitoring taught me to alert on symptoms that visitors notice rather than on every internal event.',
+  'I also prepared an accessibility review, tested with a screen reader and corrected the page order.',
+  'Performance tuning began with a profile of real traffic, which showed one costly loop.',
+  'Onboarding sessions I held for juniors became a short handbook with worked examples.',
+  'Research summaries I shared with stakeholders stated the open doubts as plainly as the findings.'].join(' ');
 
 test('style learning keeps distinct letters, skips follow-ups and finds the signature', () => {
   const style = learnStyle([
@@ -82,7 +96,7 @@ function fixture({ letters }) {
 }
 const clean = 'Dear Nimbus Hiring Team,\n\nI am applying for the Backend Intern role at Nimbus. I built Tracker, a Flask app, and use Python daily for backend work that matches your description.\n\n' + prose + '\n\nMy resume is attached. Thank you for considering my profile.';
 
-test('a letter that passes every check is kept as it is; one that fails is written once more, told what was wrong', async () => {
+test('a letter that passes every check is kept as it is; one that fails is written again, told what was wrong', async () => {
   const first = fixture({ letters: [clean] });
   const draft = await first.engine.prepareDraft(first.alert, first.message);
   assert.deepEqual([draft.tailored, draft.firstTry, draft.letterNotes, first.requests.length], [true, true, [], 1]);
@@ -101,17 +115,16 @@ test('a letter that passes every check is kept as it is; one that fails is writt
   assert.deepEqual([talk.requests.length, cut.firstTry, cut.letterNotes], [1, false, []]);
   assert.doesNotMatch(cut.body, /commitment|available/); assert.match(cut.body, /careful testing/); assert.match(cut.body, /Alex Example/);
 
-  // A second try that is worse is thrown away, and what is still wrong stays listed for you.
+  // Two more tries at most. One that is worse is thrown away, and what is still wrong stays listed for you.
   const stubborn = fixture({ letters: [clean + ' I shipped 40 services.', clean + ' I shipped 40 services for 90 clients at https://nowhere.example.'] });
   const kept = await stubborn.engine.prepareDraft(stubborn.alert, stubborn.message);
-  assert.equal(stubborn.requests.length, 2);
+  assert.equal(stubborn.requests.length, 3);
   assert.match(kept.body, /40 services\./); assert.doesNotMatch(kept.body, /90 clients/);
   assert.match(kept.reviewNotes.join(' '), /40/);
 
-  // Without a letter the draft holds the standard text and says so.
+  // Without a letter the application waits: the standard text is never taken for one (more in letters.test.mjs).
   const offline = fixture({ letters: [] }), standard = await offline.engine.prepareDraft(offline.alert, offline.message);
-  assert.equal(standard.tailored, false); assert.match(standard.body, /^Hello,\n\nI am interested in the Backend Intern opportunity at Nimbus/);
-  assert.match(standard.reviewNotes.join(' '), /A tailored letter could not be written/);
+  assert.equal(standard.tailored, false); assert.equal(standard.unwritten.tries, 1); assert.equal(standard.gmail, null);
 });
 
 test('style references prefer letters without pay, duration, location or availability talk, and drop such sentences', () => {

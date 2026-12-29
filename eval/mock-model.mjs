@@ -47,6 +47,7 @@ export class MockModel {
         `I am writing to apply for the ${role} position at ${company}. I am a student with a strong interest in this work, and I have attached my resume for your review.`,
         `My skills include ${candidate.verifiedSkills}. ${candidate.projectsAndExperience}`,
         'These projects taught me to turn an unclear problem into a working system, to measure the result carefully and to explain my choices to others. I would welcome the chance to bring the same care to your team.',
+        'I work in small steps: I write down what a task has to achieve, build the simplest version that does it, and compare the result with what was asked before I add anything. I keep notes on every decision, so that a colleague can follow the work and continue it without a long handover.',
         `Thank you for considering my application.\n\n${signature}`,
       ].join('\n\n');
       return { text: JSON.stringify({ subject: `Application for ${role} - ${candidate.name}`, body }), model: 'mock' };

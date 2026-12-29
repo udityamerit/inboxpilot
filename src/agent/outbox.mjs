@@ -4,7 +4,8 @@
 // A draft is `review` (waits for you), `outbox` (goes out at sendAt unless you cancel), `sending`, `sent` or `uncertain`
 // (Gmail did not confirm; it is never sent again by itself). Every application is a real draft in your personal Gmail when
 // that account allows it: a change made there is read back before the draft is shown or sent, and what Gmail holds is what
-// goes out. An account that may only send, connected before 0.7, still sends what you approve but keeps no drafts.
+// goes out. An account that may only send, connected before 0.7, still sends what you approve but keeps no drafts. One whose
+// letter is still to be written (`unwritten`, see letters.mjs) is not put in Gmail and never goes out.
 //
 // Google may want your own OK before an email leaves. Its question is kept with the application (`google`), shown to you as
 // Google wrote it, and answered only by your click: InboxPilot never answers it for you, and never sends around it.
@@ -18,6 +19,8 @@ import { FORM_DAYS } from '../mail/gmail-mcp.mjs';
 import { limitDays } from '../retention.mjs';
 
 const OPEN = new Set(['review', 'outbox']);
+// Its letter is missing and Gmail does not hold it: there is nothing to compare or to write there yet.
+const inside = draft => !!draft.unwritten && !draft.gmail?.id;
 const MINUTE = 60000, HOUR = 60 * MINUTE;
 const SYNC_EVERY = 2 * MINUTE;       // how often Gmail Drafts are compared while applications are open
 const LATE = 5 * MINUTE;             // later than this, the app was closed or asleep: you get a new undo window
@@ -77,7 +80,7 @@ export class Outbox {
   // Writes the app's version to Gmail: a new draft, or a new version of the one that is there.
   async place(id) {
     const { state, draft, account } = this.find(id);
-    if (!draft || !OPEN.has(draft.status) || !canDraft(account) || account.enabled === false) return false;
+    if (!draft || inside(draft) || !OPEN.has(draft.status) || !canDraft(account) || account.enabled === false) return false;
     let stored;
     try {
       const raw = mimeMessage(draft, account.email, state.attachments, { unfinished: true }), letter = letterParts(draft, state.attachments, this.answers(draft, state));
@@ -134,6 +137,8 @@ export class Outbox {
       if (same) return;
       if (attachmentIds.join() !== draft.attachmentIds.join()) current.resumeBy = 'you';
       current.approval = null; current.google = null; current.editedInGmail = this.stamp(); current.yours = true;
+      // You wrote the letter there yourself, so none is missing any more.
+      if (text !== draft.body) delete current.unwritten;
       if (notes) { const own = draft.letterNotes || []; current.reviewNotes = [...notes, ...(current.reviewNotes || []).filter(item => !own.includes(item))]; current.letterNotes = notes; }
       note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version${unseen && attachmentIds.length ? ', with your approved resume attached again' : ''}.`, this.stamp(), draftInboxes(data, current));
     });
@@ -174,7 +179,7 @@ export class Outbox {
     }
     // A send Gmail did not confirm is settled a few minutes later: Gmail either has it in Sent mail or still has the draft.
     for (const draft of state.drafts.filter(item => item.status === 'uncertain' && item.gmail?.id && this.now() - +new Date(item.approval?.at) > LATE)) await this.reconcile(draft.id).catch(() => {});
-    const open = state.drafts.filter(draft => OPEN.has(draft.status));
+    const open = state.drafts.filter(draft => OPEN.has(draft.status) && !inside(draft));
     const accounts = state.accounts.filter(account => canDraft(account) && account.enabled !== false && open.some(draft => draft.accountId === account.id));
     if (!accounts.length) return { checked: 0, changed: 0 };
     this.lastSync = this.now();
@@ -209,6 +214,8 @@ export class Outbox {
   async settle(id, { keepTime = false, tell = true } = {}) {
     const { state, draft } = this.find(id);
     if (!draft || !OPEN.has(draft.status) || !['automatic', 'command'].includes(draft.mode) || (keepTime && draft.status === 'review')) return null;
+    // Without its letter there is nothing to judge yet: this happens once it is written.
+    if (draft.unwritten) { await this.change(id, current => { if (current.unwritten) current.unwritten.settle = true; }); return null; }
     const now = this.now(), written = await this.written(draft, state).catch(() => null);
     const result = decide(draft, state, { now, written: written || 0 });
     if (written === null) result.held.push('InboxPilot could not look in your Sent mail for an earlier application.');
@@ -263,7 +270,7 @@ export class Outbox {
   }
   // After a scan: one notice for all it prepared, instead of one for each.
   async announceAll(ids) {
-    const drafts = this.store.read().drafts.filter(draft => ids.includes(draft.id) && draft.mode === 'automatic'), going = drafts.filter(draft => draft.status === 'outbox'), held = drafts.filter(draft => draft.status === 'review');
+    const drafts = this.store.read().drafts.filter(draft => ids.includes(draft.id) && draft.mode === 'automatic' && !draft.unwritten), going = drafts.filter(draft => draft.status === 'outbox'), held = drafts.filter(draft => draft.status === 'review');
     const names = list => { const all = [...new Set(list.map(draft => draft.company || draft.to))]; return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', '); };
     if (going.length === 1) await this.announce(going[0].id);
     else if (going.length) await this.tell(`Sending ${going.length} applications, the first in ${minutes(Math.max(1, Math.round((Math.min(...going.map(draft => +new Date(draft.sendAt))) - this.now()) / MINUTE)))}`, `To ${names(going)}. Open InboxPilot to read or cancel them.`, { draftId: going[0].id });
@@ -416,6 +423,7 @@ export class Outbox {
   async finish(id, sentId, mode) {
     await this.change(id, (draft, state) => {
       Object.assign(draft, { status: 'sent', sentId, sentAt: this.stamp(), sendAt: '', held: [], error: '', google: null });
+      delete draft.earlier;
       note(state, 'sent', mode === 'rule' ? `InboxPilot sent your application for ${named(draft.role, draft.company)} to ${draft.to} from your personal Gmail.` : `The application you approved was sent to ${draft.to} from your personal Gmail.`, this.stamp(), draftInboxes(state, draft));
     });
     // Gmail gives most messages an id of its own when it sends them; it is kept so that an answer can be recognised.

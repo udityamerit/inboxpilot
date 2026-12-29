@@ -251,8 +251,10 @@ export function withoutAccountNotes(draft, accounts) {
 }
 export const dropAccountNotes = state => { for (const draft of state.drafts) Object.assign(draft, withoutAccountNotes(draft, state.accounts)); };
 
+export const UNWRITTEN = 'The letter for this job is not written yet.';
 function letterProblem(draft, state) {
-  if (!draft.tailored) return 'No letter could be written for this job; it holds your standard text.';
+  if (draft.unwritten) return UNWRITTEN;
+  if (!draft.tailored) return draft.yours ? 'You wrote this letter yourself, so it goes out only with your approval.' : 'No letter could be written for this job; it holds your standard text.';
   if (draft.letterNotes?.length) return draft.letterNotes.length === 1 ? `The letter needs a look: ${draft.letterNotes[0]}` : `The letter needs a look (${draft.letterNotes.length} points, listed below).`;
   return blockers(draft, state)[0] || '';
 }
@@ -260,6 +262,7 @@ function letterProblem(draft, state) {
 // What keeps a draft from being sent at all, even by you: one recipient, no copies to others, approved resumes only.
 export function blockers(draft, state) {
   const out = [], files = draft.attachmentIds.map(id => state.attachments.find(file => file.id === id));
+  if (draft.unwritten) out.push(`${UNWRITTEN} InboxPilot writes it as soon as it can. You can also choose Write it myself.`);
   if (!address(draft.to)) out.push('Add the recipient’s address.');
   if (draft.others?.length) out.push(`The draft in Gmail also goes to ${draft.others.join(', ')}. InboxPilot sends an application to one address, without copies.`);
   if (draft.strangeFiles?.length) out.push(`The draft in Gmail carries a file that is not one of your approved resumes: ${draft.strangeFiles.join(', ')}.`);

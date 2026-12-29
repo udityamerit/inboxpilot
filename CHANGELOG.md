@@ -2,6 +2,26 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.4] - 2026-12-29
+
+### Added
+
+- **A letter that could not be written is tried again.** When your model is slow or not running, the application stays in InboxPilot as "letter to be written" and is tried again by itself: after two minutes, then less and less often, and once more each time InboxPilot starts. The card says why, with **Write it now** and **Write it myself**.
+- **Waiting letters are brought up to today's standard.** Applications that still hold the standard text get a real letter. Others are read once more with the new checks, and written again only when the new letter is better. **Use the earlier letter** brings the old one back. A letter you changed yourself is never touched, and nothing is sent.
+
+### Changed
+
+- **Letters say more about the job.** The opening names what the role involves, each project is tied to a duty of the job, and what the job asks for is compared with your resume before the letter is written.
+- **The right work for each job.** InboxPilot works out which of your jobs and projects shows each skill the post asks for. The letter uses those, and a skill is no longer said of work that did not involve it. A resume that names FAISS or Tableau now also counts for "vector databases" or "data visualization".
+- **More is checked before a letter reaches you**: skills taken from the post that your resume does not show, "graduated" while you still study, a slogan such as "We're Hiring" as the company, the same wording twice, and a letter that is short or says too little about the job.
+- The subject names one role ("AI Intern" for a post that looks for "AI Interns"), and "Al" typed with a small L is read as "AI".
+
+### Fixed
+
+- **The short standard text is no longer used as an application.** When the model took too long, InboxPilot put that text in your Gmail Drafts like a finished letter. Now it never reaches Gmail and cannot be sent.
+- Letters no longer say that your GitHub or LinkedIn page is attached. Only the resume is.
+- Letters no longer say what you have not done, and a post that asks for links to your work gets them, in one sentence.
+
 ## [0.11.3] - 2026-12-29
 
 ### Changed

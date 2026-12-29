@@ -1,0 +1,254 @@
+// Letters that still have to be written, or written again.
+//
+// An application is only as good as its letter, so the standard text never stands in for one. When the model fails (it was
+// not running, or this PC was busy), the application stays in InboxPilot as `unwritten`: it is not put in Gmail, cannot be
+// sent, and its letter is tried again, first after two minutes, then less and less often.
+//
+// Letters are also held to more as InboxPilot learns (LETTER_VERSION). Those that wait for you are then read once more. One
+// that passes stays as it is; one that does not is written again, and replaced only by a letter with fewer points left. The
+// one before is kept (`earlier`), so you can go back to it. A letter you changed yourself is never touched.
+//
+// This works in the background, one letter at a time and never during a scan. It sends nothing.
+import { AppError } from '../errors.mjs';
+import { note } from '../activity.mjs';
+import { LETTER_VERSION, STRICT, letterFacts, writeApplication } from '../application-writer.mjs';
+import { isCloudModel } from '../cloud.mjs';
+import { companyName, roleName } from '../pipeline/names.mjs';
+import { PRIORITY } from '../pipeline/model-queue.mjs';
+import { OPEN as OPEN_COMMANDS, commandsOf } from './commands.mjs';
+import { named, ruleHash } from './policy.mjs';
+import { signatureKey } from './resumes.mjs';
+import { askedSubject, canDraft } from './routing.mjs';
+import { draftInboxes, inboxesOf, mayFetch } from './scope.mjs';
+
+const MINUTE = 60000;
+const AGAIN = [2, 10, 30, 120, 360];     // minutes until the next try, after the first, second… that failed
+const PATIENT = 10 * MINUTE;             // the time a letter may take once a first try ran out of its five minutes
+const GMAIL = new Set(['AUTH_REVOKED', 'GOOGLE_OFFLINE', 'GOOGLE_API', 'RATE_LIMIT', 'ACCOUNT_MISSING', 'MAIL_UNSUPPORTED']);
+const GONE = 'This letter could not be written, because the email it answers was deleted from Gmail. Write it yourself, or discard this application.';
+const NO_EMAIL = 'The email it answers is no longer in InboxPilot. Write the letter yourself, or discard this application.';
+// What an earlier version wrote on an application that holds the standard text.
+const STANDARD = /^A tailored letter could not be written/;
+const ABOUT_LETTER = /^(?:No letter could be written|The letter\b)/;
+
+export const wordsOf = error => error instanceof AppError ? error.message : 'The AI model could not write this letter.';
+// The state of an application whose letter failed for the `tries`-th time.
+export function failedLetter(tries, why, now) {
+  const wait = AGAIN[tries - 1];
+  return { tries, why, next: wait ? new Date(now + wait * MINUTE).toISOString() : '' };
+}
+
+// Applications from before this version that hold the standard text get a real letter. It then waits for you, also in
+// Automatic mode: an update never sends anything by itself. One whose tries ran out gets one more each time InboxPilot starts.
+export function upgradeLetters(state, at) {
+  for (const draft of state.drafts) {
+    if (draft.unwritten) { if (!draft.unwritten.next) draft.unwritten.next = at; continue; }
+    if (draft.status !== 'review' || draft.tailored !== false || draft.yours || draft.editedInGmail || draft.google || draft.misread || draft.strangeFiles?.length || !draft.reviewNotes?.some(text => STANDARD.test(text))) continue;
+    draft.unwritten = { tries: 0, why: '', next: at, settle: false };
+    draft.reviewNotes = draft.reviewNotes.filter(text => !STANDARD.test(text));
+  }
+}
+
+// What an application needs now: 'write' a letter that is missing, 'check' one from before, or ''.
+export function letterWork(draft, now) {
+  if (draft.status !== 'review' || draft.google || draft.misread || draft.strangeFiles?.length) return '';
+  if (draft.unwritten) return draft.unwritten.next && +new Date(draft.unwritten.next) <= now ? 'write' : '';
+  if (!draft.tailored || draft.yours || draft.editedInGmail || (draft.letterVersion || 1) >= LETTER_VERSION) return '';
+  return draft.again && +new Date(draft.again.next) > now ? '' : 'check';
+}
+
+export class Letters {
+  // `engine` is the Automation it writes for: its store, mail, outbox, model queue and what a letter is written from.
+  constructor(engine) { this.engine = engine; this.active = new Map(); this.working = null; this.stopped = false; this.control = new AbortController(); }
+  get outbox() { return this.engine.outbox; }
+  get now() { return this.engine.now(); }
+  find(id) { return this.engine.store.read().drafts.find(item => item.id === id); }
+  // The application whose letter is being written at this moment, for the page.
+  get writing() { return [...this.active.keys()]; }
+
+  // ---------- In the background ----------
+  // The next application to work on. Its email must belong to an account you chose that is connected; one that stands on a
+  // list you are asked to confirm stays exactly as you see it there.
+  due() {
+    const now = this.now;
+    return this.engine.store.peek(state => {
+      const work = state.drafts.map(draft => ({ draft, kind: letterWork(draft, now) })).filter(item => item.kind);
+      if (!work.length) return null;
+      const listed = new Set(commandsOf(state).filter(item => OPEN_COMMANDS.has(item.status)).flatMap(item => [...(item.list || []).map(entry => entry.id), ...(item.jobs || []).map(job => job.draftId)]));
+      const free = ({ draft }) => {
+        if (listed.has(draft.id)) return false;
+        const alert = state.alerts.find(item => item.id === draft.alertId), sender = state.accounts.find(item => item.id === draft.accountId);
+        // Without its email, or before its draft in Gmail can be reached, there is nothing to do but say so once.
+        if (!alert) return true;
+        const inbox = state.accounts.find(item => item.id === alert.accountId);
+        return !!inbox && inbox.enabled !== false && !this.engine.mail.spent?.(inbox.id) && inboxesOf(alert).some(id => mayFetch(state, id))
+          && (!draft.gmail?.id || (canDraft(sender) && sender.enabled !== false && !this.engine.mail.spent?.(sender.id)));
+      };
+      const order = item => (item.draft.unwritten?.asked ? 0 : item.kind === 'write' ? 1 : 2);
+      const next = work.filter(free).sort((a, b) => order(a) - order(b) || String(b.draft.createdAt).localeCompare(String(a.draft.createdAt)))[0];
+      return next ? { id: next.draft.id, kind: next.kind } : null;
+    });
+  }
+  // Called every few seconds. Nothing waits for it.
+  tend() {
+    if (this.working || this.stopped || this.engine.running || this.engine.modelBusy || this.control.signal.aborted || !this.engine.store.peek(state => state.profile.confirmed && !!state.settings.model)) return this.working;
+    if (!this.due()) return null;
+    this.working = (async () => {
+      const done = { written: 0, again: 0 };
+      for (let next = this.due(); next && !this.stopped && !this.engine.running && !this.control.signal.aborted; next = this.due()) {
+        const result = await this.work(next.id, next.kind);
+        if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'later') break;
+      }
+      const count = n => `${n} waiting application${n === 1 ? '' : 's'}`;
+      if (done.again) await this.engine.audit('draft', `The letter of ${count(done.again)} was written again, because it did not pass the checks InboxPilot now makes. The earlier letter is kept with it.`);
+    })().catch(error => { this.engine.health?.problem('letters', 'write waiting letters', error); }).finally(() => { this.working = null; });
+    return this.working;
+  }
+  // One letter at a time for each application: a click while it is being written waits for the same letter.
+  work(id, kind, options = {}) {
+    if (this.active.has(id)) return this.active.get(id);
+    const job = (kind === 'write' ? this.write(id, options) : this.check(id)).finally(() => { this.active.delete(id); });
+    this.active.set(id, job);
+    return job;
+  }
+  // Ends the letter being written now; its application keeps its place. `stop` is for good.
+  async halt() { const { working, control } = this; control.abort(); await working; await Promise.allSettled([...this.active.values()]); if (!this.stopped) this.control = new AbortController(); }
+  stop() { this.stopped = true; return this.halt(); }
+
+  // ---------- What a letter is written from ----------
+  async source(draft, all) {
+    const { engine } = this, state = engine.store.read(), alert = state.alerts.find(item => item.id === draft.alertId);
+    if (!alert) throw new AppError('ALERT_MISSING', NO_EMAIL);
+    const found = await engine.jobOf(alert, draft.checkedTo), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
+    // The names as they are read now. An application may still carry those of an earlier version.
+    const view = { ...found.view, company: found.view.company || companyName(draft.company), role: found.view.role || roleName(draft.role) };
+    return { state, found, view, input: await engine.letterInput({ alert: view, job: found.job, resume, state, all }) };
+  }
+  async model(settings) { if (isCloudModel(settings.model)) return; const { provider } = this.engine, runtime = await provider.inspect(settings.model); if (!runtime.running) await provider.start(); }
+  // The subject stays where it is not the letter's own: the post asked for it, or the letter answers in a conversation.
+  subject(draft, found, letter) { return draft.threadId || /^re:/i.test(draft.subject) || askedSubject(found.job.text) ? draft.subject : letter.subject; }
+
+  // ---------- A letter that is missing ----------
+  // Returns 'written', 'failed' (tried again later), 'later' (Gmail or this program is not ready) or 'left' (nothing to do).
+  async write(id, { priority = PRIORITY.letter } = {}) {
+    const { engine } = this, before = this.find(id);
+    if (!before?.unwritten || before.status !== 'review') return 'left';
+    const { signal } = this.control, tries = before.unwritten.tries;
+    let letter, source;
+    try {
+      source = await this.source(before, false);
+      await this.model(source.state.settings);
+      letter = await writeApplication({ provider: engine.modelFor(priority), model: source.state.settings.model, ...source.input, signal, ...(tries ? { timeoutMs: PATIENT } : {}) });
+    } catch (error) {
+      if (signal.aborted) return 'later';
+      const lost = error?.httpStatus === 404, gmail = !lost && GMAIL.has(error?.code), gone = lost || error?.code === 'ALERT_MISSING';
+      if (!gmail && !gone) engine.health?.problem('letters', 'write an application', error);
+      await this.outbox.change(id, draft => {
+        if (!draft.unwritten) return;
+        const { asked, ...rest } = draft.unwritten;
+        // Gmail out of reach says nothing about the letter, so it does not count as a try.
+        draft.unwritten = gone ? { ...rest, why: lost ? GONE : NO_EMAIL, next: '' } : gmail ? { ...rest, why: wordsOf(error), next: new Date(this.now + 10 * MINUTE).toISOString() } : { ...rest, ...failedLetter(tries + 1, wordsOf(error), this.now) };
+      });
+      return gmail ? 'later' : 'failed';
+    }
+    const stored = await this.replace(id, before, letter, source, { keep: false });
+    if (stored !== 'stored') return stored;
+    await engine.store.update(state => { const draft = state.drafts.find(item => item.id === id); if (draft) note(state, 'draft', `The letter for ${named(draft.role, draft.company)} is written.`, new Date(this.now).toISOString(), draftInboxes(state, draft)); });
+    // One a scan prepared in Automatic mode now goes through its checks, as it would have at the end of that scan.
+    if (before.unwritten.settle) await this.outbox.exclusive(id, () => this.outbox.settle(id));
+    return 'written';
+  }
+
+  // ---------- A letter from before ----------
+  // Returns 'again' (replaced), 'kept', 'later' or 'left'.
+  async check(id) {
+    const { engine } = this, before = this.find(id);
+    if (!before || letterWork(before, this.now) !== 'check') return 'left';
+    const { signal } = this.control, seen = (notes = null) => this.outbox.change(id, draft => {
+      if (draft.body !== before.body || draft.subject !== before.subject) return;
+      draft.letterVersion = LETTER_VERSION; delete draft.again;
+      if (notes) { const others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text)); draft.letterNotes = notes; draft.reviewNotes = [...notes, ...others]; }
+    });
+    try {
+      if (!engine.store.peek(state => state.alerts.some(item => item.id === before.alertId))) { await seen(); return 'kept'; }
+      const whole = await this.source(before, true), judge = letter => letterFacts(whole.input).check(letter, STRICT), notes = judge(before);
+      if (!notes.length) { await seen([]); return 'kept'; }
+      await this.model(whole.state.settings);
+      const source = await this.source(before, false);
+      const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
+      const left = judge({ subject: this.subject(before, source.found, letter), body: letter.body });
+      if (left.length >= notes.length) { await seen(notes); return 'kept'; }
+      const stored = await this.replace(id, before, { ...letter, notes: left }, source, { keep: true });
+      return stored === 'stored' ? 'again' : stored;
+    } catch (error) {
+      if (signal.aborted) return 'later';
+      if (error?.httpStatus === 404) { await seen(); return 'kept'; }
+      const gmail = GMAIL.has(error?.code), tries = (before.again?.tries || 0) + (gmail ? 0 : 1), wait = gmail ? 10 : AGAIN[tries - 1];
+      if (!gmail) engine.health?.problem('letters', 'write an application again', error);
+      // The letter it has is a real one: after a few tries it simply stays.
+      if (tries > 3) await seen(); else await this.outbox.change(id, draft => { draft.again = { tries, next: new Date(this.now + wait * MINUTE).toISOString() }; });
+      return 'later';
+    }
+  }
+
+  // Puts a new letter in place of the text the application had when it was begun. What you changed meanwhile, here or in
+  // Gmail, wins: the new letter is then thrown away.
+  replace(id, before, letter, { state, found, view }, { keep }) {
+    return this.outbox.exclusive(id, async () => {
+      const { engine } = this;
+      if (this.find(id)?.gmail?.id) {
+        let seen;
+        try { seen = await this.outbox.pull(id); }
+        catch {
+          const next = new Date(this.now + 10 * MINUTE).toISOString();
+          await this.outbox.change(id, draft => { if (draft.unwritten) draft.unwritten = { ...draft.unwritten, next }; else draft.again = { tries: draft.again?.tries || 0, next }; });
+          return 'later';
+        }
+        if (seen !== 'same') return 'left';
+      }
+      const now = this.find(id);
+      if (!now || now.status !== 'review' || now.google || now.body !== before.body || now.subject !== before.subject || !!now.unwritten !== !!before.unwritten) return 'left';
+      const subject = this.subject(now, found, letter), checks = now.checks?.length ? engine.judge({ ...found, view }, { recipient: now.checkedTo, company: now.company, role: now.role }, state) : null;
+      await this.outbox.change(id, draft => {
+        const others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text) && !STANDARD.test(text));
+        if (keep) draft.earlier = { subject: draft.subject, body: draft.body, notes: draft.letterNotes || [], writer: draft.writer || '', signedWith: draft.signedWith || '', at: new Date(this.now).toISOString() };
+        Object.assign(draft, { subject, body: letter.body, letterNotes: letter.notes, reviewNotes: [...letter.notes, ...others], firstTry: !letter.firstNotes?.length, tailored: true, writer: letter.model || '', letterVersion: LETTER_VERSION, signedWith: signatureKey(state), ruleHash: ruleHash(state.settings, state.profile), ...(checks ? { checks } : {}), approval: null, held: (draft.held || []).filter(text => !ABOUT_LETTER.test(text)) });
+        delete draft.unwritten; delete draft.again; delete draft.gates;
+        // Until Gmail has it too, the version there counts as unfinished: it is written again before it is shown or sent.
+        if (draft.gmail?.id) draft.gmail = { ...draft.gmail, unfinished: true };
+      });
+      await this.outbox.place(id);
+      return 'stored';
+    });
+  }
+
+  // ---------- Your own choices ----------
+  // Write it now: next in line, ahead of everything else that waits.
+  async ask(id) {
+    await this.outbox.change(id, draft => {
+      if (draft.status !== 'review' || !draft.unwritten) throw new AppError('DRAFT_STATE', 'This letter is already written.');
+      draft.unwritten = { ...draft.unwritten, tries: 0, asked: true, next: new Date(this.now).toISOString() };
+    });
+    this.tend();
+    return { queued: true };
+  }
+  // Goes back to the letter this application had before, or forward again to the new one.
+  swap(id) {
+    return this.outbox.exclusive(id, async () => {
+      if (this.find(id)?.gmail?.id) {
+        const seen = await this.outbox.pull(id);
+        if (seen === 'gone') throw new AppError('DRAFT_MISSING', 'This draft was deleted in Gmail, so it is gone here too.');
+        if (seen === 'changed') throw new AppError('DRAFT_CHANGED', 'This draft was changed in Gmail. Read that version first.');
+      }
+      await this.outbox.change(id, draft => {
+        if (draft.status !== 'review' || !draft.earlier) throw new AppError('DRAFT_STATE', 'There is no earlier letter for this application.');
+        const { earlier } = draft, others = (draft.reviewNotes || []).filter(text => !(draft.letterNotes || []).includes(text));
+        const now = { subject: draft.subject, body: draft.body, notes: draft.letterNotes || [], writer: draft.writer || '', signedWith: draft.signedWith || '', at: new Date(this.now).toISOString(), newer: !earlier.newer };
+        Object.assign(draft, { subject: earlier.subject, body: earlier.body, letterNotes: earlier.notes, reviewNotes: [...earlier.notes, ...others], writer: earlier.writer, signedWith: earlier.signedWith, earlier: now, approval: null, google: null, resumeBy: draft.resumeBy || (draft.yours ? 'you' : 'app'), yours: true });
+        if (draft.gmail?.id) draft.gmail = { ...draft.gmail, unfinished: true };
+      });
+      await this.outbox.place(id);
+      return { saved: true };
+    });
+  }
+}

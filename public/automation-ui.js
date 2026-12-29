@@ -98,13 +98,15 @@ function watchScan() {
 // Changes whenever a card under Applications to review would read differently; minutes count while something waits to go out.
 function draftsMark() {
   if(!automationState)return '';
-  return JSON.stringify(automationState.drafts.map(draft=>[draft.id,draft.status,draft.sendAt,draft.gmail?.messageId,draft.gmailError,draft.held?.length,!!draft.google,draft.reviewNotes?.length,draft.status==='outbox'?minutesTo(draft.sendAt):0]));
+  return JSON.stringify(automationState.drafts.map(draft=>[draft.id,draft.status,draft.sendAt,draft.gmail?.messageId,draft.gmailError,draft.held?.length,!!draft.google,draft.reviewNotes?.length,draft.unwritten?.next,draft.unwritten?.tries,draft.earlier?.at,letterNow(draft),draft.status==='outbox'?minutesTo(draft.sendAt):0]));
 }
 // Applications of an account you have not chosen are not shown, but one about to go out is never kept quiet.
 function elsewhereText() {
   const {going=0,waiting=0}=automationState.elsewhere||{},parts=[going&&`${going} about to go out`,waiting&&`${waiting} waiting for you`].filter(Boolean);
   return parts.length?` Your other account has ${parts.join(' and ')}. Choose All accounts to see ${going+waiting===1?'it':'them'}.`:'';
 }
+// Its letter is being written at this moment.
+const letterNow=draft=>!!automationState?.writing?.includes(draft.id);
 const requestsMark=()=>JSON.stringify((automationState?.requests||[]).map(item=>[item.id,item.status]));
 const minutesTo=value=>Math.max(0,Math.ceil((new Date(value)-Date.now())/60000));
 // How applications are sent now, and what has stopped them.
@@ -277,11 +279,11 @@ function renderDrafts() {
   for(const draft of draftsInOrder().slice(0,100))root.append(draftCard(draft));
 }
 // The Applications page: the same cards, with the letter to read and Approve & send on the card itself.
-const GROUPS={all:['All',()=>true],review:['Waiting for you',draft=>['review','uncertain'].includes(draft.status)],outbox:['Going out',draft=>['outbox','sending'].includes(draft.status)],writing:['Being written',()=>false],sent:['Sent',draft=>draft.status==='sent']};
+const GROUPS={all:['All',()=>true],review:['Waiting for you',draft=>['review','uncertain'].includes(draft.status)&&!draft.unwritten],outbox:['Going out',draft=>['outbox','sending'].includes(draft.status)],writing:['Being written',draft=>draft.status==='review'&&!!draft.unwritten],sent:['Sent',draft=>draft.status==='sent']};
 let applicationsGroup='all';
 function renderApplications() {
   const root=$('applications-list'),requests=automationState.requests||[],drafts=draftsInOrder(),sending=automationState.sending||{};
-  const count=name=>name==='writing'?requests.length:drafts.filter(GROUPS[name][1]).length+(name==='all'?requests.length:0);
+  const count=name=>drafts.filter(GROUPS[name][1]).length+(['all','writing'].includes(name)?requests.length:0);
   $('applications-status').textContent=sending.paused?'All sending is paused. When you approve an application, InboxPilot asks whether to resume it.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`
     :`${sending.automatic?'Automatic: applications that pass every check go out by themselves.':'Manual: nothing goes out until you approve it.'} Daily limit: ${sending.today||0} of ${automationState.settings.dailyCap} used.${elsewhereText()}`;
   $('applications-filter').replaceChildren(...Object.entries(GROUPS).map(([name,[label]])=>{const button=make('button',`${label} ${count(name)}`,'secondary');button.type='button';button.setAttribute('aria-pressed',String(name===applicationsGroup));button.onclick=()=>{applicationsGroup=name;root.querySelector('.draft-editor')?.remove();renderApplications();};return button;}));
@@ -343,7 +345,8 @@ async function sendFromCard(card,draft) {
 function draftCard(draft,page=false) {
   const card=make('article',undefined,`record ${draft.status}`),waiting=draft.status==='outbox',here=page?'applications':'automation',stopped=automationState.sending?.paused||automationState.sending?.auto,wait=waiting?minutesTo(draft.sendAt):0;card.dataset.id=draft.id;
   const label=waiting?(stopped?'waits: sending is paused':wait>90?`goes out ${dateText(draft.sendAt)}`:`goes out in ${wait||1} ${wait>1?'minutes':'minute'}`):{review:'waits for you',sending:'sending now',sent:draft.bounced?'not delivered':'sent',uncertain:'not confirmed'}[draft.status]||draft.status;
-  card.append(make('span',label,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to||'no recipient yet'}`,'meta'));
+  const missing=draft.status==='review'?draft.unwritten:null;
+  card.append(make('span',missing?letterNow(draft)?'being written':missing.next?'letter to be written':'no letter yet':label,'badge'),make('h3',draft.subject),make('p',`From: ${automationState.accounts.find(a=>a.id===draft.accountId)?.email||'Disconnected account'}\nTo: ${draft.to||'no recipient yet'}`,'meta'));
   const files=draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name).filter(Boolean),lacks=!files.length&&['review','outbox'].includes(draft.status)&&!draft.strangeFiles?.length;
   card.append(make('p','Resume: '+(files.join(', ')||(draft.status==='sent'&&draft.lostResume?`${draft.lostResume.name} (no longer in InboxPilot)`:draft.strangeFiles?.join(', ')||'none attached yet'))));
   if(lacks)card.append(lineWithWay(automationState.attachments.some(file=>file.approved&&file.mimeType!=='application/x-tex')?'Your resume is being attached. This takes a moment.':'Add your resume under Profile & resumes. InboxPilot then attaches it here by itself.','review-warning',here));
@@ -353,18 +356,35 @@ function draftCard(draft,page=false) {
   if(draft.editedInGmail&&draft.status!=='sent')card.append(make('p',`You changed this draft in Gmail (${dateText(draft.editedInGmail)}). InboxPilot uses that version.`,'meta'));
   if(draft.fit)card.append(make('p',draft.fit.text,'fit-line'));
   if(draft.resumeReason&&files.length)card.append(make('p',draft.resumeReason,'meta'));
-  if(draft.status==='review')for(const why of draft.held||[])card.append(lineWithWay(draft.google?why:`${draft.mode==='automatic'?'Held':'Worth checking'}: ${why}`,'review-warning',here));
+  if(missing)card.append(lineWithWay(missingText(draft),'review-warning',here));
+  if(draft.status==='review'&&!missing)for(const why of draft.held||[])card.append(lineWithWay(draft.google?why:`${draft.mode==='automatic'?'Held':'Worth checking'}: ${why}`,'review-warning',here));
   if(['review','outbox','uncertain'].includes(draft.status))for(const note of draft.reviewNotes||[])if(!(draft.held||[]).some(why=>why.endsWith(note)))card.append(lineWithWay(note,'review-warning',here));
   if(draft.gmailError&&['review','outbox'].includes(draft.status))card.append(make('p',`This draft is not up to date in your Gmail yet. ${draft.gmailError}`,'review-warning'));
   if(draft.error)card.append(lineWithWay(draft.error,'review-warning',here));
   if(draft.gates?.length)card.append(checksList(draft.gates));
-  if(page&&draft.body){const letter=make('details');letter.append(make('summary','Read the letter'),make('p',draft.body,'letter-text'));card.append(letter);}
+  if(page&&draft.body&&!missing){const letter=make('details');letter.append(make('summary','Read the letter'),make('p',draft.body,'letter-text'));card.append(letter);}
+  if(draft.earlier&&draft.status==='review')card.append(earlierLetter(draft));
   const actions=make('div',undefined,'actions');
   if(waiting)actions.append(action('Cancel',async()=>{const result=await api('/api/drafts/discard',{id:draft.id});notify(result.left?discardedText(result,'Cancelled. Nothing was sent.'):'Cancelled. Nothing was sent, and its draft was deleted from your Gmail.');},''),action('Review first',async()=>{await api('/api/drafts/keep',{id:draft.id});notify('This application now waits for you.');}));
-  if(draft.status==='review'){if(draft.google)actions.append(action('Answer Google',()=>afterSending(draft.id,{google:draft.google}),''));else if(page&&draft.to)actions.append(action('Approve & send',()=>sendFromCard(card,draft),''));const review=make('button',page?'Edit':'Review application','secondary');review.onclick=()=>openDraftEditor(review,card,draft);actions.append(review,action('Discard draft',async()=>{if(!await askUser({title:'Discard this application?',text:discardAsk(),yes:'Discard',danger:true}))return;notify(discardedText(await api('/api/drafts/discard',{id:draft.id}),'Draft discarded.'));}));}
+  if(draft.status==='review'){if(draft.google)actions.append(action('Answer Google',()=>afterSending(draft.id,{google:draft.google}),''));else if(missing){if(!letterNow(draft))actions.append(action('Write it now',async()=>{await api('/api/drafts/write',{id:draft.id});notify('InboxPilot writes this letter now. It takes a minute or two.');watchScan();},''));}else if(page&&draft.to)actions.append(action('Approve & send',()=>sendFromCard(card,draft),''));const review=make('button',missing?'Write it myself':page?'Edit':'Review application','secondary');review.onclick=()=>openDraftEditor(review,card,draft);actions.append(review,action('Discard draft',async()=>{if(!await askUser({title:'Discard this application?',text:discardAsk(),yes:'Discard',danger:true}))return;notify(discardedText(await api('/api/drafts/discard',{id:draft.id}),'Draft discarded.'));}));}
   if(draft.status==='uncertain')actions.append(action('Check Sent mail',async()=>{const result=await api('/api/drafts/reconcile',{id:draft.id});notify(result.message);}));
   if(actions.children.length)card.append(actions);
   return card;
+}
+// Why the letter is missing, and what happens next.
+function missingText(draft) {
+  const {why,next}=draft.unwritten;
+  if(letterNow(draft))return 'InboxPilot is writing this letter now. It takes a minute or two.';
+  const reason=why?`${why} `:'';
+  if(!next)return `${reason}InboxPilot does not try again by itself for now.`;
+  return `${reason}The letter for this job is not written yet. InboxPilot tries ${minutesTo(next)>1?`again in ${waitText(minutesTo(next))}`:'again in a moment'} and keeps it out of your Gmail until then.`;
+}
+const waitText=minutes=>minutes<90?`${minutes} minutes`:`${Math.round(minutes/60)} hours`;
+// The letter an application had before InboxPilot wrote a better one, or after you went back, the new one.
+function earlierLetter(draft) {
+  const box=make('details'),{newer}=draft.earlier;
+  box.append(make('summary',newer?'See the new letter':'See the earlier letter'),make('p',draft.earlier.body,'letter-text'),action(newer?'Use the new letter':'Use the earlier letter',async()=>{await api('/api/drafts/earlier',{id:draft.id});notify(newer?'The new letter is back, here and in your Gmail.':'The earlier letter is back, here and in your Gmail.');}));
+  return box;
 }
 const CHECKS={asks:'The email asks for applications by email',recipient:'The address is in the email and belongs to a recruiter',scam:'No sign of a scam',eligible:'You meet the criteria',fit:'The job fits you well enough',letter:'The letter passed every check and the resume is approved',duplicate:'You have not applied for this already',limits:'Within your daily limit',account:'It goes out from your personal Gmail',rules:'Your profile and rules have not changed',quiet:'Outside quiet hours'};
 function checksList(gates) {
