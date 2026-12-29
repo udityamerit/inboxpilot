@@ -75,13 +75,16 @@
     if (hub.links.portfolio) el('hub-portfolio').value = hub.links.portfolio;
     el('hub-type-internship').checked = p.jobTypes.includes('Internship'); el('hub-type-fulltime').checked = p.jobTypes.includes('Full-time');
   };
-  const saveHub = () => api('/api/profile/hub', {
+  const saveHub = () => {
+    if (!formsFilled) throw new Error('Your details are still loading. Try again in a moment.');
+    return api('/api/profile/hub', {
       phone: el('hub-phone').value,
       links: { github: el('hub-link-github').value, linkedin: el('hub-link-linkedin').value, portfolio: el('hub-link-portfolio').value, leetcode: el('hub-link-leetcode').value },
       academics: { degree: el('hub-degree').value, branch: el('hub-branch').value, university: el('hub-university').value, graduationYear: el('hub-graduation').value.trim(), cgpaScale: el('hub-scale').value.trim() || '10', cgpa: el('hub-cgpa').value.trim(), class10: el('hub-class10').value.trim(), class12: el('hub-class12').value.trim(), backlogs: el('hub-backlogs').value.trim() },
       preferences: { targetRoles: listText(el('hub-roles').value), jobTypes: [el('hub-type-internship').checked ? 'Internship' : '', el('hub-type-fulltime').checked ? 'Full-time' : ''].filter(Boolean), domains: listText(el('hub-domains').value), skipCompanies: listText(el('hub-skip').value), minFit: Number(el('hub-minfit').value), askMinFit: el('hub-askfit-on').checked ? Number(el('hub-askfit').value) : 0 },
       neverClaim: listText(el('hub-never').value),
     });
+  };
   el('hub-askfit-on').onchange = () => { el('hub-askfit-row').hidden = !el('hub-askfit-on').checked; };
   // How the fit score works, with your own numbers in it.
   el('fit-rules').addEventListener('toggle', async () => {

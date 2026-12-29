@@ -146,6 +146,7 @@ async function connectSession() {
 window.addEventListener('hashchange', () => { if (new URLSearchParams(location.hash.slice(1)).has('claim')) location.reload(); });
 function friendlyError(error) {
   if (error.name === 'AbortError') return 'Cancelled. Your source text is still here.';
+  if (error.name === 'TimeoutError') return 'InboxPilot is taking longer than usual. It tries again by itself.';
   if (error instanceof TypeError) return 'InboxPilot is not responding. Close it and open it again.';
   return error.message;
 }
@@ -614,7 +615,11 @@ async function init() {
   catch (error) {
     $('status-label').textContent = error.status === 401 ? 'Not connected' : 'Not responding';
     $('automation-status').textContent = error.status === 401 ? 'Open InboxPilot from the Start menu to see your mail.' : 'InboxPilot is not responding. Close it and open it again.';
+    profileNotShown('InboxPilot could not load your profile. Nothing was removed. Close InboxPilot and open it again.');
     notify(friendlyError(error), true);
   }
 }
-init();
+// The page consists of several files, and each draws its own part. Data that arrives before one of them would leave that
+// part empty, so nothing is asked for until all of them have run. Right after an update that can take a moment, because
+// Windows checks every new file first.
+document.addEventListener('DOMContentLoaded', init);

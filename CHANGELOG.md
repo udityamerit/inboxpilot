@@ -4,6 +4,14 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-29
+
+### Fixed
+
+- **"Loading your profile…" that did not end.** The page asked for your data before all of its own files were there. When the profile's file came a moment later than the data, the profile was left out, although nothing was lost. This happened mostly right after an update, when Windows checks the new files. The page now starts only when all its files are there.
+- **Forms cannot be saved before they are filled.** While your details were still loading, **Save** under **Profile & resumes** or **Accounts & schedules** could have stored the empty boxes. **Save** now stays off until your details are in the form.
+- If the first answer takes longer than 12 seconds, InboxPilot says so and asks again by itself.
+
 ## [0.10.0] - 2026-12-29
 
 Ready for Google's rules for AI tools, which start on 1 February 2027.

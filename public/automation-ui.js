@@ -8,16 +8,24 @@ function downloadData(name,data,mime='text/plain') {
   const bytes=typeof data==='string'?data:data;
   const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const a=make('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+// The first answer takes a fraction of a second. One that does not come is asked for again.
+const FIRST_ANSWER=12000;
+const profileNotShown=text=>$('hub-missing').replaceChildren(make('li',text));
+// A form that was not filled yet is empty on the page although your details are stored. It cannot be saved before that.
+let formsFilled=false;
+const FORMS=['save-profile','hub-save','save-schedule'];
+const lockForms=locked=>{formsFilled=!locked;for(const id of FORMS)$(id).disabled=locked;};
+lockForms(true);
 async function loadAutomation(fillForms=false) {
-  try {const requests=automationState?.requests;automationState=await api('/api/automation/state');renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);}
+  try {const requests=automationState?.requests;automationState=await api('/api/automation/state',undefined,automationState?undefined:AbortSignal.timeout(FIRST_ANSWER));renderAutomation();window.appTheme.set(automationState.settings.theme||'light');showTheme();if(fillForms)fillAutomationForms();announceReady(requests);}
   catch(error){
     // Never show empty pages as if nothing were there: say that loading failed, and try again.
-    if(!automationState&&error.status!==423){$('hub-missing').replaceChildren(make('li','InboxPilot could not load your profile just now. Nothing was removed. It tries again by itself.'));if(!loadAutomation.again)notify(friendlyError(error),true);loadAutomation.again=setTimeout(()=>loadAutomation(true),4000);return;}
+    if(!automationState&&error.status!==423){profileNotShown('InboxPilot could not load your profile just now. Nothing was removed. It tries again by itself.');if(!loadAutomation.again)notify(friendlyError(error),true);loadAutomation.again=setTimeout(()=>loadAutomation(true),4000);return;}
     notify(friendlyError(error),true);
   }
 }
 // One part that cannot be shown must not leave the others empty. What went wrong is noted for App health.
-const showPart=draw=>{try{draw?.();}catch(error){pageProblem(error);}};
+const showPart=draw=>{try{draw();}catch(error){pageProblem(error);}};
 function populateResumes(select,selectedId='') {
   select.replaceChildren(new Option('Choose an approved resume',''));
   for(const file of automationState.attachments.filter(item=>item.approved&&item.mimeType!=='application/x-tex'))select.add(new Option(file.name,file.id));
@@ -92,7 +100,7 @@ function fillAutomationForms() {
   const s=automationState;
   for(const key of ['name','email','identity','skills','projects','interests','persona'])$('profile-'+key).value=s.profile[key]||'';
   $('profile-confirmed').checked=s.profile.confirmed;
-  window.fillProfileHub?.();
+  window.fillProfileHub();
   $('oauth-client').value=s.clientId;$('oauth-details').open=!s.oauthConfigured;
   $('schedule-portals').value=(s.settings.jobPortals||[]).join(', ');$('schedule-sync').value=s.settings.sync||'live';$('schedule-interval').value=s.settings.intervalMinutes||30;showSyncFields();
   $('schedule-times').value=s.settings.times.join(', ');$('schedule-zone').value=s.settings.timezone;$('schedule-query').value=s.settings.query;$('schedule-lookback').value=s.settings.lookbackDays;$('schedule-keep').value=s.settings.keepDays||30;$('reminder-minutes').value=s.settings.reminderMinutes;
@@ -103,6 +111,7 @@ function fillAutomationForms() {
   populateResumes($('default-resume'),s.settings.resumeId);
   if(s.overleaf){$('overleaf-url').value=s.overleaf.url;$('overleaf-authorized').checked=true;}
   fillModelSelect($('schedule-model'),s.settings.model||selected);
+  lockForms(false);
 }
 // The brief in four groups, the most pressing first; within a group the newest email comes first (pipeline/priority.mjs).
 const PRIORITIES={high:'High priority',medium:'Medium priority',low:'Low priority',general:'General'},PER_GROUP=25;
