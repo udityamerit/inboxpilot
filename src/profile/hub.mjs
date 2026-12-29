@@ -30,6 +30,22 @@ const pointsOf = item => item.points?.length ? item.points : item.summary ? [ite
 const near = (a, b) => !a || !b || nameKey(a) === nameKey(b);
 const sameJob = (a, b) => near(a.role, b.role) && near(a.organization, b.organization) && near(a.dates, b.dates) && ((a.organization && b.organization) || (a.role && b.role && a.dates && b.dates));
 const sameProject = (a, b) => nameKey(a.name) === nameKey(b.name);
+// A project from another source is one you already have when its name, its name before the subtitle ("ResumeLens" and
+// "ResumeLens – Resume Parser") or its repository is the same.
+const shortKey = name => nameKey(String(name || '').split(/\s+[–—-]\s+|:\s+/)[0]);
+const repository = link => String(link || '').toLowerCase().match(/^https:\/\/(?:www\.)?github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?(?:[#?].*)?$/)?.[1] || '';
+const ownProject = (own, project) => {
+  const key = nameKey(project.name), brief = shortKey(project.name), repo = repository(project.link);
+  return own.find(item => nameKey(item.name) === key || item.aliases.some(alias => nameKey(alias) === key))
+    || own.find(item => (key.length >= 4 && shortKey(item.name) === key) || (brief.length >= 4 && nameKey(item.name) === brief))
+    || (repo ? own.find(item => repository(item.link) === repo) : undefined);
+};
+// Your entry with what it lacks filled in, and nothing of it replaced.
+function filled(own, more, lists) {
+  const next = { ...more, ...own };
+  for (const key of Object.keys(more)) if (lists.includes(key)) next[key] = [...(own[key] || []), ...(more[key] || []).filter(item => !(own[key] || []).some(kept => same(kept, item)))]; else if (!own[key]?.length) next[key] = more[key];
+  return next;
+}
 function merged(entries, same) {
   const out = [];
   for (const item of entries) {
@@ -179,10 +195,10 @@ export function proposeChanges(profile, facts, source = '') {
     if (name && !owned.has(name.toLowerCase()) && !hub.neverClaim.some(item => same(item, name))) { owned.add(name.toLowerCase()); add('skills', name, { detail: text(skill?.group, 80) }); }
   }
   for (const project of mergeProjects(facts.projects || []).slice(0, HUB_LIMITS.list)) {
-    const current = hub.projects.find(item => nameKey(item.name) === nameKey(project.name) || item.aliases.some(alias => nameKey(alias) === nameKey(project.name)));
+    const current = ownProject(hub.projects, project), gap = current && ['summary', 'link'].some(key => !current[key] && project[key]);
     if (current && ['summary', 'link', 'role'].every(key => !project[key] || same(current[key], project[key])) && !(project.stack || []).some(item => !current.stack.some(own => same(own, item)))) continue;
-    // A richer entry for a project you already have replaces it only if you tick it.
-    add('projects', project, { current: current || null, checked: project.checked ?? (!current || !current.summary || !current.link) });
+    // What a project of yours lacks is filled in. Other words for what it already says are used only if you tick them.
+    add('projects', gap ? filled(current, project, ['stack', 'aliases']) : current ? { ...project, name: current.name } : project, { current: current || null, checked: project.checked ?? (!current || gap) });
   }
   for (const job of mergeJobs(facts.experience || []).slice(0, HUB_LIMITS.list)) {
     const current = hub.experience.find(item => nameKey(item.organization) === nameKey(job.organization) && (!item.role || !job.role || nameKey(item.role) === nameKey(job.role)));
@@ -221,12 +237,12 @@ export function applyChanges(profile, changes, accepted) {
     } else if (change.field === 'projects') {
       const entry = hubOf({ hub: { projects: [{ ...value, source: change.source }] } }).projects[0];
       const index = hub.projects.findIndex(item => item.id === change.current?.id);
-      if (index >= 0) hub.projects[index] = { ...entry, id: hub.projects[index].id, aliases: [...new Set([...hub.projects[index].aliases, ...entry.aliases])] }; else hub.projects.push(entry);
+      if (index >= 0) hub.projects[index] = { ...filled(entry, hub.projects[index], ['stack', 'aliases']), id: hub.projects[index].id }; else hub.projects.push(entry);
       if (!String(next.projects || '').toLowerCase().includes(entry.name.toLowerCase())) next.projects = appendLine(next.projects || '', PROJECT_LINE(entry), 6000);
     } else if (change.field === 'experience') {
       const entry = hubOf({ hub: { experience: [{ ...value, source: change.source }] } }).experience[0];
       const index = hub.experience.findIndex(item => item.id === change.current?.id);
-      if (index >= 0) hub.experience[index] = { ...entry, id: hub.experience[index].id }; else hub.experience.push(entry);
+      if (index >= 0) hub.experience[index] = { ...filled(entry, hub.experience[index], ['tools']), id: hub.experience[index].id }; else hub.experience.push(entry);
       if (entry.organization && !String(next.projects || '').toLowerCase().includes(entry.organization.toLowerCase())) next.projects = appendLine(next.projects || '', EXPERIENCE_LINE(entry), 6000);
     } else if (change.field === 'achievements') hub.achievements.push(hubOf({ hub: { achievements: [{ ...value, source: change.source }] } }).achievements[0]);
     else if (change.field === 'neverClaim') hub.neverClaim.push(value);
