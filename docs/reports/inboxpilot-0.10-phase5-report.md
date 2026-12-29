@@ -129,7 +129,10 @@ The first one matters most for placement mail, where lists often come as a file.
 | After-February mode in the app, with invented mail | A job was read, its letter became a draft, Google's question appeared, and the answer sent it. Discarding, the two steps on the account card and the notices were checked too |
 | The real service on an empty folder | Passphrase, a wrong passphrase refused, Delete my data in under a second, and a new start |
 | Updating a copy of existing data | A copy was made first. Nothing was removed |
-| Google's server, live | It answers and lists its 30 tools. A search is refused until your Google app has the settings |
+| Google's server, live | It answers and lists its 30 tools. A search is refused for both accounts until your Google app has both settings. Both sign-ins still work |
+| Published release | The setup file and the ZIP match their checksums, come from the public build and carry a valid signature |
+| Published app on an empty folder | The new steps, the 30-day setting, the question before fewer days, and Delete my data all worked |
+| Updating the installed app | Version 0.9.1 updated itself to 0.10.0 and made a copy first. The number of accounts, resumes, emails, applications and questions is the same as before. Automatic sending is off |
 
 **Not tested yet:**
 
