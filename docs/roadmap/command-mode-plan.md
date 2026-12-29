@@ -138,4 +138,4 @@ Phase 4 starts with the default. You can change it at any time.
 1. **Confirmation:** one list per command until you save it as a routine? (Default: yes.)
 2. **Most applications in one command:** 10? (Default: 10, inside the daily limit of 15.)
 3. **Languages:** English only, or Hindi and mixed Hindi-English too? (Default: English first. The voice model understands Hindi, so it can follow.)
-4. **After 1 February 2027:** if Google requires a confirmation for each send, is one click per application in InboxPilot acceptable? (No default. We decide together in Phase 5, once it has been tested.)
+4. **After 1 February 2027:** if Google requires a confirmation for each send, is one click per application in InboxPilot acceptable? (Answered by Google's rules, read again on 29 December 2026: it does not have to be each send. Google asks once, and **Always allow** in its question holds for 90 days. InboxPilot shows the question and never answers it.)

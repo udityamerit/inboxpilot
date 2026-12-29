@@ -36,7 +36,7 @@ test('keys, OAuth clients and disconnected accounts are recorded without the sec
   assert.deepEqual(activity(app), [
     ['security', `An ${provider.label} API key was saved. You allowed InboxPilot to send email and resume text to ${provider.label}.`],
     ['security', `The ${provider.label} API key was removed.`],
-    ['account', 'alex@example.com was disconnected and its emails and drafts removed from this computer. Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'],
+    ['account', 'An account was disconnected, and everything InboxPilot had made from its mail was removed from this PC. Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'],
     ['security', 'A Google OAuth client was saved for connecting Gmail.'],
   ]);
   const text = JSON.stringify(app.store.read().audit);

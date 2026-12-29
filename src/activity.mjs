@@ -29,6 +29,7 @@ export function settingsChanges(before, after) {
   if (differs('quietHours')) changes.push(after.quietHours?.on ? `quiet hours set to ${after.quietHours.from} to ${after.quietHours.to}` : 'quiet hours turned off');
   if (!!before.automaticCloud !== !!after.automaticCloud) changes.push(`automatic sending with an online model ${after.automaticCloud ? 'allowed' : 'no longer allowed'}`);
   if (before.calendar !== after.calendar) changes.push(`calendar events turned ${onOff(after.calendar)}`);
+  if (differs('keepDays')) changes.push(`what was read from mail is kept for ${after.keepDays} days`);
   if (before.model !== after.model) changes.push(after.model ? `scanning model changed to ${after.model}` : 'scanning model cleared');
   if (before.resumeId !== after.resumeId) changes.push('default resume changed');
   if (before.template !== after.template || before.signature !== after.signature) changes.push('letter template changed');

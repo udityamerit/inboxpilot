@@ -22,6 +22,13 @@ test('a setting is changed by saying it, stays in the chat, and can be changed b
   await run.say('set the daily limit to 5 and switch to dark mode'); assert.deepEqual([run.settings().dailyCap, run.settings().theme], [5, 'dark']);
   assert.ok(run.store.read().audit.some(entry => entry.type === 'settings'), 'the change is in the activity log');
 });
+test('how long InboxPilot keeps what it read is a setting too, 30 days at most', async () => {
+  const run = await start();
+  for (const [said, days] of [['keep my mail data for 14 days', 14], ['delete what you read from my emails after 10 days', 10], ['set the retention to 3 weeks', 21]]) { await run.say(said); assert.equal(run.settings().keepDays, days, said); }
+  await run.say('keep my mail for 90 days'); assert.equal(run.settings().keepDays, 21, 'never longer than Google allows');
+  await run.say('delete my emails'); assert.match(JSON.stringify(await run.say('delete my data')), /choose Delete my data under Model & setup/); assert.equal(run.settings().keepDays, 21); assert.ok(run.store.read().alerts.length >= 0);
+  assert.equal(run.mailbox.box.sent.length, 0);
+});
 test('voice, updates and the start with Windows follow too', async () => {
   const run = await start();
   await run.say('read answers aloud'); await run.say('start InboxPilot with Windows'); await run.say('turn on automatic updates');

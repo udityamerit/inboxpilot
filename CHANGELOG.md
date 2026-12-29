@@ -4,6 +4,39 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+Ready for Google's rules for AI tools, which start on 1 February 2027.
+
+### What you need to do
+
+Google needs two more settings in your Google app before 1 February 2027. Until then everything works as before.
+
+1. In Google Cloud, enable the [Gmail MCP API](https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com) in the project of your Google app.
+2. Under [Clients](https://console.cloud.google.com/auth/clients), open the client you use for InboxPilot, tick **Use this client for an AI-powered agent** and save.
+
+Then open **Accounts & schedules** in InboxPilot and choose **Check again** on the account. It shows both steps too.
+
+### Added
+
+- **Gmail through Google's own service for AI tools.** Google lets AI tools reach Gmail only this way from 1 February 2027. Each account changes over once the two settings above are in place.
+- **Google's question before an email goes out.** Google can ask for your OK. InboxPilot shows the question and the answers as Google wrote them, and never answers for you. Choose one of the **Always allow** answers and Google does not ask again for 90 days, so Automatic works without a click. InboxPilot still sends only what you approve or what your own rules allow.
+- **Delete my data**, under **Model & setup → Data protection**. It signs InboxPilot out of every Gmail account at Google, destroys the key that opens your data and deletes the data.
+- **Keep what was read from mail for 7 to 30 days**, under **Accounts & schedules**, or by saying it in Ask.
+- **What happens with your mail, said before you connect.** InboxPilot tells you before Google's sign-in opens.
+
+### Changed
+
+- **What InboxPilot makes from your mail is removed after 30 days**, as Google's rules ask: summaries, applications, answers in Ask, and your learned writing style, which it learns again from your newer letters. The first start of this version removes what is older. Your mail, and everything you sent, stays in Gmail. Your profile, resumes and settings stay.
+- **Disconnecting an account removes everything made from its mail**, also from the copies made before an update.
+- The first lookback covers 30 days at most.
+
+### From 1 February 2027
+
+- InboxPilot can no longer open files attached to an email, because Google's service does not hand them over. It names the file and asks you to open it in Gmail.
+- Live looks for new mail every few minutes, so that Google's daily allowance lasts the whole day.
+- A draft you discard stays in Gmail until you delete it there.
+
 ## [0.9.1] - 2026-12-29
 
 Your resume is read the way you wrote it, and an update never touches your data without a copy.

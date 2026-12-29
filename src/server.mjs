@@ -10,9 +10,14 @@ import { dataFolders, openStore, openVault } from './db/open.mjs';
 import { backupBeforeUpdate } from './db/backup.mjs';
 import { DB_FILE } from './db/database.mjs';
 import { DataLock } from './security/lock.mjs';
-import { backgroundJobs } from './background.mjs';
+import { backgroundJobs, revokeAll } from './background.mjs';
 import { GoogleClient } from './google.mjs';
 import { GmailRest } from './mail/gmail-rest.mjs';
+import { GmailMcp } from './mail/gmail-mcp.mjs';
+import { MailSwitch } from './mail/switch.mjs';
+import { RequestMeter } from './mail/meter.mjs';
+import { keepDays, tidyCopies } from './retention.mjs';
+import { erase as eraseFiles, finishErase, oldBackups } from './security/erase.mjs';
 import { Automation } from './automation.mjs';
 import { automationApi } from './automation-api.mjs';
 import { notifyWindows, setStartup } from './windows.mjs';
@@ -39,6 +44,7 @@ const staticFiles = new Map([
   ['/ask-ui.js', ['ask-ui.js', 'text/javascript; charset=utf-8']],
   ['/profile-ui.js', ['profile-ui.js', 'text/javascript; charset=utf-8']],
   ['/commands-ui.js', ['commands-ui.js', 'text/javascript; charset=utf-8']],
+  ['/google-ui.js', ['google-ui.js', 'text/javascript; charset=utf-8']],
   ['/ats-ui.js', ['ats-ui.js', 'text/javascript; charset=utf-8']],
   ['/health-ui.js', ['health-ui.js', 'text/javascript; charset=utf-8']],
   ['/theme.js', ['theme.js', 'text/javascript; charset=utf-8']],
@@ -96,7 +102,7 @@ async function readJson(req,limit=40000) {
 
 // The passphrase lock's requests (security/lock.mjs). They work while InboxPilot is locked; Unlock is the only one that
 // opens anything.
-async function lockApi(path, req, lock, url) {
+async function lockApi(path, req, lock, url, erase) {
   if (path === '/api/lock' && req.method === 'GET') return lock.status({ audit: url.searchParams.get('audit') === '1' });
   if (req.method !== 'POST') return null;
   const input = await readJson(req, 4000);
@@ -106,6 +112,8 @@ async function lockApi(path, req, lock, url) {
   if (path === '/api/lock/passphrase') return lock.setPassphrase({ passphrase: input.passphrase, current: input.current });
   if (path === '/api/lock/passphrase/remove') return lock.removePassphrase(input.passphrase);
   if (path === '/api/lock/auto') return lock.setAutoLock(input.minutes);
+  // Delete my data (security/erase.mjs), after your clear yes in the app.
+  if (path === '/api/lock/erase' && erase) { if (input.confirm !== true) throw new AppError('ERASE_CONFIRM', 'Confirm that everything should be deleted first.'); return erase(input.passphrase); }
   return null;
 }
 
@@ -123,7 +131,7 @@ async function healthApi(path, req, health, metrics, automation) {
   return null;
 }
 
-export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, voice = null, health = new HealthLog({ version: VERSION }), metrics = new Metrics({ provider }) } = {}) {
+export function createApp({ provider = new OllamaProvider(), automation = null, updates = null, dataId = '', session = new Session(), egress = null, lock = null, erase = null, voice = null, health = new HealthLog({ version: VERSION }), metrics = new Metrics({ provider }) } = {}) {
   let busy = false, active = 0;
   // A scan cannot be cancelled from the page, so say what is running and when to try again.
   const busyError = () => new AppError('BUSY', automation?.running ? 'InboxPilot is scanning your mail right now. Try again when the scan finishes; its progress shows on Daily assistant.' : 'Another model task is running. Wait for it to finish or cancel it.', 409);
@@ -172,7 +180,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (url.pathname === '/api/session/link' && req.method === 'POST') return json(200, { url: `${origin}/#claim=${session.claim()}` });
       if (url.pathname === '/api/network' && req.method === 'GET') return json(200, egress ? egress.publicState() : { since: '', entries: [], destinations: [] });
       if (lock && (url.pathname === '/api/lock' || url.pathname.startsWith('/api/lock/'))) {
-        const result = await lockApi(url.pathname, req, lock, url);
+        const result = await lockApi(url.pathname, req, lock, url, erase);
         if (result) return json(200, result);
         throw new AppError('NOT_FOUND', 'This page does not exist.', 404);
       }
@@ -344,6 +352,7 @@ async function main() {
   const health = new HealthLog({ file: join(dataDirectory, 'health.json'), version: VERSION });
   // Writes down a sudden end before the program goes down; what happens next stays the same.
   process.on('uncaughtExceptionMonitor', error => health.crash(error));
+  await finishErase(folders);
   // Before a new version opens your data, it makes a checked copy of it.
   let updated = await backupBeforeUpdate({ directory: dataDirectory, version: VERSION });
   if (updated?.error) health.problem('data', 'copy before an update', updated.error);
@@ -351,14 +360,19 @@ async function main() {
   const local = new OllamaProvider(), session = new Session();
   let server = null;
   // Opening the data starts everything that uses it; closing stops it all, then closes the database.
+  // The vault is asked for each time: after Delete my data it is a new one.
   const lock = new DataLock({
     vault,
     isBusy: () => !!server?.isBusy(),
     open: async () => {
-      const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault });
+      const store = await openStore({ directory: dataDirectory, legacy: folders.legacy, vault: lock.vault });
       if (updated?.folder) { updated = null; await store.record('data', `InboxPilot was updated to ${VERSION}. A copy of your data from before the update is kept for 30 days.`).catch(() => {}); }
       try {
-        const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud, timed: ms => health.time('answer', ms) }), google = new GoogleClient(store);
+        const cloud = new CloudProvider({ store }), provider = new ModelRouter({ local, cloud, timed: ms => health.time('answer', ms) });
+        // Gmail goes through Google's Gmail MCP server, or through its REST API until 1 February 2027 (mail/switch.mjs).
+        const meter = new RequestMeter({ load: () => store.meta('gmail-requests'), save: text => store.meta('gmail-requests', text) });
+        const google = new GoogleClient(store, { strict: () => mail.strict(), connected: id => { mail.check(id, { again: true }).catch(() => {}); } });
+        const mail = new MailSwitch({ store, google, rest: new GmailRest(google), mcp: new GmailMcp(google, { meter }), trouble: (method, error) => health.problem('google', `new way ${method.replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`)}`, error) });
         // What stops automatic sending: a connection to a site InboxPilot does not use, or an audit log that does not add up.
         const security = accepted => {
           const blocked = egress.entries.findLast(entry => entry.blocked), site = blocked && { code: `site:${blocked.at}`, reason: `InboxPilot stopped a connection to ${blocked.host}, a site it does not use. Look at Network activity under Model & setup, then resume.` };
@@ -366,19 +380,29 @@ async function main() {
           const log = store.auditLog.verify(), broken = !log.ok && { code: `log:${log.brokenAt}`, reason: 'Entries in the record of what InboxPilot did were changed or removed by something else. Look at Data protection under Model & setup, then resume.' };
           return broken && !accepted.includes(broken.code) ? broken : null;
         };
-        const automation = new Automation({ store, provider, google, mail: new GmailRest(google), cloud, notify: notifyPerson, security });
+        const automation = new Automation({ store, provider, google, mail, cloud, notify: notifyPerson, security });
         automation.health = health;
+        // The copies of your data, from before 0.4 and before each update, follow the same limit as everything read from mail.
+        let copiesAt = 0;
+        automation.onTidy = async () => {
+          const { settings } = store.read(), gone = await oldBackups(dataDirectory, { days: keepDays(settings) }).catch(() => 0);
+          if (gone) await store.record('data', 'InboxPilot removed the copy of your data it had made when it moved to its new storage.');
+          if (Date.now() - copiesAt > 20 * 3600000) { copiesAt = Date.now(); await tidyCopies({ directory: dataDirectory, vault: lock.vault, settings }); }
+        };
+        automation.onForget = account => tidyCopies({ directory: dataDirectory, vault: lock.vault, settings: store.read().settings, account });
         await automation.initialize();
         automation.start();
         const jobs = backgroundJobs({ store, google });
         jobs.onProblem = error => health.problem('google', 'background task', error);
         jobs.start();
+        const looking = setInterval(() => mail.checkAll(), 30 * 60000); looking.unref(); mail.checkAll();
         const voice = new VoiceService({ store, cloud });
         // Settings that live outside the stored settings, so that a command can change them too (agent/settings.mjs).
         automation.controls = { voice, updates, startup: async enabled => { await setStartup(enabled); await store.update(state => note(state, 'settings', `Start with Windows turned ${enabled ? 'on' : 'off'}.`)); } };
         server?.attach({ automation, provider, voice });
         if (store.migrated) console.log(`Your data moved to ${dataDirectory}. The old files are kept in ${store.migrated.backup}.`);
-        return { store, automation, provider, voice, close: async () => {
+        return { store, automation, google, provider, voice, close: async () => {
+          clearInterval(looking);
           server?.attach({ automation: null });
           await Promise.all([automation.stop(), jobs.stop(), voice.stop()]);
           google.close();
@@ -388,10 +412,21 @@ async function main() {
       } catch (error) { store.close(); throw error; }
     },
   });
+  // Delete my data: what is going on ends first, then Google cancels InboxPilot's access, then the data goes.
+  const erase = passphrase => lock.erase({
+    passphrase,
+    before: async ({ store, automation, google }) => {
+      await automation.standDown();
+      for (let tries = 0; tries < 240 && server.isBusy(); tries++) await new Promise(resolve => setTimeout(resolve, 250));
+      if (server.isBusy()) throw new AppError('BUSY', 'InboxPilot is still finishing something. Try again in a minute. Nothing was deleted.', 409);
+      return { byHand: await revokeAll(store, google) };
+    },
+    destroy: async () => { await eraseFiles(folders); health.clear(); return openVault(dataDirectory); },
+  });
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
   const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy() });
   await lock.start();
-  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, health });
+  server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, erase, health });
   try { await listen(server, port); }
   catch (error) {
     // Another program holds the usual port: take any free one. A PORT set on purpose is kept, so the failure is reported.

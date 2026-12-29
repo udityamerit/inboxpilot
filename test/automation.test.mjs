@@ -42,7 +42,7 @@ test('validates schedule, timezone and unattended send permissions',()=>{
   for(const input of [{times:['25:00']},{times:[]},{timezone:'Mars/Test'},{applications:'always'},{undoMinutes:61},{dailyCap:0},{quietHours:{on:true,from:'25:00',to:'07:00'}},{blocked:['not an address']},{lookbackDays:999}])assert.throws(()=>validateSettings(input,settings));
   assert.deepEqual(validateSettings({times:['09:00','07:00','09:00']},settings).times,['07:00','09:00']);
   assert.deepEqual(validateSettings({times:['7:00',' 13:30']},settings).times,['07:00','13:30']);
-  assert.throws(()=>validateSettings({lookbackDays:0},settings),/whole number of days from 1 to 90/);
+  assert.throws(()=>validateSettings({lookbackDays:0},settings),/whole number of days from 1 to 30/);
 });
 test('the same message ID is isolated across connected accounts',async()=>{
   const {engine,store}=fixture();await store.update(state=>state.accounts.push({...state.accounts[0],id:'a2',email:'other@gmail.com'}));

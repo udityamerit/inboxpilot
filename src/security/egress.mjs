@@ -16,6 +16,7 @@ export function allowVoiceEngine(port) { voicePort = Number(port) || 0; }
 export function closeVoiceEngine(port) { if (voicePort === port) voicePort = 0; }
 export const DESTINATIONS = [
   { service: 'Google sign-in', purpose: 'Connects your Gmail accounts and keeps them signed in.', match: url => url.protocol === 'https:' && url.hostname === 'oauth2.googleapis.com' },
+  { service: 'Gmail', purpose: 'Reads your mail, keeps application drafts in your Gmail Drafts and sends the ones you allow.', match: url => url.protocol === 'https:' && url.hostname === 'gmailmcp.googleapis.com' && url.pathname.startsWith('/mcp/') },
   { service: 'Gmail', purpose: 'Reads your mail, keeps application drafts in your Gmail Drafts and sends the ones you allow.', match: url => url.protocol === 'https:' && url.hostname === 'gmail.googleapis.com' },
   { service: 'Google Calendar', purpose: 'Adds events you approve to your calendar.', match: url => url.protocol === 'https:' && url.hostname === 'www.googleapis.com' && url.pathname.startsWith('/calendar/') },
   { service: 'Updates', purpose: 'Checks GitHub for new InboxPilot versions and downloads them.', match: url => url.protocol === 'https:' && (

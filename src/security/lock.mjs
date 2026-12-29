@@ -134,6 +134,22 @@ export class DataLock {
     });
   }
 
+  // Delete my data. `before(data)` ends what is going on and cancels the access to Google; `destroy()` removes the files and
+  // gives a new, empty vault. InboxPilot then opens as on its first day.
+  erase({ passphrase, before, destroy }) {
+    return this.serial(async () => {
+      if (this.locked) throw new AppError('VAULT_LOCKED', 'Unlock InboxPilot first.', 423);
+      await this.vault.checkPassphrase(passphrase);
+      const told = await before(this.data), data = this.data;
+      this.data = null;
+      await data.close();
+      this.vault.forget();
+      this.vault = await destroy();
+      await this.open();
+      return { ...this.status(), erased: true, ...told };
+    });
+  }
+
   // Closes everything when the service stops.
   async close() {
     this.stop();

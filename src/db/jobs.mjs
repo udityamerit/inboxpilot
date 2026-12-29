@@ -55,6 +55,11 @@ export class JobQueue {
     return true;
   }
 
+  // What the unfinished jobs of one kind hold, for work that must be tried now instead of later.
+  payloads(kind) {
+    return this.db.prepare("SELECT id, payload FROM jobs WHERE state IN ('queued', 'retry', 'running') AND kind = ?").all(kind).map(row => this.sealer.openJson(row.payload, `jobs/${row.id}`));
+  }
+
   pending(kind = null) {
     return this.db.prepare(`SELECT COUNT(*) AS count FROM jobs WHERE state IN ('queued', 'retry', 'running')${kind ? ' AND kind = ?' : ''}`).get(...(kind ? [kind] : [])).count;
   }

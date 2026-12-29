@@ -1,4 +1,4 @@
-// Read-only check of Google's Gmail MCP server with the first connected account of a data folder.
+// Read-only check of Google's Gmail MCP server with each connected account of a data folder.
 //   node scripts/gmail-mcp-check.mjs <data folder>        (set INBOXPILOT_PASSPHRASE when the folder is locked)
 // Never point it at the folder the running app uses: work on a copy. It calls only tools that read, and prints
 // counts and field names, never mail text.
@@ -17,8 +17,10 @@ const step = async (name, run) => {
   catch (error) { return { step: name, ok: false, code: error.code || error.name, message: error.message }; }
 };
 try {
-  const account = store.read().accounts[0];
-  if (!account) throw new Error('No account is connected in this data folder.');
+  const { accounts } = store.read();
+  if (!accounts.length) throw new Error('No account is connected in this data folder.');
+  for (const [index, account] of accounts.entries()) {
+  console.log(`Account ${index + 1} of ${accounts.length}`);
   const mail = new GmailMcp(google), mcp = mail.client(account.id);
   const results = [
     await step('discover', async () => { const result = await mcp.discover(); return { server: result._meta?.['io.modelcontextprotocol/serverInfo'], versions: result.supportedVersions }; }),
@@ -31,4 +33,5 @@ try {
     results.push(await step('message', async () => { const message = await mail.message(account.id, search.first); return { textChars: message.text.length, attachments: message.attachments.length }; }));
   }
   for (const result of results) { delete result.first; console.log(JSON.stringify(result)); }
+  }
 } finally { google.close(); store.close(); }

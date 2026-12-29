@@ -17,6 +17,7 @@ const NOTE = [
 const stamp = date => date.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 const exists = file => stat(file).then(() => true, () => false);
 export const backupFolder = directory => join(directory, 'backup');
+const madeAt = name => { const at = name.slice(-15); return Date.parse(`${at.slice(0, 4)}-${at.slice(4, 6)}-${at.slice(6, 8)}T${at.slice(9, 11)}:${at.slice(11, 13)}:${at.slice(13, 15)}Z`); };
 export const updateCopies = async directory => (await readdir(backupFolder(directory)).catch(() => [])).filter(name => COPY.test(name)).sort((a, b) => a.slice(-15).localeCompare(b.slice(-15)));
 
 const rowsIn = db => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(({ name }) => `${name}:${db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get().n}`).join(' ');
@@ -27,18 +28,18 @@ function copyDatabase(from, to) {
   try { if (copy.prepare('PRAGMA quick_check').get().quick_check !== 'ok' || rowsIn(copy) !== before) throw new Error('The copy differs from the data.'); } finally { copy.close(); }
 }
 
+// The last two copies stay for 30 days. What they hold from your mail follows its own limit (tidyCopies in retention.mjs).
+export async function pruneCopies(directory, { now = Date.now() } = {}) {
+  const names = await updateCopies(directory);
+  for (const [index, name] of names.entries()) if (index < names.length - KEEP || now - madeAt(name) > KEEP_DAYS * 86_400_000) await rm(join(backupFolder(directory), name), { recursive: true, force: true }).catch(() => {});
+}
+
 // Returns null when there is nothing to do, or { from, to, folder }. It never stops InboxPilot from starting: a copy that
 // could not be made comes back as { from, to, error }, and is tried again on the next start.
 export async function backupBeforeUpdate({ directory, version, now = Date.now }) {
   const file = join(directory, VERSION_FILE), saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => null), from = /^[\w.]{1,20}$/.test(saved?.version || '') ? saved.version : 'earlier';
   const remember = () => writeFile(file, JSON.stringify({ version, at: new Date(now()).toISOString() }));
-  const prune = async () => {
-    const names = await updateCopies(directory);
-    for (const [index, name] of names.entries()) {
-      const at = name.slice(-15), made = Date.parse(`${at.slice(0, 4)}-${at.slice(4, 6)}-${at.slice(6, 8)}T${at.slice(9, 11)}:${at.slice(11, 13)}:${at.slice(13, 15)}Z`);
-      if (index < names.length - KEEP || now() - made > KEEP_DAYS * 86_400_000) await rm(join(backupFolder(directory), name), { recursive: true, force: true }).catch(() => {});
-    }
-  };
+  const prune = () => pruneCopies(directory, { now: now() });
   if (!(await exists(join(directory, DB_FILE)))) { await remember().catch(() => {}); return null; }
   if (saved?.version === version) { await prune(); return null; }
   const folder = join(backupFolder(directory), `update-${from}-to-${version}-${stamp(new Date(now()))}`), part = `${folder}.part`;

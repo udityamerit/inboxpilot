@@ -11,6 +11,8 @@ import { accountKind } from './pipeline/rules.mjs';
 // Signing in to Google and Google Calendar. Gmail itself is reached through a mail gateway (mail/gateway.mjs).
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const escapeHtml = text => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+// The address in Google's own statement of who signed in. It comes straight from Google over a secure connection.
+const signedIn = token => { try { const { email = '' } = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); return typeof email === 'string' ? email : ''; } catch { return ''; } };
 // The page Google sends the browser back to. Started from the desktop app, it hands control back to the app through the
 // inboxpilot:// link (the browser asks once whether to open InboxPilot); the app also notices the new account on its own.
 export function callbackPage({ ok, heading, detail, returnToApp }) {
@@ -37,7 +39,9 @@ const CONSENT_ERRORS = {
 export class GoogleClient {
   // Access tokens are kept only in memory (`access`), never in the vault: they last an hour and are fetched again with the
   // account's refresh token after a restart.
-  constructor(store, { fetchImpl = fetch } = {}) { this.store = store; this.fetch = fetchImpl; this.refreshing = new Map(); this.pending = new Set(); this.access = new Map(); }
+  // `strict()` is true once Google's rules for AI tools apply (mail/switch.mjs): Gmail's REST API is then not used here either.
+  // `connected(id)` hears of every account that signed in.
+  constructor(store, { fetchImpl = fetch, strict = () => false, connected = () => {} } = {}) { this.strict = strict; this.connected = connected; this.store = store; this.fetch = fetchImpl; this.refreshing = new Map(); this.pending = new Set(); this.access = new Map(); }
   async tokenRequest(body) {
     let response;
     try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
@@ -105,7 +109,7 @@ export class GoogleClient {
     this.lastAuthError = '';
     const state = randomBytes(32).toString('base64url'), verifier = randomBytes(48).toString('base64url');
     const askToSend = send && (!existing || accountKind(existing.email) === 'personal');
-    const scopes = [SCOPES.read, ...(askToSend ? [SCOPES.compose] : []), ...(calendar ? [SCOPES.calendar] : [])];
+    const strict = this.strict(), scopes = [...(strict ? ['openid', 'email'] : []), SCOPES.read, ...(askToSend ? [SCOPES.compose] : []), ...(calendar ? [SCOPES.calendar] : [])];
     let used = false, timer, redirect;
     const callback = http.createServer(async (req, res) => {
       res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-store'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'");
@@ -119,14 +123,8 @@ export class GoogleClient {
         const tokens = await this.tokenRequest({ client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' });
         const granted = (tokens.scope || '').split(' ');
         if (!granted.includes(SCOPES.read)) throw new AppError('MISSING_SCOPE','Gmail read permission was not granted.');
-        const profileResponse = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000), redirect: 'error' });
-        if (!profileResponse.ok) {
-          const failure = await profileResponse.json().catch(() => ({}));
-          console.error(`Gmail refused the first read (${profileResponse.status})${typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : ''}`);
-          throw new AppError('GMAIL_PROFILE', 'Google signed you in, but Gmail is not turned on for your Google app yet. Do step 2 under Google app setup (enable the Gmail API), wait a few minutes, then connect again.');
-        }
-        const profile = await profileResponse.json();
-        if (typeof profile.emailAddress !== 'string') throw new AppError('GMAIL_PROFILE', 'Gmail did not return the account address.');
+        const profile = strict ? { emailAddress: signedIn(tokens.id_token) } : await this.gmailProfile(tokens);
+        if (typeof profile.emailAddress !== 'string' || !profile.emailAddress) throw new AppError('GMAIL_PROFILE', 'Google did not say which account signed in. Try connecting again.');
         const id = hash(profile.emailAddress.toLowerCase()).slice(0,24);
         // Google says which address signed in only now. One that must stay read-only is not kept with permission to send.
         if (accountKind(profile.emailAddress) !== 'personal' && (granted.includes(SCOPES.compose) || granted.includes(SCOPES.send))) {
@@ -143,13 +141,14 @@ export class GoogleClient {
           if (!refreshToken) throw new AppError('NO_REFRESH_TOKEN','Google did not give InboxPilot lasting access. Connect again and choose Continue on each Google page.');
           if (previous && !sameClient && previous.tokens?.refresh_token) replaced = structuredClone(previous);
           const { oauth: previousClient, ...rest } = previous || {};
-          const account = { ...rest, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, ...(own ? { oauth: own } : {}), lastError: '', connectedAt: new Date().toISOString() };
+          const account = { ...rest, id, email: profile.emailAddress, enabled: true, scopes: granted, tokens: { refresh_token: refreshToken }, ...(own ? { oauth: own } : {}), lastError: '', retryAfter: 0, mcp: null, googleAllows: null, connectedAt: new Date().toISOString() };
           data.accounts = [...data.accounts.filter(item => item.id !== id), account];
           const allowed = [granted.includes(SCOPES.read) && 'read your mail', (granted.includes(SCOPES.compose) ? 'keep application drafts in your Gmail and send them' : granted.includes(SCOPES.send) && 'send mail you approve'), granted.includes(SCOPES.calendar) && 'add calendar events'].filter(Boolean);
           note(data, 'account', `${profile.emailAddress} was connected${previous ? ' again' : ''}${own ? ' with its own Personal-mode Google app' : ''}. Google allows InboxPilot to ${listText(allowed)}.`);
         });
         this.access.set(id, { token: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
         this.lastAuthError = '';
+        this.connected(id);
         res.end(callbackPage({ ok: true, heading: 'Gmail connected', detail: `${profile.emailAddress} is connected to InboxPilot.`, returnToApp }));
       } catch (error) {
         const reason = error instanceof AppError ? error.message : 'Google returned an unexpected response.';
@@ -167,6 +166,14 @@ export class GoogleClient {
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search = new URLSearchParams({ client_id: client.clientId, redirect_uri: redirect, response_type: 'code', scope: scopes.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', access_type: 'offline', prompt: 'consent select_account', ...(existing ? { login_hint: existing.email } : {}) });
     return { url: url.href };
+  }
+  // Which address signed in, from Gmail itself, which also shows that the Gmail API is turned on.
+  async gmailProfile(tokens) {
+    const response = await this.fetch(GMAIL + '/profile', { headers: { Authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(30000), redirect: 'error' });
+    if (response.ok) return response.json();
+    const failure = await response.json().catch(() => ({}));
+    console.error(`Gmail refused the first read (${response.status})${typeof failure.error?.message === 'string' ? `: ${failure.error.message.slice(0, 300)}` : ''}`);
+    throw new AppError('GMAIL_PROFILE', 'Google signed you in, but Gmail is not turned on for your Google app yet. Do step 2 under Google app setup (enable the Gmail API), wait a few minutes, then connect again.');
   }
   // An account now signs in with another client, so the access it gave the old client is cancelled. Google ends only
   // that client's grant; the new one is not affected.

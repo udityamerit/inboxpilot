@@ -52,7 +52,7 @@ You decide how much happens on its own: calendar events and emails need permissi
 | Feature | What it does |
 | --- | --- |
 | **Smart triage** | Rules read the sender first: replies to your applications, interview and test calls, and placement-office rounds are always read; job portals and promotions are filtered. The model sorts the rest against your confirmed profile. |
-| **Live sync** | Follows new mail in every connected account within about two minutes, through Gmail's history, and reads each email once even when it reaches two inboxes. |
+| **Live sync** | Follows new mail in every connected account within minutes, and reads each email once even when it reaches two inboxes. |
 | **Ask** | A chat about your mail: tests this week, deadlines in the next two days, lists that name you, new openings. Type or speak: the microphone turns your words into text in the question box, on your own PC. Answers are tables built from what InboxPilot has read, each row linked to its email. |
 | **Commands** | Say or type what you want done, such as "apply to the jobs that fit me". InboxPilot turns it into steps you can watch and stop: find the jobs, compare them with your profile, write the letters, check each one. Then you confirm one list, and only that list is sent. When something is not clear it asks. |
 | **Settings by chat** | "Change the initial lookback from 7 to 20", "set the minimum fit to 75%", "scan every 2 hours", "turn on dark mode": Ask changes the setting, shows the old and the new value and can change it back. A change that lets InboxPilot do more by itself needs your yes first. |
@@ -89,7 +89,7 @@ flowchart LR
     Act --> Store[("Encrypted<br/>local state")]
 ```
 
-1. **Fetch.** In Live mode InboxPilot asks Gmail's history every 90 seconds what reached the inbox since the last check; otherwise a search covers the time since the last scan, 50 messages a page. Every account's new mail shares one queue, read in order: replies to your applications, interview and test calls, placement-office rounds, then the rest. An email that reached two inboxes is read once.
+1. **Fetch.** In Live mode InboxPilot asks Gmail every 90 seconds what reached the inbox since the last check; otherwise a search covers the time since the last scan, 50 messages a page. From 1 February 2027 all of this goes through Google's Gmail MCP server, whose daily allowance InboxPilot spreads over the day, so Live then looks every few minutes ([Google's rules](#googles-rules-for-ai-tools)). Every account's new mail shares one queue, read in order: replies to your applications, interview and test calls, placement-office rounds, then the rest. An email that reached two inboxes is read once.
 2. **Sort.** With **Fetch: Important only** (the default), new mail is sorted first by sender, subject and Gmail's preview: rules leave out job-board alerts and promotions, and one model call sorts up to 25 emails. In a university or work inbox, code also looks inside the emails the model left out: a list of openings with recruiters' addresses, or your name, email or ID, means the email is read. A selection list that does not name you is not. Only the emails picked are read in full. **Fetch: All emails** reads every new email.
 3. **Analyze.** Code reads what has a fixed shape first: dates and times, the company and role, eligibility, and whether the email moves or cancels an earlier event. Text addressed to an AI assistant is removed. The message, its attachments and your confirmed profile then go to the selected model with a strict JSON schema, and code fills what the model left blank from the email's own words. A list of openings is read by code, post by post, and the model only labels each post's fit in one short call. Invalid answers get one bounded repair attempt and are then rejected rather than shown.
 4. **Act.** Application code, not the model, decides what happens next: notify, remind, add a calendar event, prepare a draft or, in Automatic, send one that passed every check. Models never receive shell, filesystem or sending tools.
@@ -148,21 +148,27 @@ InboxPilot signs in to Gmail through a Google app of your own, so your mail trav
 **Once: create your Google app**
 
 1. [Create a Google Cloud project](https://console.cloud.google.com/projectcreate), for example "InboxPilot".
-2. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
+2. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and the [Gmail MCP API](https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
 3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Enter an app name and your email, choose **External**, and finish.
 4. Under [Branding](https://console.cloud.google.com/auth/branding), add the links Google needs before you can publish: **Application home page** `https://udityamerit.github.io/inboxpilot/`, **Application privacy policy link** `https://udityamerit.github.io/inboxpilot/#privacy`, and under **Authorized domains** `udityamerit.github.io`. Choose **Save**.
 5. Under [Audience](https://console.cloud.google.com/auth/audience), choose **Publish app**, then **Confirm**. The status changes to **In production**: you need no test users, and accounts stay connected instead of signing out every 7 days.
-6. Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client** with the application type **Desktop app**. Copy the client ID and secret straight away: Google shows the secret only when you create the client.
+6. Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client** with the application type **Desktop app**, and tick **Use this client for an AI-powered agent**. Copy the client ID and secret straight away: Google shows the secret only when you create the client.
 
 **In InboxPilot: connect an account**
 
 1. Open **Accounts & schedules**, then **Google app setup**. Paste the client ID and secret and choose **Save Google app settings**.
 2. Tick **Allow creating Calendar events** or **Keep application drafts in this Gmail and send them** (personal Gmail only) if you want them. Without them, InboxPilot only reads your mail.
-3. Choose **Connect a Gmail account**. Google's sign-in opens in your default browser.
+3. Choose **Connect a Gmail account**. InboxPilot says what it does with your mail, and then Google's sign-in opens in your default browser.
 4. Google says it **hasn't verified this app**. Choose **Advanced**, then **Go to InboxPilot (unsafe)** (Google shows the name you gave your app): it is your own Google app. Tick every permission Google lists and choose **Continue**.
 5. Choose **Open InboxPilot** when the browser offers it. The new account appears in the app by itself.
 
 Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total. Keep the client ID and secret to yourself.
+
+**Set up your Google app before version 0.10?** Google needs two more settings from 1 February 2027. Until then everything works as before.
+
+1. Enable the [Gmail MCP API](https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com) in the same project.
+2. Under [Clients](https://console.cloud.google.com/auth/clients), open the client you use for InboxPilot, tick **Use this client for an AI-powered agent** and save.
+3. In InboxPilot, open **Accounts & schedules** and choose **Check again** on the account. Google can take a few minutes. You do not have to connect it again.
 
 Set up your Google app in **Testing** before? Do steps 4 and 5, then connect each account again once: Google can still end a sign-in made in Testing 7 days after it was made.
 
@@ -174,7 +180,7 @@ Google's Personal mode makes a Google app that only the account that created it 
 
 1. Sign in to the Google Cloud console with the account you want to connect and open [Personal mode](https://console.cloud.google.com/auth/overview/personal).
 2. Choose **Desktop app**, leave **Use this client for an AI-powered agent** ticked, tick the Terms of Service box and choose **Continue**. Copy the client ID and secret straight away: Google shows the secret only now.
-3. With the project Google created selected (`personal-mode-app` unless you chose another), enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
+3. With the project Google created selected (`personal-mode-app` unless you chose another), enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and the [Gmail MCP API](https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com). For calendar events, also enable the [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
 4. In InboxPilot, open **Accounts & schedules** and, under **Connect Gmail**, open **Or connect one account with its own Personal-mode app**. Paste both, choose **Connect with this app** and sign in with the same account. The **Allow creating Calendar events** and **Keep application drafts in this Gmail and send them** ticks apply.
 
 The desktop flow uses a temporary loopback callback with state and PKCE ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)). Tokens are stored encrypted for your Windows account. A revoked or expired grant requires reconnecting.
@@ -216,6 +222,7 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
   10. Your profile is confirmed, and your profile and rules have not changed since the letter was written.
   11. It is outside your quiet hours (23:00 to 07:00 unless you change them).
 - An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app, and **Cancel** in a Windows notification.
+- **Google's own question.** Once your account uses Google's new way, Google can ask for your OK before an email goes out. InboxPilot shows Google's question and Google's answers as they are, and never answers for you. Until you answer, the application waits. If you choose one of the **Always allow** answers, Google does not ask again for 90 days, and Automatic then works without a click. InboxPilot still sends only what you approve or what your own rules allow.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
 - **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
 - Automatic sending pauses itself when Google ends the access, a send is not confirmed, the resume or draft no longer matches what was approved, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
@@ -234,14 +241,33 @@ Approve a suggestion to export LaTeX, or choose **Keep existing resume**. Your a
 - **Least privilege.** Gmail access is read-only (`gmail.readonly`). Keeping drafts in your personal Gmail and sending them (`gmail.compose`), and Calendar events (`calendar.events`), are requested only if you choose them. A university or work account is never asked for more than reading.
 - **Visible data flow.** The sidebar always shows whether email text stays on this computer or goes to a cloud provider.
 - **Only the services you use.** Every connection passes a built-in allow list. It holds Google (sign-in, Gmail, Calendar), GitHub for updates, OpenRouter, Groq and Google Gemini (contacted only with a key you added), Hugging Face for the voice model you choose to download, and Ollama and the voice engine on this computer. Recordings are never saved, and never leave your PC unless you choose Groq for voice. When you import them in Profile, it also allows GitHub for your public repositories and your portfolio page for one minute. Anything else is blocked. **Model & setup → Network activity** lists each connection, without its contents.
-- **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere.
+- **Kept for 30 days at most.** What InboxPilot makes from your mail (summaries, applications, answers in Ask, your learned writing style and the activity about them) is removed after 30 days, or after 7 to 30 days if you choose. Your mail stays in Gmail. Your profile, resumes, settings and keys stay until you delete them.
+- **Disconnect means disconnect.** Removing an account asks Google to cancel InboxPilot's access, so its tokens stop working everywhere, and removes everything made from that account's mail from your PC.
+- **Delete my data.** **Model & setup → Data protection → Delete my data** signs InboxPilot out of every Gmail account at Google, destroys the key that opens your data and deletes the data. Nobody can bring it back. Your mail, the app and your AI models stay.
 - **Clean logs.** Tokens, keys and email addresses are masked in the service log (`%LOCALAPPDATA%\InboxPilot\logs`).
 - **A health report without you in it.** **App health** keeps only codes, the parts of the app, places in its own source files, counts and times. An error's text is never kept, because it could name a person, a company or a folder. The report leaves your PC only when you send the file yourself.
 - **Signed updates.** Each release file has a checksum and an Ed25519 signature. The app installs an update only when the signature matches the release key built into it. See [SECURITY.md](SECURITY.md) to report a vulnerability.
 - **Untrusted input stays data.** Email content is never treated as instructions, and models never receive tools.
 - **Bounded parsing.** Attachments run in a separate process with a timeout and a capped JavaScript heap: six files per message, 8 MB per file and 120,000 extracted characters.
 
-These controls do not protect against malware running as your Windows user. Deleting the data folder removes local data and requires reconnecting accounts; it does not delete Gmail messages or exported resumes.
+These controls do not protect against malware running as your Windows user. Files you saved yourself, such as an exported resume or a health report, are not InboxPilot's to delete.
+
+### Google's rules for AI tools
+
+From 1 February 2027, Google lets AI tools reach Gmail only through its own service for them, the [Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server). InboxPilot changes each account over as soon as your Google app has the two settings above, and from that day it uses nothing else for Gmail.
+
+What changes for you:
+
+- **Attached files.** Google's new service does not hand over attached files. From 1 February 2027, InboxPilot names an attached file and asks you to open it in Gmail. It reads the text of the email as before.
+- **Google may ask before an email goes out.** See [Application drafts and sending](#application-drafts-and-sending).
+- **A daily allowance.** Google gives each Google app 5,000 requests a day at no cost. InboxPilot counts them, spreads its checks over the day and keeps some back for what you do yourself.
+- **Drafts stay in Gmail.** InboxPilot cannot delete a draft you discard, because that would need permission to delete your mail. It says so, and you delete the draft in Gmail.
+
+### How InboxPilot uses Google user data
+
+InboxPilot reads your Gmail to sort and summarise it, to find dates and openings, and to prepare applications for you. It adds events to your calendar and sends email only as you allow it. The work happens on your PC. Email text leaves it only if you choose an online model, and then goes only to that provider. Nothing is sold, used for advertising, used to train or test a model, or shown to the developer.
+
+The use of information received from Google Workspace scopes will adhere to the [Google User Data Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), including the Limited Use requirements.
 
 ## Limits and known gaps
 
@@ -259,6 +285,7 @@ These controls do not protect against malware running as your Windows user. Dele
 - Dates are read from the email's own words and its sent date. Several possible times, recurring invitations and changes that could mean more than one event are shown for you to choose.
 - Notifications depend on Focus Assist, Windows notification settings and the computer being awake.
 - The installer has no Windows code-signing certificate, so SmartScreen may warn the first time you run it. Updates are checked against InboxPilot's own release signature before they install.
+- From 1 February 2027, InboxPilot cannot open files attached to an email, because Google's service for AI tools does not hand them over. A selection list or an opening that is only in a file is shown with a note to open it in Gmail. Resumes you add yourself are read as before.
 - Your Google app is unverified, so Google shows its "hasn't verified this app" screen when you connect, and the app can connect up to 100 accounts.
 - Eligibility is read from criteria written in the email or post. Criteria only on a portal, or in an image, are not seen, and a fact missing from your profile shows as unknown.
 - The ATS score is InboxPilot's own. There is no official one: every recruiting product reads and ranks in its own way. It follows what university career centres and makers of recruiting software recommend.
@@ -312,7 +339,8 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/ollama.mjs` | Local Ollama models: discovery, start-up, readiness test and generation. |
 | `src/cloud.mjs` | Free cloud providers and fallback. `ModelRouter` sends `cloud:` models here and all others to Ollama. |
 | `src/google.mjs`, `src/oauth-clients.mjs` | Google sign-in (OAuth with PKCE), which Google app each account uses, and Calendar. `src/background.mjs` retries cancelling Google's access after you disconnect. |
-| `src/mail/` | Every read of Gmail and every send, behind one gateway. |
+| `src/mail/` | Every read of Gmail and every send, behind one gateway: Google's Gmail MCP server (`gmail-mcp.mjs`), the REST API used until 1 February 2027 (`gmail-rest.mjs`), the choice between them (`switch.mjs`) and the count of requests (`meter.mjs`). |
+| `src/retention.mjs`, `src/security/erase.mjs` | The 30-day limit, what goes when an account is disconnected, and Delete my data. |
 | `src/mail.mjs` | Email parsing, MIME building, calendar-event and link extraction. |
 | `src/documents.mjs`, `src/document-worker.mjs` | Attachment and resume parsing in a bounded subprocess. |
 | `src/db/`, `src/store.mjs` | The encrypted SQLite database, its key vault and the job queue; the starting settings and Windows' data protection. |
@@ -322,7 +350,7 @@ The UI is buildless: the browser loads `public/` as-is, and the server is plain 
 | `src/windows.mjs` | Windows notifications and the Start with Windows task. |
 | `src/instance.mjs` | Finds the service already running for a data folder (`service.json`), so a second start reuses it. |
 | `src/errors.mjs` | `AppError`, the error type returned to the UI. |
-| `public/` | Page layout, styles and scripts: the workspace (`app.js`), accounts and applications (`automation-ui.js`), Ask (`ask-ui.js`), commands and routines (`commands-ui.js`), voice (`voice-ui.js`), profile (`profile-ui.js`), ATS score (`ats-ui.js`), App health (`health-ui.js`) and the theme (`theme.js`). |
+| `public/` | Page layout, styles and scripts: the workspace (`app.js`), accounts and applications (`automation-ui.js`), Ask (`ask-ui.js`), Google's rules and Delete my data (`google-ui.js`), commands and routines (`commands-ui.js`), voice (`voice-ui.js`), profile (`profile-ui.js`), ATS score (`ats-ui.js`), App health (`health-ui.js`) and the theme (`theme.js`). |
 | `test/` | Unit tests, one file per module. |
 | `eval/` | Synthetic emails and commands, and the programs that score InboxPilot against them. |
 | `scripts/` | Smoke tests, the Windows packaging script, the desktop app (`desktop/`) and the installer (`installer/`). |

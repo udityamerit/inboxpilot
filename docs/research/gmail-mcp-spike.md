@@ -1,10 +1,21 @@
 # Gmail MCP spike (Phase 0)
 
+> **Update, 29 December 2026 (Phase 5).** Google's pages were read again and this page is partly out of date. What holds now:
+>
+> - **Only MCP from 1 February 2027.** The [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools) allows an AI-driven tool to reach Gmail only through a Google MCP. REST does not stay for attachments or history. Google counts its Workspace CLI as such a tool interface, which may be a way to attached files later.
+> - **Sending without a click each time is possible.** Google's question offers **Always allow** answers, which hold for 90 days ([elicitation guide](https://developers.google.com/workspace/guides/mcp-elicitation)). InboxPilot shows the question and never answers it.
+> - **What replies need.** `get_message` with the raw format gives `Reply-To` and `Message-ID` for messages without attachments, and `create_draft` threads a reply by the message it answers.
+> - **Drafts.** The server has no tool that deletes a draft. `trash_message` needs the wider `gmail.modify` permission and Google's confirmation every time, so a discarded draft stays in Gmail.
+> - **Daily allowance.** 5,000 requests a project. A search or a list of drafts counts as 10.
+> - **Still not seen live:** every call that reads or sends, until the two settings below are in place in the Google app.
+>
+> How it was built is in the [0.10 report](../reports/inboxpilot-0.10-phase5-report.md).
+
 8 December 2026. Plan section 4.3, decision 2.
 
 Google wants AI tools to reach Gmail through its Gmail MCP server from 1 February 2027. This spike checked what that server can do for InboxPilot from a local Node client, before any of InboxPilot's Gmail access moves to it.
 
-The result is `src/mail/gmail-mcp.mjs`, a `MailGateway` for Gmail MCP. Nothing uses it yet. Its tests (`test/gmail-mcp.test.mjs`) copy the server's behaviour seen today, and `scripts/gmail-mcp-check.mjs` repeats the live check.
+The result is `src/mail/gmail-mcp.mjs`, a `MailGateway` for Gmail MCP. Nothing used it before 0.10. Its tests (`test/gmail-mcp.test.mjs`) copy the server's behaviour seen today, and `scripts/gmail-mcp-check.mjs` repeats the live check.
 
 ## What ran against Google's server
 

@@ -1,7 +1,7 @@
 import { AppError } from './errors.mjs';
 import { importResume, latexResume } from './documents.mjs';
 import { approvalHash, hash, address } from './mail.mjs';
-import { requestsOf } from './agent/requests.mjs';
+import { forgetAccount, forgetInLog } from './retention.mjs';
 import { canDraft } from './agent/routing.mjs';
 import { scoped } from './agent/scope.mjs';
 import { setStartup } from './windows.mjs';
@@ -73,11 +73,23 @@ export async function automationApi(path,input,engine) {
     await engine.commands?.forget(account.id);
     // Google cancels InboxPilot's access first; the account is removed here either way.
     const revoked=await engine.google.revoke(account.tokens?.refresh_token);
-    await store.update(state=>{state.accounts=state.accounts.filter(account=>account.id!==input.id);if(state.settings.account===input.id)state.settings.account='all';state.alerts=state.alerts.filter(alert=>alert.accountId!==input.id);state.drafts=state.drafts.filter(draft=>draft.accountId!==input.id);state.requests=requestsOf(state).filter(item=>item.status==='writing'||state.alerts.some(alert=>alert.id===item.alertId));for(const key of Object.keys(state.processed))if(key.startsWith(input.id+':'))delete state.processed[key];});
+    // Google's rules: nothing made from an account's mail may stay once it is disconnected (retention.mjs).
+    await store.update(state=>forgetAccount(state,account));
+    forgetInLog(store,account);
     // Only once the account is gone: a queued cancel for an account still connected would end its access.
     const queued=!revoked&&queueRevoke(store,account);
-    await store.update(state=>note(state,'account',`${account.email} was disconnected and its emails and drafts removed from this computer. ${revoked?'Google cancelled InboxPilot\'s access.':queued?'Google could not be reached, so InboxPilot keeps trying to cancel its access in the background.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`));
+    await store.update(state=>note(state,'account',`An account was disconnected, and everything InboxPilot had made from its mail was removed from this PC. ${revoked?'Google cancelled InboxPilot\'s access.':queued?'Google could not be reached, so InboxPilot keeps trying to cancel its access in the background.':'Google could not be reached to cancel InboxPilot\'s access; remove it at myaccount.google.com/permissions.'}`));
+    store.compact?.();
+    await engine.onForget?.(account);
     return {removed:true,revoked,queued};
+  }
+  // Looks again whether Google lets this account in under its rules for AI tools, after a change in Google Cloud.
+  if(path==='/api/accounts/check') {
+    if(!store.read().accounts.some(item=>item.id===input.id))throw new AppError('ACCOUNT_MISSING','This Gmail account is no longer connected.');
+    if(!engine.mail.check)return {ready:false,code:''};
+    const found=await engine.mail.check(input.id,{again:true});
+    if(found?.ready)await store.update(state=>{const account=state.accounts.find(item=>item.id===input.id);if(account)Object.assign(account,{lastError:'',retryAfter:0});});
+    return found||{ready:false,code:''};
   }
   if(path==='/api/cloud/save') {
     const id=input.provider,provider=cloudProvider(id);if(!provider||!engine.cloud)throw new AppError('CLOUD_PROVIDER','Choose a supported cloud provider.');
@@ -166,6 +178,8 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/drafts/create'){if(input.recruiterEmail!==undefined&&(typeof input.recruiterEmail!=='string'||input.recruiterEmail.length>320))throw new AppError('OPENING_MISSING','Choose an opening from the list.');return engine.requestDraft(input.alertId,input.recruiterEmail||'');}
   // Takes an application out of the line of letters still to write.
   if(path==='/api/drafts/unqueue')return engine.requests.remove(input.id);
+  // Your answer to Google's own question about this application.
+  if(path==='/api/drafts/google')return engine.answerGoogle(String(input.id||''),String(input.choice||'').slice(0,60));
   if(path==='/api/drafts/send')return engine.sendDraft(input.id,input.hash);
   // Discard, and Cancel for one that waits in the outbox: it never goes out, and its draft is deleted from Gmail.
   if(path==='/api/drafts/discard')return engine.outbox.discard(input.id);

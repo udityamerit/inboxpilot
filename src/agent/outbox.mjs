@@ -5,12 +5,16 @@
 // (Gmail did not confirm; it is never sent again by itself). Every application is a real draft in your personal Gmail when
 // that account allows it: a change made there is read back before the draft is shown or sent, and what Gmail holds is what
 // goes out. An account that may only send, connected before 0.7, still sends what you approve but keeps no drafts.
+//
+// Google may want your own OK before an email leaves. Its question is kept with the application (`google`), shown to you as
+// Google wrote it, and answered only by your click: InboxPilot never answers it for you, and never sends around it.
 import { AppError } from '../errors.mjs';
 import { note } from '../activity.mjs';
-import { address, approvalHash, hash, mimeMessage } from '../mail.mjs';
+import { address, approvalHash, hash, letterParts, mimeMessage } from '../mail.mjs';
 import { SEND_GAP, blockers, decide, named, sentToday } from './policy.mjs';
 import { canDraft, canSend, isPersonal, sendingAccount } from './routing.mjs';
 import { draftInboxes } from './scope.mjs';
+import { FORM_DAYS } from '../mail/gmail-mcp.mjs';
 
 const OPEN = new Set(['review', 'outbox']);
 const MINUTE = 60000, HOUR = 60 * MINUTE;
@@ -19,7 +23,8 @@ const LATE = 5 * MINUTE;             // later than this, the app was closed or a
 const STALE = 24 * HOUR;             // older than this, an application is yours to look at again
 const BOUNCES = 2;                   // this many automatic applications sent back within a week, and sending stops
 const UNUSUAL = 10;                  // more sends without your own yes than this in one hour are not normal
-export const DECLINED_DAYS = 90;
+export const DECLINED_DAYS = 30;         // like everything read from mail (retention.mjs)
+const DAY = 24 * HOUR, ALLOWED_DAYS = 90; // Google forgets an “Always allow” after this long
 const PAUSE_REASONS = {
   AUTH_REVOKED: 'Google ended InboxPilot’s access to your personal Gmail. Connect it again, then resume.',
   UNCERTAIN: 'Gmail did not confirm whether an application was sent. Check your Sent mail, then resume.',
@@ -28,6 +33,7 @@ const PAUSE_REASONS = {
   UNUSUAL: `More than ${UNUSUAL} applications went out within an hour, which is unusual. Check your Sent mail, then resume.`,
 };
 export const sendingState = state => ({ paused: false, pausedAt: '', auto: null, notices: [], ...(state.sending || {}) });
+const ASKS = 'Google asks for your OK before this email goes out.';
 const CHANGED = 'It changed after you agreed to send it. Read it again first.';
 // What you agree to on a list: the address, the subject, the letter, the resume and the account it goes out from. Gmail's own
 // id for the stored draft is not part of it, since Gmail gives the same draft a new one now and then. '' never agrees.
@@ -43,6 +49,7 @@ export class Outbox {
     Object.assign(this, { store, mail, now, recheck, tell, security, health });
     this.locks = new Map();
     this.lastSync = 0;
+    this.looked = new Map();
     this.stopped = false;
   }
 
@@ -61,31 +68,37 @@ export class Outbox {
   stamp() { return new Date(this.now()).toISOString(); }
 
   // ---------- In step with Gmail Drafts ----------
+  // The email an application answers, as it lies in the account that sends it.
+  answers(draft, state) {
+    const alert = draft.threadId ? state.alerts.find(item => item.id === draft.alertId) : null;
+    return !alert ? '' : alert.accountId === draft.accountId ? alert.messageId : (alert.copies || []).find(copy => copy.accountId === draft.accountId)?.messageId || '';
+  }
   // Writes the app's version to Gmail: a new draft, or a new version of the one that is there.
   async place(id) {
     const { state, draft, account } = this.find(id);
     if (!draft || !OPEN.has(draft.status) || !canDraft(account) || account.enabled === false) return false;
     let stored;
     try {
-      const raw = mimeMessage(draft, account.email, state.attachments, { unfinished: true });
+      const raw = mimeMessage(draft, account.email, state.attachments, { unfinished: true }), letter = letterParts(draft, state.attachments, this.answers(draft, state));
       if (draft.gmail?.id) {
-        stored = await this.mail.updateDraft(account.id, draft.gmail.id, raw, draft.threadId);
+        stored = await this.mail.updateDraft(account.id, draft.gmail.id, raw, draft.threadId, letter);
         if (!stored) return await this.vanished(draft);
       } else {
-        try { stored = await this.mail.createDraft(account.id, raw, draft.threadId); }
+        try { stored = await this.mail.createDraft(account.id, raw, draft.threadId, letter); }
         catch (error) {
           // The conversation may have been deleted since: the application then starts a new one.
-          if (!draft.threadId || ![400, 404].includes(error.httpStatus)) throw error;
-          stored = await this.mail.createDraft(account.id, raw, '');
+          if (error.draft || !draft.threadId || ![400, 404].includes(error.httpStatus)) throw error;
+          stored = await this.mail.createDraft(account.id, raw, '', letter);
           stored.threadId = '';
         }
       }
     } catch (error) {
-      await this.change(id, current => { current.gmailError = error instanceof AppError ? error.message : 'Gmail could not be reached.'; });
+      // A draft that is there but not finished is kept in mind, so that the next try completes that one.
+      await this.change(id, current => { current.gmailError = error instanceof AppError ? error.message : 'Gmail could not be reached.'; if (error.draft) current.gmail = { ...error.draft, unfinished: true, at: this.stamp() }; });
       if (error.code === 'AUTH_REVOKED') await this.selfPause('AUTH_REVOKED');
       return false;
     }
-    await this.change(id, current => { current.gmail = { id: stored.id, messageId: stored.messageId, threadId: stored.threadId, at: this.stamp() }; current.gmailError = ''; });
+    await this.change(id, current => { current.gmail = { id: stored.id, messageId: stored.messageId, threadId: stored.threadId, at: this.stamp() }; current.gmailError = ''; if (stored.others) current.others = stored.others; });
     return true;
   }
 
@@ -93,11 +106,14 @@ export class Outbox {
   async pull(id) {
     const { state, draft, account } = this.find(id);
     if (!draft?.gmail?.id || !OPEN.has(draft.status) || !account) return 'same';
+    const again = async () => { if (await this.place(id)) return; const { draft: now } = this.find(id); if (now) throw new AppError('DRAFT_STORE', now.gmailError || 'The draft could not be written to your Gmail. Try again in a few minutes.', 502); };
+    if (draft.gmail.unfinished) { await again(); return this.find(id).draft ? 'same' : 'gone'; }
     const found = await this.mail.draft(account.id, draft.gmail.id);
     if (!found) { await this.vanished(draft); return 'gone'; }
     if (found.messageId === draft.gmail.messageId) return 'same';
-    const attachmentIds = [], strangeFiles = [];
-    for (const file of found.attachments) {
+    // Where the files of a draft cannot be seen, your approved resume is attached to it again, so that nothing else goes out.
+    const unseen = found.attachments === null, attachmentIds = unseen ? [...draft.attachmentIds] : [], strangeFiles = [];
+    for (const file of found.attachments || []) {
       const bytes = file.id ? await this.mail.attachment(account.id, found.messageId, file.id) : null;
       const own = bytes && state.attachments.find(item => item.approved && item.sha256 === hash(bytes));
       if (own) attachmentIds.push(own.id); else strangeFiles.push(file.name);
@@ -112,10 +128,11 @@ export class Outbox {
     await this.change(id, (current, data) => {
       Object.assign(current, { to, others, strangeFiles, subject, body: text, attachmentIds, gmail: { id: found.id, messageId: found.messageId, threadId: found.threadId, at: this.stamp() } });
       if (same) return;
-      current.approval = null; current.editedInGmail = this.stamp(); current.yours = true;
+      current.approval = null; current.google = null; current.editedInGmail = this.stamp(); current.yours = true;
       if (notes) { const own = draft.letterNotes || []; current.reviewNotes = [...notes, ...(current.reviewNotes || []).filter(item => !own.includes(item))]; current.letterNotes = notes; }
-      note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version.`, this.stamp(), draftInboxes(data, current));
+      note(data, 'draft', `The application to ${current.to || 'nobody yet'} was changed in Gmail. InboxPilot now uses that version${unseen && attachmentIds.length ? ', with your approved resume attached again' : ''}.`, this.stamp(), draftInboxes(data, current));
     });
+    if (unseen) { await again(); if (!this.find(id).draft) return 'gone'; }
     return same ? 'same' : 'changed';
   }
 
@@ -158,15 +175,22 @@ export class Outbox {
     this.lastSync = this.now();
     let checked = 0, changed = 0;
     for (const account of accounts) {
-      const own = open.filter(draft => draft.accountId === account.id);
+      const own = open.filter(draft => draft.accountId === account.id), wait = this.mail.pace?.(account.id, { drafts: own.length }).drafts || 0;
+      // Google allows a set number of requests a day: open drafts are then compared less often, and always right before one
+      // is shown or sent. One that is not in Gmail yet is written at once.
+      if (!force && this.now() - (this.looked.get(account.id) ?? -Infinity) < wait) {
+        for (const draft of own.filter(item => !item.gmail?.id && !item.gmailError)) await this.exclusive(draft.id, () => this.place(draft.id)).catch(() => {});
+        continue;
+      }
+      this.looked.set(account.id, this.now());
       let listed;
-      try { listed = await this.mail.listDrafts(account.id); }
+      try { listed = await this.mail.listDrafts(account.id, own.map(draft => draft.gmail?.id).filter(Boolean)); }
       catch (error) { if (error.code === 'AUTH_REVOKED') await this.selfPause('AUTH_REVOKED'); if (force) throw error; continue; }
       const byId = new Map(listed.drafts.map(item => [item.id, item.messageId]));
       for (const draft of own) {
         checked++;
         const there = draft.gmail?.id ? byId.get(draft.gmail.id) : undefined;
-        if (draft.gmail?.id && there === draft.gmail.messageId) continue;
+        if (draft.gmail?.id && !draft.gmail.unfinished && there === draft.gmail.messageId) continue;
         const outcome = await this.exclusive(draft.id, () => draft.gmail?.id ? this.pull(draft.id) : this.place(draft.id)).catch(error => { if (force) throw error; return 'same'; });
         if (outcome === 'changed' || outcome === 'gone') { changed++; if (outcome === 'changed') await this.exclusive(draft.id, () => this.settle(draft.id, { keepTime: true })); }
       }
@@ -313,7 +337,8 @@ export class Outbox {
       return this.transmit(id, { mode: 'review', expected });
     });
   }
-  async transmit(id, { mode, expected = '', written = 0 }) {
+  // `answer` is your click in Google's question about this very email.
+  async transmit(id, { mode, expected = '', written = 0, answer = null }) {
     let payload, from;
     await this.store.update(state => {
       const draft = state.drafts.find(item => item.id === id), account = state.accounts.find(item => item.id === draft?.accountId);
@@ -336,18 +361,56 @@ export class Outbox {
         if (!result.passed || result.until > this.now()) throw new AppError('RULE_CHANGED', 'Automatic sending is no longer allowed for this application.');
         draft.gates = result.gates;
       }
-      payload = { accountId: account.id, raw, threadId: draft.threadId, gmailId: draft.gmail?.id || '', to: draft.to };
+      payload = { accountId: account.id, raw, letter: letterParts(draft, state.attachments, this.answers(draft, state)), threadId: draft.threadId, gmailId: draft.gmail?.id || '', hash: actual };
       draft.status = 'sending'; draft.approval = { hash: actual, mode, at: this.stamp() };
     });
     let sent;
-    try { sent = payload.gmailId ? await this.mail.sendDraft(payload.accountId, payload.gmailId) : await this.mail.send(payload.accountId, payload.raw, payload.threadId); }
-    catch (error) { this.health?.()?.problem('sending', 'send an application', error); return this.failed(id, error, from, mode); }
+    try { sent = payload.gmailId ? await this.mail.sendDraft(payload.accountId, payload.gmailId, answer) : await this.mail.send(payload.accountId, payload.raw, payload.threadId, payload.letter, answer); }
+    catch (error) { if (error.code === 'MAIL_CONFIRMATION' && error.confirmation) return this.asked(id, error.confirmation, payload.hash, mode); this.health?.()?.problem('sending', 'send an application', error); return this.failed(id, error, from, mode); }
     await this.finish(id, sent.id, mode);
     return { sent: true };
   }
+  // Google wants your OK for this email. Nothing went out; the application waits with Google's question on it.
+  async asked(id, { message, title, options, state }, hash, mode) {
+    await this.change(id, (draft, data) => {
+      Object.assign(draft, { status: 'review', sendAt: '', approval: null, held: [ASKS], google: { message, title, options, state, hash, at: this.stamp(), until: new Date(this.now() + FORM_DAYS * DAY).toISOString() }, ...this.released(draft) });
+      note(data, 'draft', `Google asks for your OK before the application for ${named(draft.role, draft.company)} goes out. It waits for you.`, this.stamp(), draftInboxes(data, draft));
+    });
+    const { draft } = this.find(id);
+    if (mode === 'rule') await this.tell('Google asks for your OK', `Your application for ${named(draft.role, draft.company)} goes out once you answer Google’s question. Open InboxPilot to see it.`, { draftId: id });
+    return { sent: false, google: { message, title, options } };
+  }
+  // Your answer, one of those Google offers. A no ends it; a yes sends exactly the email the question was about.
+  answerGoogle(id, choice) {
+    return this.exclusive(id, async () => {
+      const { draft } = this.find(id), form = draft?.google;
+      if (!draft || draft.status !== 'review' || !form) throw new AppError('GOOGLE_QUESTION', 'Google’s question about this application is no longer open. Refresh and try again.');
+      const option = form.options.find(item => item.value === choice);
+      if (!option) throw new AppError('GOOGLE_QUESTION', 'Choose one of the answers Google offers.');
+      const close = held => this.change(id, current => { current.google = null; current.held = held; });
+      if (this.now() > +new Date(form.until)) { await close([]); throw new AppError('GOOGLE_QUESTION', 'Google’s question is more than a week old and no longer counts. Approve the application again to get a new one.'); }
+      if (!/^ALLOW/.test(choice)) {
+        await close(['You told Google not to allow it, so it was not sent.']);
+        if (draft.gmail?.id) await this.mail.sendDraft(draft.accountId, draft.gmail.id, { state: form.state, choice }).catch(error => { if (error.code !== 'MAIL_DENIED') this.health?.()?.problem('sending', 'answer Google', error); });
+        return { sent: false, denied: true };
+      }
+      if (draft.gmail?.id) {
+        const outcome = await this.pull(id);
+        if (outcome === 'gone') throw new AppError('DRAFT_MISSING', 'This draft is no longer in your Gmail Drafts, so nothing was sent.');
+        if (outcome === 'changed') throw new AppError('DRAFT_CHANGED', 'This draft was changed in Gmail. Read the new version, then approve it.');
+      }
+      const result = await this.transmit(id, { mode: 'review', expected: form.hash, answer: { state: form.state, choice } });
+      if (result.sent && /ALWAYS/.test(choice)) await this.store.update(state => {
+        const account = state.accounts.find(item => item.id === draft.accountId), until = new Date(this.now() + ALLOWED_DAYS * DAY).toISOString();
+        if (account) account.googleAllows = { choice, label: option.label, until };
+        note(state, 'security', `You chose “${option.label}” in Google’s question about sending. Google forgets that after ${ALLOWED_DAYS} days. InboxPilot still sends only what you approve or what your own rules allow.`, this.stamp());
+      });
+      return result;
+    });
+  }
   async finish(id, sentId, mode) {
     await this.change(id, (draft, state) => {
-      Object.assign(draft, { status: 'sent', sentId, sentAt: this.stamp(), sendAt: '', held: [], error: '' });
+      Object.assign(draft, { status: 'sent', sentId, sentAt: this.stamp(), sendAt: '', held: [], error: '', google: null });
       note(state, 'sent', mode === 'rule' ? `InboxPilot sent your application for ${named(draft.role, draft.company)} to ${draft.to} from your personal Gmail.` : `The application you approved was sent to ${draft.to} from your personal Gmail.`, this.stamp(), draftInboxes(state, draft));
     });
     // Gmail gives most messages an id of its own when it sends them; it is kept so that an answer can be recognised.
@@ -356,7 +419,7 @@ export class Outbox {
   }
   // Nothing is ever sent twice: a send goes back to waiting only when Gmail clearly refused it.
   async failed(id, error, from, mode) {
-    const refused = (error.httpStatus >= 400 && error.httpStatus < 500) || ['AUTH_REVOKED', 'ACCOUNT_MISSING', 'EGRESS_BLOCKED'].includes(error.code);
+    const refused = error.refused || (error.httpStatus >= 400 && error.httpStatus < 500) || ['AUTH_REVOKED', 'ACCOUNT_MISSING', 'EGRESS_BLOCKED'].includes(error.code);
     if (refused) {
       const later = error.code === 'RATE_LIMIT' && mode === 'rule';
       await this.change(id, draft => { Object.assign(draft, { status: from, approval: null, ...(later ? { sendAt: new Date(this.now() + 10 * MINUTE).toISOString() } : {}) }); });
@@ -398,12 +461,13 @@ export class Outbox {
       if (!draft) throw new AppError('DRAFT_MISSING', 'Draft not found.');
       if (!OPEN.has(draft.status)) throw new AppError('DRAFT_STATE', 'Only unsent drafts can be discarded.');
       await this.change(id, current => { Object.assign(current, { status: 'review', sendAt: '', mode: 'manual', held: [], agreed: null, yours: true }); });
+      let left = false;
       if (draft.gmail?.id) {
         try { await this.mail.deleteDraft(draft.accountId, draft.gmail.id); }
-        catch (error) { throw new AppError('DRAFT_DELETE', `This application will not be sent, but its draft could not be deleted from Gmail. ${error instanceof AppError ? error.message : 'Try Discard again in a few minutes.'}`, 502); }
+        catch (error) { if (error.code === 'MAIL_UNSUPPORTED') left = true; else throw new AppError('DRAFT_DELETE', `This application will not be sent, but its draft could not be deleted from Gmail. ${error instanceof AppError ? error.message : 'Try Discard again in a few minutes.'}`, 502); }
       }
-      await this.store.update(state => { const current = state.drafts.find(item => item.id === id); if (current) this.remove(state, current); note(state, 'draft', `The application for ${named(draft.role, draft.company)} was ${draft.status === 'outbox' ? 'cancelled before it was sent' : 'discarded'}.`, this.stamp(), draftInboxes(state, draft)); });
-      return { discarded: true };
+      await this.store.update(state => { const current = state.drafts.find(item => item.id === id); if (current) this.remove(state, current); note(state, 'draft', `The application for ${named(draft.role, draft.company)} was ${draft.status === 'outbox' ? 'cancelled before it was sent' : 'discarded'}.${left ? ' Its draft is still in your Gmail Drafts.' : ''}`, this.stamp(), draftInboxes(state, draft)); });
+      return { discarded: true, left };
     });
   }
   // Out of the outbox and into your review, to read or change first.

@@ -535,7 +535,7 @@ export class Commands {
       const entries = keys.map(settingOf).filter(known), page = entries.find(entry => entry.page)?.page;
       if (entries.length) return { topic: 'settings', text: `${entries.map(shown).join('. ')}.`, ...(page ? { page, pageName: PAGES[page] } : {}) };
     }
-    const groups = [['Scanning and notices', ['enabled', 'sync', 'lookbackDays', 'scanMode', 'timezone', 'model', 'notifications', 'reminderMinutes', 'calendar']], ['Applications', ['applications', 'recruiter', 'placement', 'minFit', 'dailyCap', 'undoMinutes', 'quietHours', 'autoDraft', 'resumeId']], ['Ask and appearance', ['askMinFit', 'theme', 'readAloud', 'autoUpdate']]];
+    const groups = [['Scanning and notices', ['enabled', 'sync', 'lookbackDays', 'keepDays', 'scanMode', 'timezone', 'model', 'notifications', 'reminderMinutes', 'calendar']], ['Applications', ['applications', 'recruiter', 'placement', 'minFit', 'dailyCap', 'undoMinutes', 'quietHours', 'autoDraft', 'resumeId']], ['Ask and appearance', ['askMinFit', 'theme', 'readAloud', 'autoUpdate']]];
     return { topic: 'settings', text: 'These are your settings now. Change one by saying it, for example “set the daily limit to 20”.', page: 'accounts', pageName: PAGES.accounts, cards: groups.map(([title, own]) => ({ title, lines: own.map(settingOf).filter(entry => entry && known(entry)).map(shown) })) };
   }
 

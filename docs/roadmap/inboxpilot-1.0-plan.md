@@ -144,7 +144,7 @@ My reading, not legal advice: InboxPilot is in scope because it employs a model,
 
 **Decisions:**
 1. All Gmail access moves behind a `MailGateway` interface with two implementations: REST (today's code) and MCP.
-2. A short spike in Phase 0 proves MCP from a local Node client: sign-in, search, attachments, and whether sending can run without a person confirming each send. The result decides when MCP becomes the default. It must be before 1 February 2027. (Done on 8 December 2026: see [the spike write-up](../research/gmail-mcp-spike.md).)
+2. A short spike in Phase 0 proves MCP from a local Node client: sign-in, search, attachments, and whether sending can run without a person confirming each send. The result decides when MCP becomes the default. It must be before 1 February 2027. (Done on 8 December 2026: see [the spike write-up](../research/gmail-mcp-spike.md). Google's rules were read again on 29 December 2026 for Phase 5. They are stricter than this section says: from 1 February 2027 an AI tool may use only Google's MCP tools for Gmail, so REST does not stay for the gaps. Sending can run without a click for each email once the user has chosen **Always allow** in Google's question.)
 3. Retention: mail-derived embeddings, summaries and learned style expire after 30 days (you can choose a shorter period). Disconnecting an account deletes everything derived from it. Your profile hub is data you supplied, not data derived from Gmail, so it stays until you delete it.
 4. The evaluation set is synthetic and never built from real mail (see section 8).
 
@@ -767,6 +767,8 @@ Sizes are relative (S, M, L).
 | **7. Product polish** | 1.0 | Responsive interface redesign. "Why?" panels. README with evaluation results. Architecture document. A 3-minute demo video. Website update. | A first-time user goes from install to first brief in under 15 minutes. Evaluation results are published. | M |
 
 Phase 5 has a fixed date. If Phase 4 is not finished by 15 January 2027, Phase 5 goes first.
+
+**Numbers since then:** 0.9 became a version of its own (settings by chat, ATS score, App health), so Phase 5 shipped as 0.10 and Phase 6 takes the number after it.
 
 ---
 

@@ -19,6 +19,14 @@ export function queueRevoke(store, account, { replaced = false } = {}) {
   } catch { return false; }
 }
 
+// Cancels every access to Google at once: the accounts that are connected, and those still waiting to be cancelled.
+// Returns the addresses for which Google could not be reached.
+export async function revokeAll(store, google) {
+  const tokens = new Map([...(store.jobs?.payloads('google.revoke') || []).map(item => [item.refreshToken, item.email]), ...store.read().accounts.map(account => [account.tokens?.refresh_token, account.email])].filter(([token]) => token)), missed = new Set();
+  await Promise.all([...tokens].map(async ([token, email]) => { if (!(await google.revoke(token))) missed.add(email); }));
+  return [...missed];
+}
+
 // The jobs InboxPilot runs in the background while your data is open. Each records its outcome in Activity.
 export function backgroundJobs({ store, google, interval = 30_000 }) {
   const outcome = new Map();

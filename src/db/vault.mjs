@@ -132,6 +132,9 @@ export class Vault {
     return true;
   }
 
+  // Wipes the key from memory, whatever protects it. Without its file the data can never be opened again.
+  forget() { this.master?.fill(0); this.master = null; this.envelope = null; }
+
   async setPassphrase(passphrase) {
     if (this.locked) throw new AppError('VAULT_LOCKED', 'Unlock InboxPilot first.', 423);
     requireStrong(passphrase);

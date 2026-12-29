@@ -182,8 +182,8 @@ export class SqliteStore extends MemoryStore {
         else if (kind === 'e') this.db.prepare('DELETE FROM entries WHERE collection = ? AND key = ?').run(first, second);
         else this.db.prepare('DELETE FROM secrets WHERE name = ?').run(first);
       }
-      // The Activity list keeps the newest 500 entries; the audit log keeps every one of them.
-      for (const entry of fresh) this.auditLog.append({ type: entry?.type || 'activity', message: entry?.message || '', at: entry?.at || now }, { inTransaction: true });
+      // The Activity list keeps the newest 500 entries; the audit log keeps more (retention.mjs says for how long).
+      for (const entry of fresh) this.auditLog.append({ type: entry?.type || 'activity', message: entry?.message || '', at: entry?.at || now, accounts: entry?.accounts }, { inTransaction: true });
     });
     this.rows = new Map([...next].map(([key, row]) => [key, row.table === 'records' ? { json: row.json, position: row.position } : { json: row.json }]));
   }
@@ -199,6 +199,9 @@ export class SqliteStore extends MemoryStore {
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
     return String(value);
   }
+
+  // Removed rows are overwritten (database.mjs); this also empties the write-ahead log, where they would otherwise wait.
+  compact() { try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* It empties by itself later. */ } }
 
   close() {
     try { this.db.close(); } catch {}

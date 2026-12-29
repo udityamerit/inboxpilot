@@ -44,10 +44,13 @@ function describeModel(name) {
 }
 
 // The sidebar says where email text goes: this computer, or the cloud provider chosen for scanning or the workspace.
-function renderPrivacy() {
+function onlineService() {
   const scanning = typeof automationState !== 'undefined' && automationState ? automationState.settings.model : '';
   const cloud = [scanning, selected].map(name => describeModel(name)).find(model => model.cloud);
-  const label = cloud?.provider?.label || (cloudProviderOf(scanning) || cloudProviderOf(selected));
+  return cloud?.provider?.label || cloudProviderOf(scanning) || cloudProviderOf(selected) || '';
+}
+function renderPrivacy() {
+  const label = onlineService();
   $('privacy-title').textContent = label ? 'Using a free cloud model' : 'On your computer';
   $('privacy-copy').textContent = label ? `Email and resume text you analyze is sent to ${label}. Choose a local model to keep it on this computer.` : 'Your emails are processed by your local model.';
 }
@@ -94,7 +97,7 @@ function askUser({ title, text = '', yes = 'Continue', no = 'Cancel', danger = f
   const box = $('ask-user');
   answerUser?.(false);
   $('ask-user-title').textContent = title; $('ask-user-text').textContent = text; $('ask-user-text').hidden = !text;
-  $('ask-user-yes').textContent = yes; $('ask-user-no').textContent = no;
+  $('ask-user-yes').textContent = yes; $('ask-user-no').textContent = no; $('ask-user-no').hidden = !no;
   $('ask-user-yes').classList.toggle('danger', danger);
   return new Promise(resolve => {
     answerUser = answer => { answerUser = null; if (box.open) box.close(); resolve(answer); };
@@ -544,7 +547,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function renderLock(state) {
   lockState = state;
   const on = state.passphrase;
-  $('lock-set').hidden = on; $('lock-manage').hidden = !on;
+  $('lock-set').hidden = on; $('lock-manage').hidden = !on; $('erase-passphrase-row').hidden = !on;
   $('lock-summary').textContent = !on ? 'Passphrase: off. InboxPilot opens your data with your Windows sign-in alone.'
     : state.autoLockMinutes ? `Passphrase: on. InboxPilot asks for it each time it starts, and locks itself after ${state.autoLockMinutes >= 60 ? `${state.autoLockMinutes / 60} hour${state.autoLockMinutes === 60 ? '' : 's'}` : `${state.autoLockMinutes} minutes`} without use.`
     : 'Passphrase: on. InboxPilot asks for it each time it starts, and locks when you choose Lock now.';

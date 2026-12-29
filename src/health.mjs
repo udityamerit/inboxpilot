@@ -43,6 +43,9 @@ const CODES = {
   EMBED_FAILED: ['Comparing by meaning failed.', 'Check the small comparison model.'],
   GOOGLE_OFFLINE: ['Google could not be reached.', 'Usually the connection of the PC. Check that InboxPilot tries again by itself.'],
   GOOGLE_API: ['Google refused a request.', 'Look at the answer number of this problem.'],
+  MCP_API_DISABLED: ['The Gmail MCP API is not turned on for this Google app.', 'The account card shows the step. Check that it is clear enough.'],
+  MCP_FORBIDDEN: ['This Google app is not set up as an AI assistant.', 'The account card shows the step. Check that it is clear enough.'],
+  MAIL_POLICY: ['The organisation behind a Google account does not allow this.', 'Say so before the person tries again.'],
   AUTH_REVOKED: ['The Google sign-in has ended.', 'Usual every 7 days while the Google app is in testing. Make connecting again one step.'],
   GOOGLE_AUTH: ['Google did not accept the sign-in details.', 'Check the steps for the Google app.'],
   RATE_LIMIT: ['Google asked InboxPilot to slow down.', 'Send fewer requests in a row.'],
@@ -207,7 +210,7 @@ function liveFacts(live) {
   if (live.ollama) out.ollama = plain(live.ollama, /^\d+\.\d+\.\d+(?:-[a-z0-9]+)?$/i, 'unknown');
   return out;
 }
-const CHOICES = { theme: /^(?:light|dark|system)$/, scanMode: /^(?:important|all)$/, applications: /^(?:manual|automatic)$/ }, SWITCHES = ['enabled', 'sync', 'calendar', 'notifications', 'autoDraft', 'automaticCloud'], NUMBERS = ['lookbackDays', 'intervalMinutes', 'dailyCap', 'undoMinutes'];
+const CHOICES = { theme: /^(?:light|dark|system)$/, scanMode: /^(?:important|all)$/, applications: /^(?:manual|automatic)$/ }, SWITCHES = ['enabled', 'sync', 'calendar', 'notifications', 'autoDraft', 'automaticCloud'], NUMBERS = ['lookbackDays', 'keepDays', 'intervalMinutes', 'dailyCap', 'undoMinutes'];
 export function cleanSettings(settings) {
   const out = {};
   for (const [key, pattern] of Object.entries(CHOICES)) if (pattern.test(String(settings[key]))) out[key] = settings[key];

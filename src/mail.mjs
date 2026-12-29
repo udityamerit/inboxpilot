@@ -7,6 +7,9 @@ export function address(text) {
   const match = text.trim().match(/^(?:[^<>]*<)?([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,})(?:>)?$/i);
   return match ? match[1].toLowerCase() : '';
 }
+// The same address without the dots before the @, to compare with one from a search through Google's Gmail MCP server,
+// which leaves them out. Nothing is ever sent to an address in this form.
+export const bare = email => { const [local = '', domain = ''] = String(address(email) || email || '').toLowerCase().split('@'); return `${local.replaceAll('.', '')}@${domain}`; };
 // An address as a person wrote it in an email. A word can be glued to its end ("hr@contoso.comSubject: …" where a line
 // break was lost, or "hr@contoso.com.Please send …"), which is cut off. '' for text from a mail header, such as
 // "smtp.mailfrom=alex@example.com": nobody asks for a resume there.
@@ -120,6 +123,13 @@ export function approvalHash(draft, attachments) {
     return { id, hash: file.sha256, name: file.name };
   }) });
 }
+
+// The same message in parts, for a gateway that builds it itself. `replyTo` is Gmail's id of the email it answers. The
+// files are checked by mimeMessage(), which is always built first.
+export const letterParts = (draft, attachments, replyTo = '') => ({
+  to: draft.to || '', subject: draft.subject, body: draft.body, replyTo,
+  files: draft.attachmentIds.map(id => attachments.find(file => file.id === id)).map(file => ({ name: file.name.replace(/[^a-zA-Z0-9._ -]/g, '_'), mimeType: file.mimeType, data: file.data })),
+});
 
 // `unfinished` allows a draft without a recipient yet, which Gmail can keep but never send.
 export function mimeMessage(draft, from, attachments, { unfinished = false } = {}) {

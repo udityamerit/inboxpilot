@@ -2,7 +2,7 @@
 // office, another office of the university, a job portal, someone else), whether it answers an application, and whether
 // a university notice asks the person to act. Plus one guard for every email: text written to an AI assistant is removed
 // before a model reads the email.
-import { address } from '../mail.mjs';
+import { address, bare } from '../mail.mjs';
 import { bounceOf } from './bounce.mjs';
 
 // A Gmail address is the person's own inbox; any other domain is their university or employer.
@@ -57,7 +57,7 @@ export function mustRead(summary, { kind, accounts = [], applied = new Set() } =
   const sender = address(summary.from) || '', subject = String(summary.subject || ''), preview = `${subject} ${summary.snippet || ''}`;
   if (bounceOf({ subject, from: summary.from, text: summary.snippet || '' }, { own: accounts.map(account => account.email), applied })) return 'bounce';
   if (kind === 'personal') {
-    if (applied.has(sender)) return 'reply';
+    if (applied.has(sender) || sender && [...applied].some(item => bare(item) === bare(sender))) return 'reply';
     const domain = sender.split('@')[1];
     if (domain && !/^(?:gmail|googlemail|yahoo|outlook|hotmail)\./i.test(domain) && [...applied].some(item => item.endsWith('@' + domain))) return 'reply';
     if ((REPLY.test(subject) || REPLY.test(preview)) && !AUTOMATED.test(sender)) return 'reply';

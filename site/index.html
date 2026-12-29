@@ -183,7 +183,7 @@
           </article>
           <article class="card">
             <h4>Live, in every account</h4>
-            <p>New mail in all your connected Gmail accounts is read within about two minutes. An email that reaches two of them is read once.</p>
+            <p>New mail in all your connected Gmail accounts is read within minutes. An email that reaches two of them is read once.</p>
           </article>
           <article class="card">
             <h4>Reads attachments</h4>
@@ -335,11 +335,11 @@
             <h3>Once: create your Google app</h3>
             <ol class="guide-steps">
               <li><a href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a>, for example “InboxPilot”.</li>
-              <li>Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
+              <li>Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a> and the <a href="https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com">Gmail MCP API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
               <li>Open <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a> and choose <strong>Get started</strong>. Enter an app name and your email, choose <strong>External</strong>, and finish.</li>
               <li>Under <a href="https://console.cloud.google.com/auth/branding">Branding</a>, add the links Google needs before you can publish: <strong>Application home page</strong> <code>https://udityamerit.github.io/inboxpilot/</code>, <strong>Application privacy policy link</strong> <code>https://udityamerit.github.io/inboxpilot/#privacy</code>, and under <strong>Authorized domains</strong> <code>udityamerit.github.io</code>. Choose <strong>Save</strong>.</li>
               <li>Under <a href="https://console.cloud.google.com/auth/audience">Audience</a>, choose <strong>Publish app</strong>, then <strong>Confirm</strong>. The status changes to <strong>In production</strong>: you need no test users, and accounts stay connected instead of signing out every 7 days.</li>
-              <li>Under <a href="https://console.cloud.google.com/auth/clients">Clients</a>, choose <strong>Create client</strong> with the application type <strong>Desktop app</strong>. Copy the client ID and secret straight away: Google shows the secret only when you create the client.</li>
+              <li>Under <a href="https://console.cloud.google.com/auth/clients">Clients</a>, choose <strong>Create client</strong> with the application type <strong>Desktop app</strong>, and tick <strong>Use this client for an AI-powered agent</strong>. Copy the client ID and secret straight away: Google shows the secret only when you create the client.</li>
             </ol>
           </article>
           <article class="guide">
@@ -347,7 +347,7 @@
             <ol class="guide-steps">
               <li>Open <strong>Accounts &amp; schedules</strong>, then <strong>Google app setup</strong>. Paste the client ID and secret and choose <strong>Save Google app settings</strong>.</li>
               <li>Tick <strong>Allow creating Calendar events</strong> or <strong>Keep application drafts in this Gmail and send them</strong> (personal Gmail only) if you want them. Without them, InboxPilot only reads your mail.</li>
-              <li>Choose <strong>Connect a Gmail account</strong>. Google's sign-in opens in your browser.</li>
+              <li>Choose <strong>Connect a Gmail account</strong>. InboxPilot says what it does with your mail, and then Google's sign-in opens in your browser.</li>
               <li>Google says it <strong>hasn't verified this app</strong>. Choose <strong>Advanced</strong>, then <strong>Go to InboxPilot (unsafe)</strong> (Google shows the name you gave your app): it is your own Google app. Tick every permission Google lists and choose <strong>Continue</strong>.</li>
               <li>Choose <strong>Open InboxPilot</strong> when the browser offers it. Your account appears in the app.</li>
             </ol>
@@ -358,13 +358,14 @@
             <ol class="guide-steps">
               <li>Sign in to the Google Cloud console with the account you want to connect and open <a href="https://console.cloud.google.com/auth/overview/personal">Personal mode</a>.</li>
               <li>Choose <strong>Desktop app</strong>, leave <strong>Use this client for an AI-powered agent</strong> ticked, tick the Terms of Service box and choose <strong>Continue</strong>. Copy the client ID and secret straight away: Google shows the secret only now.</li>
-              <li>With the project Google created selected (<code>personal-mode-app</code> unless you chose another), enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
+              <li>With the project Google created selected (<code>personal-mode-app</code> unless you chose another), enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a> and the <a href="https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com">Gmail MCP API</a>. For calendar events, also enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>.</li>
               <li>In InboxPilot, open <strong>Accounts &amp; schedules</strong> and, under <strong>Connect Gmail</strong>, open <strong>Or connect one account with its own Personal-mode app</strong>. Paste both, choose <strong>Connect with this app</strong> and sign in with the same account. The <strong>Allow creating Calendar events</strong> and <strong>Keep application drafts in this Gmail and send them</strong> ticks apply.</li>
             </ol>
           </article>
         </div>
         <div class="guide-notes">
           <p><strong>Keep your client secret private.</strong> Enter it only in InboxPilot, never in an email, a chat or a GitHub issue. Your Google app stays unverified, which is fine for your own use: Google shows its warning and allows up to 100 accounts in total.</p>
+          <p><strong>Connected your Gmail before?</strong> From 1 February 2027 Google needs two more settings: enable the <a href="https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com">Gmail MCP API</a>, and under <a href="https://console.cloud.google.com/auth/clients">Clients</a> tick <strong>Use this client for an AI-powered agent</strong>. Then choose <strong>Check again</strong> on the account in InboxPilot.</p>
           <p><strong>Set up in Testing before?</strong> Do the Branding and Audience steps, then connect each account again once: Google can still end a sign-in made in Testing 7 days after it was made.</p>
           <p><strong>School or work accounts.</strong> An organization can block outside apps. If Google says your administrator blocked access, only that administrator can allow your app.</p>
         </div>
@@ -385,7 +386,15 @@
           </article>
           <article class="card">
             <h3>You decide what is sent</h3>
-            <p>Calendar events and emails need permissions you grant. Every application waits for your approval, unless you switch to Automatic or save a routine that sends. Then only those that pass eleven checks go out, and you have time to cancel each one.</p>
+            <p>Calendar events and emails need permissions you grant. Every application waits for your approval, unless you switch to Automatic or save a routine that sends. Then only those that pass eleven checks go out, and you have time to cancel each one. If Google asks for your OK before an email goes out, you see Google's question and answer it yourself.</p>
+          </article>
+          <article class="card">
+            <h3>Kept for 30 days at most</h3>
+            <p>What InboxPilot makes from your mail, such as summaries, applications and answers, is removed after 30 days or sooner if you choose. Your mail stays in Gmail. Your profile, resumes and settings stay until you delete them.</p>
+          </article>
+          <article class="card">
+            <h3>Delete everything at any time</h3>
+            <p>Disconnect an account, and Google ends InboxPilot's access and everything made from its mail is removed from your PC. <strong>Delete my data</strong>, under Model &amp; setup, removes all of it with the keys that open it.</p>
           </article>
           <article class="card">
             <h3>Personal details left out</h3>
@@ -407,6 +416,11 @@
             <h3>Open source</h3>
             <p>The full source is on <a href="https://github.com/udityamerit/inboxpilot">GitHub</a> under the Apache 2.0 license.</p>
           </article>
+        </div>
+        <div class="privacy-more">
+          <p><strong>How InboxPilot uses your Google data.</strong> It reads your Gmail to sort and summarise it, to find dates and openings, and to prepare applications for you. It adds events to your calendar and sends email only as you allow it. This happens on your PC. Email text leaves it only if you choose an online model, and then goes only to that provider. The developer never receives your data. It is not sold, not used for advertising and not used to train or test a model.</p>
+          <p>The use of information received from Google Workspace scopes will adhere to the <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google User Data Policy</a>, including the Limited Use requirements.</p>
+          <p><strong>From 1 February 2027</strong> Google lets AI tools reach Gmail only through its own service for them, and InboxPilot uses that service. It does not hand over attached files, so InboxPilot then names them and you open them in Gmail.</p>
         </div>
       </div>
     </section>
