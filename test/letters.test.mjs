@@ -13,6 +13,7 @@ import { addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, 
 import { hash } from '../src/mail.mjs';
 import { MemoryStore, initialState } from '../src/store.mjs';
 import { SyntheticDrafts, withDrafts } from '../eval/drafts.mjs';
+import { groundPositions, matchPosition, ownPosition, positionNotes, severalLikely } from '../src/pipeline/positions.mjs';
 
 const START = Date.parse('2026-12-07T06:00:00Z'), MINUTE = 60000, NAME = 'Alex Example', SIGN = `Best regards,\n${NAME}`;
 const GOOD = `Dear Contoso Hiring Team,
@@ -30,8 +31,9 @@ const STANDARD = `Hello,\n\nI am interested in the Backend Intern opportunity at
 const OLD_NOTE = 'A tailored letter could not be written (Your AI model took too long) so this draft uses your approved template.';
 const slow = () => { throw new AppError('TIMEOUT', 'Your AI model took too long to answer.'); };
 
-function desk({ write = () => GOOD, settings = {}, drafts = [], text = 'Contoso is hiring a Backend Intern. Python and Flask required. Send your resume to hr@contoso.example.' } = {}) {
-  const clock = { now: START }, asked = [], problems = [], state = initialState(), bytes = Buffer.from('Alex Example\nB.Tech, expected May 2027\nPython, Flask\nTracker – Flask app for daily tasks'), at = new Date(START).toISOString();
+// `positions` answers the question which positions a post offers; `reads` holds those questions.
+function desk({ write = () => GOOD, positions = () => [], settings = {}, drafts = [], text = 'Contoso is hiring a Backend Intern. Python and Flask required. Send your resume to hr@contoso.example.' } = {}) {
+  const clock = { now: START }, asked = [], reads = [], problems = [], state = initialState(), bytes = Buffer.from('Alex Example\nB.Tech, expected May 2027\nPython, Flask\nTracker – Flask app for daily tasks'), at = new Date(START).toISOString();
   state.profile = { name: NAME, email: 'alex@example.com', identity: '', persona: 'student', skills: 'Python, Flask', projects: 'Tracker: a Flask app for daily tasks.', interests: 'Backend Intern', confirmed: true, hub: {} };
   state.settings = { ...state.settings, model: 'local', applications: 'manual', signature: SIGN, notifications: false, resumeId: 'r1', resumePick: 'always', ...settings };
   state.accounts = [{ id: 'p', email: 'alex@gmail.com', enabled: true, scopes: [SCOPES.read, SCOPES.compose], tokens: { refresh_token: 'x' } }];
@@ -40,13 +42,13 @@ function desk({ write = () => GOOD, settings = {}, drafts = [], text = 'Contoso 
   state.drafts = drafts.map(draft => ({ jobKey: draft.id, accountId: 'p', inboxId: 'p', alertId: 'a1', to: 'hr@contoso.example', checkedTo: 'hr@contoso.example', company: 'Contoso', role: 'Backend Intern', source: 'recruiter', mode: 'manual', subject: `Application for Backend Intern - ${NAME}`, threadId: '', messageId: '', attachmentIds: ['r1'], resumeBy: 'app', status: 'review', sendAt: '', createdAt: at, reviewNotes: [], letterNotes: [], checks: [], held: [], gmail: null, approval: null, ...draft }));
   const message = { threadId: 't', subject: 'Backend Intern', from: 'hr@contoso.example', replyTo: 'hr@contoso.example', messageId: '<m1@mail.example>', text, receivedAt: at, attachments: [], calendars: [] };
   const mail = withDrafts({ listMessages: async () => ({ messages: [] }), message: async (_account, id) => { mail.reads++; if (mail.offline) throw mail.offline; return { id, ...message }; } }, new SyntheticDrafts({ now: () => clock.now })); mail.reads = 0;
-  const provider = { running: true, started: 0, inspect: async () => ({ running: provider.running, models: [] }), start: async () => { provider.started++; provider.running = true; }, embeddingModel: async () => null, generate: async request => { asked.push(request); return { model: 'local', text: JSON.stringify({ subject: 'Application', body: await write(asked.length, request) }) }; } };
+  const provider = { running: true, started: 0, inspect: async () => ({ running: provider.running, models: [] }), start: async () => { provider.started++; provider.running = true; }, embeddingModel: async () => null, generate: async request => { if (request.schema?.properties?.positions) { reads.push(request); return { model: 'local', text: JSON.stringify({ positions: await positions(reads.length) }) }; } asked.push(request); return { model: 'local', text: JSON.stringify({ subject: 'Application', body: await write(asked.length, request) }) }; } };
   const store = new MemoryStore(state), engine = new Automation({ store, google: { forget() {} }, mail, provider, now: () => clock.now, notify: async () => {} });
   engine.health = { problem: (...about) => problems.push(about), time() {} };
   const draft = (id = '') => store.read().drafts.find(item => !id || item.id === id);
   // Every few seconds in the running app; the letters it starts are awaited here.
   const beat = async (minutes = 0) => { clock.now += minutes * MINUTE; await engine.pulse(); await engine.letters.working; };
-  return { store, engine, mail, box: mail.box, clock, asked, problems, provider, draft, beat, api: (path, input = {}) => automationApi(path, input, engine), inGmail: async id => mail.draft('p', draft(id).gmail.id) };
+  return { store, engine, mail, box: mail.box, clock, asked, reads, problems, provider, draft, beat, api: (path, input = {}) => automationApi(path, input, engine), inGmail: async id => mail.draft('p', draft(id).gmail.id) };
 }
 
 // ---------- A letter that fails ----------
@@ -213,6 +215,92 @@ test('a letter moved to another position of the same post comes back and stays w
   const draft = run.draft('moved'); assert.equal(draft.subject, first); assert.match(draft.body, /for the Trainee AI \/ ML role/); assert.doesNotMatch(draft.body, /graduated/); assert.equal(draft.earlier.body, earlier.body); assert.match((await run.inGmail('moved')).body, /Trainee AI \/ ML/); assert.equal(run.asked.length, 1);
   assert.match(run.draft('chosen').subject, /Full Stack/); assert.match(run.draft('same').body, /Full Stack/); assert.match(JSON.stringify(run.store.read()), /1 waiting application got the earlier letter back/); assert.equal(run.box.sent.length, 0);
   await run.beat(60); assert.equal(run.asked.length, 1, 'and only once');
+});
+
+// ---------- Posts with several positions ----------
+const TRAINEES = `Contoso is hiring!
+
+Trainee AI / ML
+Skills: Python, Machine Learning, LLMs
+You train models and test them.
+
+Trainee - Full Stack
+Skills: HTML5, React.js, Node.js, Express.js, Python
+You build pages and services.
+
+Send your resume to hr@contoso.example.`;
+const POSITIONS = [{ title: 'Trainee AI / ML', skills: ['Python', 'Machine Learning', 'LLMs'] }, { title: 'Trainee - Full Stack', skills: ['HTML5', 'React.js', 'Node.js', 'Express.js', 'Python'] }];
+const OPENING = 'The role asks for Python services and careful data handling, and my project Tracker prepares me for both.';
+const AI = GOOD.replace('Backend Intern', 'Trainee AI / ML').replace(OPENING, 'The role asks for Python and machine learning, and my project Tracker prepares me for this work.').replace('I look forward to learning from the people who run these systems every day.', 'In this role I would be learning LLMs from the people who run them every day.');
+const LEANS = AI.replace('In this role I would be learning LLMs', 'In this role I would be learning Node.js and Express.js');
+const promptOf = request => JSON.parse(request.messages[1].content), noRole = run => run.store.update(state => { Object.assign(state.alerts[0], { role: '', skills: ['HTML5', 'React.js', 'Node.js', 'Express.js', 'Python'] }); });
+
+test('a post with several positions is read once, and a new letter is written from the text and skills of the best one', async () => {
+  const run = desk({ text: TRAINEES, positions: () => POSITIONS, write: () => AI }); await noRole(run);
+  const draft = await run.engine.draftForAlert('a1'), [request] = run.asked, prompt = promptOf(request);
+  assert.equal(run.reads.length, 1); assert.equal(run.asked.length, 1); assert.equal(run.reads[0].numCtx, request.numCtx, 'the model is not loaded again in between');
+  assert.deepEqual(prompt.extractedFromJobEmail.requiredSkills, ['Python', 'Machine Learning', 'LLMs']); assert.equal(prompt.extractedFromJobEmail.role, 'Trainee AI / ML');
+  assert.match(prompt.jobEmail, /train models/); assert.match(prompt.jobEmail, /hr@contoso\.example/); assert.doesNotMatch(prompt.jobEmail, /Full Stack|Node\.js|build pages/); assert.match(prompt.onlyThisPosition, /Trainee - Full Stack.*Node\.js/); assert.equal(prompt.ifSeveralPositions, undefined);
+  assert.deepEqual(draft.letterNotes, []); assert.match(draft.body, /for the Trainee AI \/ ML role/);
+  // The card, the application's key and what is stored about the job stay as they were.
+  const [alert] = run.store.read().alerts; assert.deepEqual([alert.role, draft.role, alert.skills.length], ['', '', 5]); assert.deepEqual(alert.positions, POSITIONS);
+  assert.equal((await run.engine.draftForAlert('a1')).id, draft.id); assert.equal(run.reads.length, 1); assert.equal(run.box.sent.length, 0);
+});
+
+test('a waiting letter that leans on another position is written again for its own; others, and yours, stay word for word', async () => {
+  const subject = `Application for Trainee AI / ML - ${NAME}`, old = { tailored: true, role: '', letterVersion: 4, subject }, leans = `${LEANS}\n\n${SIGN}`, fine = `${AI}\n\n${SIGN}`;
+  const run = desk({ text: TRAINEES, positions: () => POSITIONS, write: () => AI, drafts: [{ id: 'leans', ...old, body: leans }, { id: 'fine', ...old, body: fine }, { id: 'mine', ...old, body: leans, yours: true }] }); await noRole(run);
+  for (const id of ['leans', 'fine', 'mine']) await run.engine.outbox.place(id);
+  await run.beat();
+  const draft = run.draft('leans'); assert.equal(run.reads.length, 1); assert.equal(run.asked.length, 1); assert.equal(draft.subject, subject); assert.match(draft.body, /learning LLMs/); assert.doesNotMatch(draft.body, /Node\.js|Express/); assert.deepEqual(draft.letterNotes, []); assert.equal(draft.earlier.body, leans);
+  assert.match((await run.inGmail('leans')).body, /learning LLMs/); assert.deepEqual([run.draft('fine').body, run.draft('fine').earlier, run.draft('fine').letterVersion], [fine, undefined, LETTER_VERSION]); assert.equal(run.draft('mine').body, leans);
+  await run.beat(60); assert.deepEqual([run.reads.length, run.asked.length, run.box.sent.length], [1, 1, 0]);
+  // Also where the post cannot be parted, and its text names the skills of both.
+  const list = desk({ text: 'Contoso hires:\n- Trainee AI / ML\n- Trainee - Full Stack\nPython, Machine Learning, LLMs for the first; HTML5, React.js, Node.js, Express.js, Python for the second.\nMail your resume to hr@contoso.example', positions: () => POSITIONS, write: () => AI, drafts: [{ id: 'leans', ...old, body: leans }, { id: 'other', ...old, body: `${AI.replace('Trainee AI / ML', 'Trainee - Full Stack')}\n\n${SIGN}` }] }); await noRole(list);
+  for (const id of ['leans', 'other']) await list.engine.outbox.place(id); await list.beat();
+  assert.match(promptOf(list.asked[0]).jobEmail, /Node\.js/); assert.match(list.draft('leans').body, /learning LLMs/); assert.match(list.draft('other').body, /for the Trainee AI \/ ML role/); assert.equal(list.asked.length, 2);
+});
+
+test('a letter stays with the position it names, also when another one suits you better', async () => {
+  const run = desk({ text: TRAINEES, positions: () => POSITIONS, drafts: [{ id: 'd', tailored: true, role: '', letterVersion: 4, subject: `Application for Trainee - Full Stack - ${NAME}`, body: `${AI.replaceAll('Trainee AI / ML', 'Trainee - Full Stack')}\n\n${SIGN}` }], write: () => AI.replaceAll('Trainee AI / ML', 'Trainee - Full Stack').replace('Python and machine learning', 'Python and HTML5').replace('learning LLMs', 'learning Node.js') }); await noRole(run);
+  await run.engine.outbox.place('d'); await run.beat();
+  const prompt = promptOf(run.asked[0]); assert.equal(prompt.extractedFromJobEmail.role, 'Trainee - Full Stack'); assert.match(prompt.jobEmail, /build pages/); assert.doesNotMatch(prompt.jobEmail, /train models/);
+  assert.match(run.draft().subject, /Full Stack/); assert.match(run.draft().body, /learning Node\.js/); assert.doesNotMatch(run.draft().body, /LLMs/);
+});
+
+test('a letter 0.11.6 checked stays word for word where its post offers one position, also with something left to say about it', async () => {
+  const weak = `${GOOD.replace('My resume is attached.', 'I recently graduated. My resume is attached.')}\n\n${SIGN}`, notes = ['Something to look at.'];
+  const run = desk({ drafts: [{ id: 'd', tailored: true, letterVersion: 4, body: weak, letterNotes: notes, reviewNotes: notes }] }); await run.engine.outbox.place('d'); const before = run.box.calls.update; await run.beat();
+  assert.deepEqual([run.draft().body, run.draft().letterNotes, run.draft().letterVersion, run.asked.length, run.reads.length, run.box.calls.update], [weak, notes, LETTER_VERSION, 0, 0, before]);
+});
+
+test('without a reading of the positions a new letter is written from the whole post, and a waiting one is looked at again later', async () => {
+  const run = desk({ text: TRAINEES, positions: slow, write: () => GOOD }); await noRole(run); const draft = await run.engine.draftForAlert('a1');
+  assert.equal(draft.tailored, true); assert.match(promptOf(run.asked[0]).jobEmail, /build pages/); assert.match(promptOf(run.asked[0]).ifSeveralPositions, /more than one position/); assert.equal(run.store.read().alerts[0].positions, undefined, 'it is asked again next time');
+  const leans = `${LEANS}\n\n${SIGN}`, later = desk({ text: TRAINEES, positions: count => count === 1 ? slow() : POSITIONS, write: () => AI, drafts: [{ id: 'd', tailored: true, role: '', letterVersion: 4, subject: `Application for Trainee AI / ML - ${NAME}`, body: leans }] }); await noRole(later); await later.engine.outbox.place('d');
+  await later.beat(); assert.deepEqual([later.draft().body, later.draft().again.tries, later.draft().letterVersion], [leans, 1, 4]); await later.beat(2); assert.match(later.draft().body, /learning LLMs/);
+});
+
+test('in a list of openings the positions are read inside one post, and kept with it', async () => {
+  const text = `1. Fabrikam\nData Intern\nSkills: SQL, Excel\nSend your resume to jobs@fabrikam.example.\n\n2. ${TRAINEES}`, run = desk({ text, positions: () => POSITIONS, write: () => AI });
+  await run.store.update(state => { state.alerts[0].openings = [{ recruiterEmail: 'jobs@fabrikam.example', company: 'Fabrikam', role: 'Data Intern', skills: ['SQL', 'Excel'], applyByEmail: true, fit: 'some' }, { recruiterEmail: 'hr@contoso.example', company: 'Contoso', role: '', skills: ['HTML5', 'React.js', 'Node.js'], applyByEmail: true, fit: 'some' }]; });
+  await run.engine.draftForAlert('a1', 'hr@contoso.example');
+  assert.doesNotMatch(run.reads[0].messages[1].content, /Fabrikam|SQL/); const [alert] = run.store.read().alerts; assert.deepEqual([alert.positions, alert.openings[0].positions, alert.openings[1].positions], [undefined, undefined, POSITIONS]);
+  assert.match(promptOf(run.asked[0]).jobEmail, /^Trainee AI \/ ML at Contoso\n/); await run.engine.draftForAlert('a1', 'jobs@fabrikam.example'); assert.equal(run.reads.length, 1, 'a post that names one role is not asked about');
+});
+
+test('positions: only what the post says is kept, titles are told apart, and a post that cannot be parted stays whole', () => {
+  assert.deepEqual(groundPositions([{ title: 'Trainee AI / ML', skills: ['Python', 'Kubernetes'] }, { title: 'Chef', skills: ['Python'] }, { title: 'trainee ai/ml', skills: [] }], TRAINEES), [{ title: 'Trainee AI / ML', skills: ['Python'] }]); assert.equal(groundPositions('none', TRAINEES), null);
+  assert.equal(matchPosition(POSITIONS, 'AI/ML Trainee').title, 'Trainee AI / ML'); assert.equal(matchPosition([{ title: 'Python Developer' }, { title: 'AI Engineer' }], 'Python Developer | AI Engineer'), null); assert.equal(matchPosition(POSITIONS, 'Accountant'), null);
+  assert.equal(severalLikely(TRAINEES, 'Trainee AI / ML'), true); assert.equal(severalLikely('Contoso is hiring a Backend Intern. Python required.\nSend your resume.', 'Backend Intern'), false); assert.equal(severalLikely('Openings: AI Intern, Web Intern', 'AI Intern'), true);
+  const list = 'Contoso hires:\n- Trainee AI / ML\n- Trainee - Full Stack\nPython, LLMs, React.js and Node.js needed.\nMail hr@contoso.example', own = ownPosition(list, { positions: POSITIONS, title: 'Trainee AI / ML' });
+  assert.equal(own.text, list); assert.deepEqual([own.skills, own.elsewhere], [['Python', 'Machine Learning', 'LLMs'], ['HTML5', 'React.js', 'Node.js', 'Express.js']]);
+  assert.equal(ownPosition(TRAINEES, { positions: POSITIONS.slice(0, 1), choose: true }), null); assert.equal(ownPosition(TRAINEES, { positions: POSITIONS }), null, 'never guessed unless asked to choose');
+  const short = 'Roles: AI Intern, Web Intern\n\nAI Intern: Python, pandas, statistics.\nWeb Intern: HTML5, React.js.\n\nMail hr@contoso.example', two = [{ title: 'AI Intern', skills: ['Python', 'pandas'] }, { title: 'Web Intern', skills: ['HTML5', 'React.js'] }];
+  assert.equal(ownPosition(short, { positions: two, title: 'AI Interns' }).text, 'Roles: AI Intern, Web Intern\n\nAI Intern: Python, pandas, statistics.\n\nMail hr@contoso.example');
+  const position = ownPosition(TRAINEES, { positions: POSITIONS, title: 'Trainee AI / ML' }), say = body => positionNotes({ subject: '', body }, position).join(' ');
+  assert.equal(say(AI), ''); assert.match(say(LEANS), /what another position in this post asks for: Node\.js, Express\.js/); assert.match(say(AI.replace('Trainee AI / ML', 'Trainee - Full Stack')), /is for the position Trainee - Full Stack/);
+  assert.equal(say(AI.replace('Tracker is a Flask app', 'Tracker is a React.js app')), '', 'your own work may name any skill');
 });
 
 // ---------- Small mistakes ----------

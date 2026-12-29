@@ -6,7 +6,8 @@
 //
 // Letters are also held to more as InboxPilot learns (LETTER_VERSION). Those that wait for you are then read once more. One
 // that passes stays as it is. Small mistakes, such as a title in capitals, are put right in the letter as it stands. Anything
-// else is written again, and replaced only by a letter with fewer points left. The one before is kept (`earlier`), so you can
+// else is written again, and replaced only by a letter with fewer points left. A letter leaning on the skills of another
+// position in the same post is such a one. The one before is kept (`earlier`), so you can
 // go back to it. A letter you changed yourself is never touched.
 //
 // This works in the background, one letter at a time and never during a scan. It sends nothing.
@@ -65,9 +66,9 @@ function forAnotherPosition(draft, alert) {
   const same = (one, two) => one.every(word => two.some(other => other === word || other === `${word}s` || word === `${other}s`));
   return before.length > 0 && now.length > 0 && !same(before, now) && !same(now, before);
 }
-const isCompany = text => /^The letter is written to /.test(text);
-// How far a letter is from right: a wrong company weighs more than anything else.
-const faults = notes => notes.length + (notes.some(isCompany) ? 100 : 0);
+const forAnother = text => /^The letter is (?:written to|for the position) /.test(text);
+// How far a letter is from right: a wrong company or position weighs more than anything else.
+const faults = notes => notes.length + (notes.some(forAnother) ? 100 : 0);
 // Says so when a letter names the company of another job in the same email and not its own.
 export function wrongCompany(letter, alert, address) {
   const openings = alert?.openings || [], own = openings.find(item => (item.recruiterEmail || '') === address);
@@ -148,7 +149,8 @@ export class Letters {
   stop() { this.stopped = true; return this.halt(); }
 
   // ---------- What a letter is written from ----------
-  async source(draft, all) {
+  // `must` has a failed reading of the post's positions tried again later; a missing letter is then written from the whole post.
+  async source(draft, all, { must = false, priority = PRIORITY.letter } = {}) {
     const { engine } = this, state = engine.store.read(), alert = state.alerts.find(item => item.id === draft.alertId);
     if (!alert) throw new AppError('ALERT_MISSING', NO_EMAIL);
     const address = jobAddress(draft, alert);
@@ -156,9 +158,9 @@ export class Letters {
     const found = await engine.jobOf(alert, address), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
     // The names as they are read now. An application may still carry those of an earlier version.
     const view = { ...found.view, company: found.view.company || companyName(draft.company), role: found.view.role || roleName(draft.role) };
-    // A post that names no single role: the application stays with the position its subject names.
-    const position = view.role || roleName(titleIn(draft.subject, state.profile.name));
-    return { state, found, view, input: await engine.letterInput({ alert: { ...view, role: position }, job: found.job, resume, state, all }) };
+    const { signal } = this.control;
+    const reader = { generate: async request => { await this.model(state.settings); return engine.modelFor(priority).generate(request); } };
+    return { state, found, view, input: await engine.letterInput({ alert: view, job: found.job, resume, state, all, letter: draft, reader, signal, must }) };
   }
   async model(settings) { if (isCloudModel(settings.model)) return; const { provider } = this.engine, runtime = await provider.inspect(settings.model); if (!runtime.running) await provider.start(); }
   // The subject stays where it is not the letter's own: the post asked for it, or the letter answers in a conversation.
@@ -173,7 +175,7 @@ export class Letters {
     const { signal } = this.control, tries = before.unwritten.tries;
     let letter, source;
     try {
-      source = await this.source(before, false);
+      source = await this.source(before, false, { priority });
       await this.model(source.state.settings);
       letter = await writeApplication({ provider: engine.modelFor(priority), model: source.state.settings.model, ...source.input, signal, ...(tries ? { timeoutMs: PATIENT } : {}) });
     } catch (error) {
@@ -236,7 +238,10 @@ export class Letters {
       // Without its email, or where the email lists several jobs and none is surely this one, the letter stays as it is.
       const address = alert && jobAddress(before, alert);
       if (!alert || address === null || (!address && alert.openings?.length)) { await seen(); return 'kept'; }
-      const whole = await this.source(before, true), facts = letterFacts(whole.input), { alert: job, profile } = whole.input, own = !this.asked(before, whole.found);
+      const whole = await this.source(before, true, { must: true });
+      // 0.11.6 held it to all the rest already. What is new is only for posts with several positions.
+      if (before.letterVersion === 4 && !whole.input.position) { await seen(); return 'kept'; }
+      const facts = letterFacts(whole.input), { alert: job, profile } = whole.input, own = !this.asked(before, whole.found);
       const proper = letter => own ? properSubject(letter, { role: job.role, company: job.company, name: profile.name }) : letter.subject;
       const judge = letter => [...new Set([...wrongCompany(letter, alert, address), ...facts.check(letter, STRICT), ...(proper(letter) === letter.subject ? [] : ['The subject does not write the job as a title.'])])], notes = judge(before);
       if (!notes.length) { await seen([]); return 'kept'; }
@@ -249,7 +254,7 @@ export class Letters {
       const source = await this.source(before, false);
       const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
       const left = judge({ subject: this.subject(before, source.found, letter), body: letter.body });
-      if (faults(left) >= faults(least) || left.some(isCompany)) { if (small) return await small(); await seen(notes); return 'kept'; }
+      if (faults(left) >= faults(least) || left.some(forAnother)) { if (small) return await small(); await seen(notes); return 'kept'; }
       const stored = await this.replace(id, before, { ...letter, notes: left }, source, { keep: true });
       return stored === 'stored' ? 'again' : stored;
     } catch (error) {

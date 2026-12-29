@@ -23,7 +23,8 @@ import { KEEP_MAX, KEEP_MIN, expire, limitDays, tidy } from './retention.mjs';
 import { RULES_FROM, SETUP } from './mail/switch.mjs';
 import { isCloudModel, parseCloudModel } from './cloud.mjs';
 import { LETTER_VERSION, jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
-import { roleForOne } from './letter-facts.mjs';
+import { roleForOne, titleIn } from './letter-facts.mjs';
+import { ownPosition, readPositions, severalLikely, titleNamed } from './pipeline/positions.mjs';
 import { ProfileService } from './profile/service.mjs';
 import { hubOf, validateHubForm } from './profile/hub.mjs';
 import { explainFit } from './profile/explain.mjs';
@@ -1065,7 +1066,7 @@ export class Automation {
     const template=settings.template.replaceAll('{name}',profile.name).replaceAll('{role}',role||'advertised').replaceAll('{company}',company||'your organization');
     let letter=null,failure='';
     // A letter tailored to this job description, in the person's own style, grounded in their resume.
-    try{letter=await writeApplication({provider:this.modelFor(priority),model:settings.model,...await this.letterInput({alert,job:message,resume,state})});}
+    try{letter=await writeApplication({provider:this.modelFor(priority),model:settings.model,...await this.letterInput({alert,job:message,resume,state,reader:this.modelFor(priority)})});}
     // The standard text is no letter: without one, the application waits in InboxPilot and is tried again (agent/letters.mjs).
     catch(error){failure=wordsOf(error);this.health?.problem('letters','write an application',error);}
     const reviewNotes=[...(letter?letter.notes:[]),...(!resume?['No approved resume matched this job; attach one before sending.']:[]),...(!recipient?['No recruiter address was found; add the recipient before sending.']:[]),...(!canSend(sender)?[sender?`Connect ${sender.email} again and allow drafts and sending to send this application.`:'Connect your personal Gmail and allow drafts and sending to send this application. InboxPilot never sends from a university or work account.']:[])];
@@ -1149,12 +1150,31 @@ export class Automation {
     const recipient=address(recruiterEmail),sender=sendingAccount(state.accounts,alert.accountId);
     return !!recipient&&!!state.declined?.[jobKeyOf(sender?.id||alert.accountId,{recipient,company:company||'',role:role||'',messageId:alert.messageId})];
   }
-  // Everything a letter is written from, and checked against.
-  async letterInput({alert,job,resume,state,all=false}) {
-    const {profile,settings}=state;
+  // The position a letter is for, where its post offers several: { title, skills, text, others, elsewhere }, or null. They are
+  // read once, by `reader`, and kept with the email; without it, only what was read before counts. When the model fails, the
+  // letter is written from the whole post, unless the caller tries again later (`must`).
+  async positionOf(view,job,resume,state,{letter=null,reader=null,signal,must=false}={}) {
+    const {recruiterEmail}=view,own=list=>(list||[]).find(item=>item.recruiterEmail===recruiterEmail);
+    // A letter for a whole list of openings is for none of its posts.
+    if(view.openings?.length&&!own(view.openings))return null;
+    let positions=view.positions||null;
+    if(!positions&&reader&&severalLikely(job.text,view.role)) {
+      try{positions=await readPositions(reader,state.settings.model,job.text,{signal})||[];}
+      catch(error){if(must||signal?.aborted)throw error;}
+      if(positions)await this.store.update(data=>{const alert=data.alerts.find(item=>item.id===view.id),holder=alert?.openings?.length?own(alert.openings):alert;if(holder)holder.positions=positions;});
+    }
+    if(!positions)return null;
+    const {profile}=state,title=view.role||(letter?roleName(titleIn(letter.subject,profile.name))||titleNamed(letter,positions):'');
+    return ownPosition(job.text,{positions,title,skills:view.skills||[],candidate:[resume?.text,profile.skills,profile.projects].join('\n'),interests:profile.interests,choose:!title});
+  }
+  // Everything a letter is written from, and checked against. `letter` is the one an application has already: where a post names
+  // no single role, the application stays with the position its subject names.
+  async letterInput({alert:view,job:post,resume,state,all=false,...how}) {
+    const {profile,settings}=state,position=await this.positionOf(view,post,resume,state,how);
+    const role=view.role||position?.title||(how.letter?roleName(titleIn(how.letter.subject,profile.name)):''),alert={...view,role,...(position?{skills:position.skills}:{})},job=position?{...post,text:position.text,...(post.originalSubject&&!view.role?{subject:[position.title,view.company].filter(Boolean).join(' at ')}:{})}:post;
     // The passages of your own work closest to this job, from the knowledge base, cleaned of pay, dates and personal details.
     const evidence=all?this.profiles.ownWork(state):await this.profiles.evidence(`${alert.role||''} ${alert.company||''}\n${job.text}`,state).catch(()=>[]);
-    return {profile,resumeText:resume?.text||'',job,alert,style:state.style,signature:settings.signature,evidence,neverClaim:hubOf(profile).neverClaim,today:new Date(this.now()).toISOString()};
+    return {profile,resumeText:resume?.text||'',job,alert,style:state.style,signature:settings.signature,evidence,position,neverClaim:hubOf(profile).neverClaim,today:new Date(this.now()).toISOString()};
   }
   // The job a draft answers, read again from its email, with what the sending checks read about it.
   async jobOf(alert,recruiterEmail,read=null) {
@@ -1195,7 +1215,7 @@ export class Automation {
     if(!alert)return ['The email it answers is no longer here, so your change could not be checked.'];
     let found;try{found=await this.jobOf(alert,jobAddress(draft,alert)??draft.checkedTo);}catch(error){if(['AUTH_REVOKED','GOOGLE_OFFLINE','RATE_LIMIT'].includes(error.code))throw error;return ['The email it answers could not be read again, so your change could not be checked.'];}
     const resume=state.attachments.find(file=>file.id===draft.attachmentIds[0]);
-    return letterFacts(await this.letterInput({alert:found.view,job:found.job,resume,state,all:true})).check({subject:draft.subject,body:draft.body});
+    return letterFacts(await this.letterInput({alert:found.view,job:found.job,resume,state,all:true,letter:draft})).check({subject:draft.subject,body:draft.body});
   }
   // Draft application: joins the line of letters to write, also while a scan runs.
   requestDraft(alertId,recruiterEmail='') { return this.requests.add(alertId,recruiterEmail); }

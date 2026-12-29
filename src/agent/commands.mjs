@@ -462,7 +462,7 @@ export class Commands {
     if (draft.unwritten) throw new AppError('DRAFT_STATE', 'The letter for this job is not written yet, so there is nothing to change. InboxPilot writes it as soon as it can.');
     if (!alert) throw new AppError('ALERT_MISSING', 'The email this letter answers is no longer here, so InboxPilot cannot change it safely.');
     const found = await this.read(command.id, alert, jobAddress(draft, alert) ?? draft.checkedTo), resume = state.attachments.find(file => file.id === draft.attachmentIds[0]);
-    const input = await this.engine.letterInput({ alert: found.view, job: found.job, resume, state, all: true });
+    const input = await this.engine.letterInput({ alert: found.view, job: found.job, resume, state, all: true, letter: draft });
     const revised = await reviseLetter({ provider: this.engine.modelFor(PRIORITY.ask), model: state.settings.model, ...input, letter: { subject: draft.subject, body: draft.body }, how });
     if (!this.alive(command.id)) return null;
     // A version that breaks a rule the old one kept is not used.

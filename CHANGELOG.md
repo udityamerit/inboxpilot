@@ -2,6 +2,13 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.7] - 2026-12-30
+
+### Changed
+
+- **Each position in a post is read separately.** Where one post offers several positions, such as an AI trainee and a full-stack trainee, InboxPilot reads which skills belong to which. A letter is then written from the text and the skills of its own position. Where the post names no single role, a new letter applies for the position your resume fits best.
+- Letters that wait for you are read once more for this, and only those whose post offers several positions. One that leans on the skills of another position is written again, here and in Gmail, and **Use the earlier letter** brings the old one back. All other letters stay word for word, a letter you changed or chose yourself is never touched, and nothing is sent.
+
 ## [0.11.6] - 2026-12-29
 
 ### Changed
