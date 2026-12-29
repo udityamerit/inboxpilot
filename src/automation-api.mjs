@@ -160,7 +160,8 @@ export async function automationApi(path,input,engine) {
   }
   if(path==='/api/resumes/suggest') {
     const state=store.read(),file=state.attachments.find(file=>file.id===input.resumeId),alert=state.alerts.find(alert=>alert.id===input.alertId);
-    if(!file?.approved||!alert||!state.profile.confirmed)throw new AppError('RESUME_SUGGESTION','Choose an approved resume and a job after confirming your profile.');
+    const missing=!state.profile.confirmed?'Confirm your profile under Profile & resumes first.':!file?.approved?'Approve a resume under Profile & resumes first.':!alert?'This email is no longer in InboxPilot.':'';
+    if(missing)throw new AppError('RESUME_SUGGESTION',missing);
     const skills=skillNames(state.profile);
     const ordered=orderSkills(skills,alert.skills);
     const suggestion={id:randomUUID(),resumeId:file.id,sourceHash:file.sha256,alertId:alert.id,profileHash:hash(state.profile),skills:ordered,projects:state.profile.projects,explanation:alert.resumeSuggestions.length?alert.resumeSuggestions:['Highlight the verified skills matching this job. No improvement in hiring odds is guaranteed.'],status:'pending',createdAt:new Date().toISOString()};

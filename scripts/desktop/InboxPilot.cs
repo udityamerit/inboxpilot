@@ -266,7 +266,7 @@ namespace InboxPilotDesktop
         public event Action Stopped = delegate { };
         // A notice for the person, such as an important email or a coming interview: title, text, the application it is
         // about (its id, or empty), and whether that application can still be cancelled.
-        public event Action<string, string, string, bool> Notice = delegate { };
+        public event Action<string, string, string, bool, string> Notice = delegate { };
 
         public Service(Control ui) { this.ui = ui; Update = "none"; UpdateVersion = ""; }
 
@@ -359,13 +359,15 @@ namespace InboxPilotDesktop
             // Notices are shown, never logged.
             if (line.StartsWith("notice:", StringComparison.Ordinal))
             {
-                // title, text, and for an application its id and whether it can still be cancelled.
+                // title, text, and for an application its id and whether it can still be cancelled; for something else the
+                // place that shows it.
                 var parts = line.Substring(7).Split(':');
-                if (parts.Length == 2 || parts.Length == 4)
+                if (parts.Length >= 2 && parts.Length <= 4)
                 {
+                    var place = parts.Length == 3 && Regex.IsMatch(parts[2], "^[a-z]{2,20}(?:-[0-9a-f-]{32,36})?$") ? parts[2] : "";
                     string title = Decode(parts[0]), text = Decode(parts[1]), application = parts.Length == 4 && Regex.IsMatch(parts[2], "^[0-9a-f-]{36}$") ? parts[2] : "";
                     var cancel = application.Length > 0 && parts[3] == "cancel";
-                    if (title.Length > 0 && text.Length > 0) Post(() => Notice(title, text, application, cancel));
+                    if (title.Length > 0 && text.Length > 0) Post(() => Notice(title, text, application, cancel, place));
                 }
                 return;
             }
@@ -474,7 +476,7 @@ namespace InboxPilotDesktop
         readonly WebView2 web;
         readonly Splash splash;
         bool webStarted, webReady, pageShown;
-        string appUrl, appToken, sessionScriptId;
+        string appUrl, appToken, sessionScriptId, waiting;
         public bool CloseToTray;
         public bool Quitting;
         // Asked before the window is closed for good by the person who uses it. Never asked when Windows shuts down.
@@ -556,6 +558,8 @@ namespace InboxPilotDesktop
 
         public void Notify(string message)
         {
+            // Opened from a notice before the page was there: the page is told once it is.
+            if (!pageShown && message != "activated") { waiting = message; return; }
             if (!webReady) return;
             try { web.CoreWebView2.PostWebMessageAsString(message); } catch { }
         }
@@ -657,6 +661,10 @@ namespace InboxPilotDesktop
             pageShown = true;
             web.Visible = true;
             splash.Visible = false;
+            if (waiting == null) return;
+            var message = waiting;
+            waiting = null;
+            Notify(message);
         }
 
         void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -802,7 +810,7 @@ namespace InboxPilotDesktop
         readonly Service service;
         readonly NotifyIcon tray;
         bool quitting, trayTipShown, windowClosed, trayForNotice, asking;
-        string noticeApplication = "";
+        string noticeAbout = "activated";
         int restarts;
         DateTime lastRestart = DateTime.MinValue;
 
@@ -830,7 +838,7 @@ namespace InboxPilotDesktop
             service.Stopped += OnServiceStopped;
             service.Notice += OnNotice;
             // Choosing a notice opens InboxPilot. Without a window open to the tray, the icon leaves again with the notice.
-            tray.BalloonTipClicked += delegate { Open(noticeApplication); HideTrayAfterNotice(); };
+            tray.BalloonTipClicked += delegate { Open(noticeAbout); HideTrayAfterNotice(); };
             tray.BalloonTipClosed += delegate { HideTrayAfterNotice(); };
             service.Start();
             if (!background) window.Show();
@@ -838,24 +846,25 @@ namespace InboxPilotDesktop
 
         // Important emails, reminders and updates: a Windows notification with InboxPilot's own name and icon.
         // An application about to go out gets a card with Open and Cancel instead.
-        void OnNotice(string title, string text, string application, bool cancel)
+        void OnNotice(string title, string text, string application, bool cancel, string place)
         {
             if (quitting) return;
+            var about = application.Length > 0 ? "application:" + application : place.Length > 0 ? "show:" + place : "activated";
             if (cancel && NoticeWindow.MayShow())
             {
-                NoticeWindow.Display(title, text, () => Open(application), done => CancelApplication(application, done));
+                NoticeWindow.Display(title, text, () => Open(about), done => CancelApplication(application, done));
                 return;
             }
-            noticeApplication = application;
+            noticeAbout = about;
             if (!tray.Visible) { trayForNotice = true; tray.Visible = true; }
             tray.ShowBalloonTip(8000, title.Length > 60 ? title.Substring(0, 60) : title, text.Length > 250 ? text.Substring(0, 250) : text, ToolTipIcon.None);
         }
 
-        // Opens InboxPilot, on the application the notice was about.
-        void Open(string application)
+        // Opens InboxPilot on what the notice was about.
+        void Open(string about)
         {
             Show();
-            window.Notify(string.IsNullOrEmpty(application) ? "activated" : "application:" + application);
+            window.Notify(about);
         }
 
         // Cancel on the card: the same as Cancel in InboxPilot. Nothing is sent and its draft is deleted from Gmail.
@@ -924,6 +933,7 @@ namespace InboxPilotDesktop
             tray.Visible = true;
             if (trayTipShown) return;
             trayTipShown = true;
+            noticeAbout = "activated";
             tray.ShowBalloonTip(6000, "InboxPilot is still running", "Your scheduled scans keep running. Open InboxPilot or quit it from this icon.", ToolTipIcon.Info);
         }
 

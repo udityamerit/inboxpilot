@@ -145,7 +145,7 @@ export class Commands {
     if (plan.some(item => item.action === 'stop_command')) return { moved: !!change, reply: { topic: 'said', text: await this.stopAll() } };
     // Nothing to change: said at once, without a command in your history.
     const only = plan.length === 1 && plan[0].action === 'change_setting' ? checkChanges(plan[0].args.changes, this.store.read(), this.controls) : [];
-    if (only.length && only.every(change => change.same)) return { moved: !!change, reply: { topic: 'said', text: `${prefix} ${only.map(item => `${item.label} is ${item.to} already.`).join(' ')}`.trim(), ...(only[0].page ? { page: only[0].page, pageName: PAGES[only[0].page] } : {}) } };
+    if (only.length && only.every(change => change.same)) return { moved: !!change, reply: { topic: 'said', text: `${prefix} ${only.map(item => `${item.label} is ${item.to} already.`).join(' ')}`.trim(), ...(only[0].page ? { page: only[0].page, pageName: PAGES[only[0].page], setting: only[0].key } : {}) } };
     const missing = this.missing(this.store.read(), plan);
     if (missing) return { moved: !!change, reply: { topic: 'refused', text: `${prefix} ${missing.text}`.trim(), page: missing.page, pageName: PAGES[missing.page] } };
     // A short command is done before the answer appears; a long one goes on in the background.
@@ -256,8 +256,10 @@ export class Commands {
   }
   // You may have left the page: a notice says when a list waits for you and when a long command is done.
   long(command) { return this.now() - +new Date(command.at) > 20000; }
-  async tellReady(id) { const command = this.get(id); if (command && this.long(command)) await this.engine.tell(command.what !== 'send' ? 'A list waits for your OK' : `${plural(command.list.length, 'application is', 'applications are')} ready to send`, 'Open InboxPilot and choose Ask to see the list. Nothing is sent until you confirm it.'); }
-  async told(id) { const command = this.get(id); if (command?.status === 'done' && this.long(command) && !command.undo?.quiet) await this.engine.tell(command.routine ? `Your routine “${command.routine.name}” is done` : 'Your command is done', command.report); }
+  async tellReady(id) { const command = this.get(id); if (command && this.long(command)) await this.engine.tell(command.what !== 'send' ? 'A list waits for your OK' : `${plural(command.list.length, 'application is', 'applications are')} ready to send`, 'Open InboxPilot and choose Ask to see the list. Nothing is sent until you confirm it.', this.placeOf(command)); }
+  async told(id) { const command = this.get(id); if (command?.status === 'done' && this.long(command) && !command.undo?.quiet) await this.engine.tell(command.routine ? `Your routine “${command.routine.name}” is done` : 'Your command is done', command.report, this.placeOf(command)); }
+  // What such a notice opens: the conversation the command belongs to.
+  placeOf(command) { return { place: command.conversationId ? `ask-${command.conversationId}` : 'ask' }; }
 
   // ---------- The steps ----------
   async do_look(command, index) {
@@ -533,8 +535,8 @@ export class Commands {
   settings(state, { keys = [] } = {}) {
     const known = entry => (!entry.needs || entry.needs(this.controls)) && entry.get(state, this.controls) !== undefined, shown = entry => `${entry.label}: ${showSetting(entry.key, entry.get(state, this.controls), state)}`;
     if (keys.length) {
-      const entries = keys.map(settingOf).filter(known), page = entries.find(entry => entry.page)?.page;
-      if (entries.length) return { topic: 'settings', text: `${entries.map(shown).join('. ')}.`, ...(page ? { page, pageName: PAGES[page] } : {}) };
+      const entries = keys.map(settingOf).filter(known), first = entries.find(entry => entry.page);
+      if (entries.length) return { topic: 'settings', text: `${entries.map(shown).join('. ')}.`, ...(first ? { page: first.page, pageName: PAGES[first.page], setting: first.key } : {}) };
     }
     const groups = [['Scanning and notices', ['enabled', 'sync', 'lookbackDays', 'keepDays', 'scanMode', 'timezone', 'model', 'notifications', 'reminderMinutes', 'calendar']], ['Applications', ['applications', 'recruiter', 'placement', 'minFit', 'dailyCap', 'undoMinutes', 'quietHours', 'autoDraft', 'resumeId']], ['Ask and appearance', ['askMinFit', 'theme', 'readAloud', 'autoUpdate']]];
     return { topic: 'settings', text: 'These are your settings now. Change one by saying it, for example “set the daily limit to 20”.', page: 'accounts', pageName: PAGES.accounts, cards: groups.map(([title, own]) => ({ title, lines: own.map(settingOf).filter(entry => entry && known(entry)).map(shown) })) };

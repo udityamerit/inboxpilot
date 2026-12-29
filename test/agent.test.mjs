@@ -186,6 +186,16 @@ test('quiet hours hold notifications and automatic sends until they end, and not
   run.clock.now = Date.parse('2026-12-08T01:40:00Z'); await run.engine.pulse(); assert.equal(run.box.sent.length, 1);
 });
 
+test('a notice that waited for the end of quiet hours still opens what it is about', async () => {
+  const run = agent({ settings: { timezone: 'Asia/Calcutta', quietHours: { on: true, from: '23:00', to: '07:00' } } }), night = Date.parse('2026-12-07T20:00:00Z'), morning = Date.parse('2026-12-08T01:31:00Z');
+  const wait = async (...notices) => { run.clock.now = night; for (const [title, about] of notices) await run.engine.tell(title, 'Text', about); assert.equal(run.notices.length, 0); run.clock.now = morning; await run.engine.releaseNotices(); return run.notices.splice(0); };
+  assert.deepEqual(await wait(['Important email', { place: 'email-1' }]), [{ title: 'Important email', body: 'Text', place: 'email-1' }]);
+  assert.deepEqual(await wait(['Sending your application', { draftId: 'd1', cancel: true }]), [{ title: 'Sending your application', body: 'Text', draftId: 'd1' }], 'the time to cancel may be over by then');
+  assert.deepEqual((await wait(['Important email', { place: 'email-1' }], ['Your command is done', { place: 'ask' }])).map(item => [item.title, item.place]), [['2 notices from your quiet hours', 'automation']]);
+  run.clock.now = morning; await run.engine.scan('p');
+  const known = run.notices.find(item => item.title === 'Important email'), alert = run.store.read().alerts[0]; assert.equal(known.place, `email-${alert.id}`); assert.match(known.place, /^[a-z]{2,20}-[0-9a-f-]{32,36}$/);
+});
+
 test('after the app was closed, an overdue application gets a new time to cancel; after a day it is yours to look at', async () => {
   const run = agent(); await run.engine.scan('p');
   run.pass(120); await run.engine.outbox.deliver();

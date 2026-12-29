@@ -96,6 +96,8 @@
       row.append(button(calendar ? 'Don’t add' : 'Don’t send', () => act('/api/commands/decline', { id: command.id })));
     } else if (GOING.includes(command.status)) row.append(button('Stop', () => act('/api/commands/stop', { id: command.id })));
     else {
+      // What it made is on another page.
+      const way = wayFrom(command.report, 'ask'); if (way) row.append(button(way.label, async () => way.go()));
       if (command.undo) row.append(button(command.undo, () => act('/api/commands/undo', { id: command.id }, true)));
       if (command.repeatable) row.append(button('Save as routine', () => openRoutine({ command })));
       const fits = command.jobs.filter(job => job.verdict === 'fits').length;
@@ -121,9 +123,9 @@
   }
   // What was changed, and a way to the page where it stands.
   function setOf(set) {
-    const box = node('div', undefined, 'command-set'), pages = [...new Map(set.filter(item => item.page).map(item => [item.page, item.pageName])).entries()];
+    const box = node('div', undefined, 'command-set'), pages = new Map(); for (const item of set) if (item.page && !pages.has(item.page)) pages.set(item.page, item);
     for (const item of set) { const line = node('p'); line.append(node('strong', item.label), node('span', item.from, 'was'), node('span', '→', 'arrow'), node('span', item.to, 'now')); line.querySelector('.arrow').setAttribute('aria-label', 'is now'); box.append(line); }
-    for (const [page, name] of pages) box.append(button(`Open ${name}`, async () => showPage(page), 'text-button'));
+    for (const { page, pageName, key } of pages.values()) box.append(button(`Open ${pageName}`, () => showPage(page, key), 'text-button'));
     return box;
   }
   function letterOf(letter) {
@@ -150,7 +152,7 @@
   function toQuestion(card) { const log = el('ask-log'), question = card.querySelector('.command-ask'); if (question) log.scrollTop += question.getBoundingClientRect().top - log.getBoundingClientRect().top - 8; }
   function settled(command) {
     if (command.set?.length && !ACTIVE.includes(command.status)) window.settingsChanged(); else if (!ACTIVE.includes(command.status)) loadAutomation(false);
-    if (el('ask-view').hidden && command.status === 'confirm') notify('Your list is ready. Open Ask to read and confirm it.');
+    if (el('ask-view').hidden && command.status === 'confirm') notify('Your list is ready. Open Ask to read and confirm it.', false, { label: 'Open Ask', go: () => window.askShow(command.conversationId) });
     if (!GOING.includes(command.status)) say(command);
   }
   const schedule = () => { clearTimeout(timer); const busy = commands.some(item => ACTIVE.includes(item.status)), sending = commands.some(item => item.status === 'sending'), waits = commands.some(item => item.status === 'confirm'); if (busy || sending || waits) timer = setTimeout(poll, busy ? el('ask-view').hidden ? 4000 : 900 : sending ? 5000 : 15000); };
@@ -184,12 +186,23 @@
       if (card) out.push(card); else if (newest && !message.text) out.push(node('p', 'The steps of this command are no longer kept.', 'meta')); else if (!newest) out.push(node('p', 'Its steps are shown further down.', 'meta'));
     }
     if (last && message.options?.length) { const row = node('div', undefined, 'command-actions'); for (const option of message.options) row.append(button(option.label, () => window.askSay(option.say))); out.push(row); }
-    if (message.page && !el(`${message.page}-tab`)?.classList.contains('active')) { const row = node('div', undefined, 'command-actions'); row.append(button(`Open ${message.pageName || 'the page'}`, async () => showPage(message.page))); out.push(row); }
+    if (message.page && !el(`${message.page}-tab`)?.classList.contains('active')) { const row = node('div', undefined, 'command-actions'); row.append(button(`Open ${message.pageName || 'the page'}`, () => showPage(message.page, message.setting, message.text))); out.push(row); }
+    // An answer that names a page without being about one has the way there too.
+    else if (!message.page && !message.commandId) { const way = wayFrom(message.text, 'ask'); if (way) { const row = node('div', undefined, 'command-actions'); row.append(button(way.label, async () => way.go())); out.push(row); } }
     return out;
   }
   // The sentence of a reply, unless its card says it.
   const textOf = (message, newest) => { const command = message.commandId && newest ? byId(message.commandId) : null; return command && (message.text === command.report || GOING.includes(command.status) && !message.text) ? '' : message.text; };
-  const showPage = page => { showView(page); if (page === 'accounts' || page === 'profile') loadAutomation(true); };
+  // The field of each setting, so that a page opens on the one you changed or asked about.
+  const FIELDS = {
+    scanMode: 'scan-mode', sending: 'sending-pause', readAloud: 'voice-read',
+    lookbackDays: 'schedule-lookback', keepDays: 'schedule-keep', times: 'schedule-times', intervalMinutes: 'schedule-interval', sync: 'schedule-sync', enabled: 'schedule-enabled', timezone: 'schedule-zone', jobPortals: 'schedule-portals', query: 'schedule-query', model: 'schedule-model', notifications: 'schedule-notifications', reminderMinutes: 'reminder-minutes', calendar: 'schedule-calendar', startup: 'enable-startup',
+    applications: 'rules-applications', recruiter: 'rules-recruiter', placement: 'rules-placement', automaticCloud: 'rules-cloud', dailyCap: 'rules-cap', undoMinutes: 'rules-undo', quietHours: 'rules-quiet', onlyTo: 'rules-only', blocked: 'rules-blocked', autoDraft: 'auto-draft', signature: 'application-signature', template: 'application-template', resumeId: 'default-resume',
+    minFit: 'hub-minfit', askMinFit: 'hub-askfit-on', skipCompanies: 'hub-skip', neverClaim: 'hub-never', targetRoles: 'hub-roles', domains: 'hub-domains', jobTypes: 'hub-type-internship', cgpaScale: 'hub-scale', cgpa: 'hub-cgpa', class10: 'hub-class10', class12: 'hub-class12', backlogs: 'hub-backlogs', graduationYear: 'hub-graduation', degree: 'hub-degree', branch: 'hub-branch', university: 'hub-university', phone: 'hub-phone', github: 'hub-link-github', linkedin: 'hub-link-linkedin', portfolio: 'hub-link-portfolio', leetcode: 'hub-link-leetcode',
+    skills: 'profile-skills', persona: 'profile-persona', identity: 'profile-identity', email: 'profile-email', name: 'profile-name',
+  };
+  window.settingFields = FIELDS;
+  const showPage = async (page, key = '', text = '') => { showView(page); if (page === 'accounts' || page === 'profile') await loadAutomation(true); bringIntoView(Object.hasOwn(FIELDS, key) ? FIELDS[key] : partFor(page, text)); };
   // A command that opens a page does it once, when it is given.
   function go(answer) { const command = answer?.commandId && byId(answer.commandId); if (!command?.go) return; if (command.go.draftId) openApplication(command.go.draftId); else showPage(command.go.page); }
 
@@ -226,7 +239,7 @@
   async function saveRoutine() {
     const body = { ...(editing.id ? { id: editing.id } : { commandId: editing.commandId, agreed: el('routine-agree').checked }), name: el('routine-name').value, minFit: el('routine-fit').value, perDay: el('routine-day').value, time: el('routine-time').value, days: [...document.querySelectorAll('#routine-days input:checked')].map(box => Number(box.value)) };
     el('routine-save').disabled = true;
-    try { await api(editing.id ? '/api/routines/change' : '/api/routines/save', body); el('routine-dialog').close(); notify(editing.id ? 'Routine changed.' : 'Routine saved. You find it under Accounts & schedules.'); await loadAutomation(false); }
+    try { const known = new Set((automationState?.routines || []).map(item => item.id)); await api(editing.id ? '/api/routines/change' : '/api/routines/save', body); el('routine-dialog').close(); notify(editing.id ? 'Routine changed.' : 'Routine saved. You find it under Accounts & schedules.', false, editing.id ? null : { label: 'Show it', go: () => goTo('accounts', () => cardIn('routines-list', (automationState?.routines || []).find(item => !known.has(item.id))?.id) || el('routines-list')) }); await loadAutomation(false); }
     catch (error) { el('routine-error').textContent = friendlyError(error); el('routine-error').hidden = false; }
     finally { el('routine-save').disabled = false; }
   }
@@ -239,7 +252,7 @@
       const card = node('article', undefined, 'record'), actions = node('div', undefined, 'actions'), days = routine.days.length === 7 ? 'every day' : DAYS.filter(([day]) => routine.days.includes(day)).map(([, name]) => name).join(', ');
       card.dataset.id = routine.id;
       card.append(node('span', routine.on ? 'On' : 'Off', 'badge'), node('span', routine.sends ? 'Sends without asking' : 'Writes drafts only', 'badge'), node('h3', routine.name), node('p', `New jobs with a fit of ${routine.minFit} or more, at most ${routine.perDay} a day, at ${routine.time}, ${days}.`));
-      if (routine.problem) card.append(node('p', `It did not run. ${routine.problem}`, 'review-warning'));
+      if (routine.problem) card.append(lineWithWay(`It did not run. ${routine.problem}`, 'review-warning', 'accounts'));
       const change = (path, body, text) => button(text.label, async () => { const result = await api(path, body); notify(`${text.done}${result.back ? ` ${plural(result.back, 'application')} came back to you.` : ''}`); await loadAutomation(false); });
       actions.append(routine.on ? change('/api/routines/turn', { id: routine.id, on: false }, { label: 'Turn off', done: 'Routine turned off.' }) : change('/api/routines/turn', { id: routine.id, on: true }, { label: 'Turn on', done: 'Routine turned on. It looks only at jobs that arrive from now on.' }), button('Change', async () => openRoutine({ routine })), button('Remove', async () => {
         if (!await askUser({ title: 'Remove this routine?', text: `“${routine.name}” will not run again. Applications it sent before are not affected.`, yes: 'Remove', danger: true })) return;

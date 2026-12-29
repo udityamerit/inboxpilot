@@ -2,6 +2,23 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **What you click takes you to its result.** Before, a message appeared at the top while the thing it was about stood somewhere else, and you had to look for it.
+  - **Check for updates** closes the menu and goes to the update bar, whether an update is available, downloading, ready or being installed. With nothing to update you stay where you are.
+  - When an update takes its next step by itself, the page does not move. A short message says so, with **Show it**.
+  - **Suggest resume changes**, adding a resume, **Edit**, **Scan account**, connecting Gmail and **Get better matching** go to the card, the editor or the field they are about.
+  - An email whose application is written has **Open application**, which goes to exactly that one.
+  - A message that names another page, such as "Choose a model under Accounts & schedules first", has a button that opens the page on the right part. A setting you ask about in Ask opens on its own field.
+- **A Windows notification opens what it is about**: the update, the email, the application or the conversation in Ask, also when InboxPilot was closed to the tray.
+- Every page opens at its beginning, no longer in the middle when the page before was scrolled down.
+
+### Fixed
+
+- **Suggest resume changes** says what is missing: your confirmed profile, an approved resume, or the email.
+
 ## [0.11.2] - 2026-12-29
 
 ### Added

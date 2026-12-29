@@ -580,7 +580,7 @@ export class Automation {
   // Shows a notification, unless they are off. In quiet hours it is kept, and shown when they end.
   async tell(title,body,extra={}) {
     const settings=this.store.read().settings;if(!settings.notifications)return;
-    if(!extra.always&&quietUntil(this.now(),settings)){await this.store.update(state=>{const sending=sendingState(state);state.sending={...sending,notices:[...sending.notices,{title,body}].slice(-50)};});return;}
+    if(!extra.always&&quietUntil(this.now(),settings)){await this.store.update(state=>{const sending=sendingState(state);state.sending={...sending,notices:[...sending.notices,{title,body,...(extra.draftId?{draftId:extra.draftId}:{}),...(extra.place?{place:extra.place}:{})}].slice(-50)};});return;}
     await this.notify(title,body,extra);
   }
   async releaseNotices() {
@@ -588,8 +588,8 @@ export class Automation {
     const state=this.store.read(),notices=sendingState(state).notices;if(quietUntil(this.now(),state.settings))return;
     await this.store.update(data=>{data.sending={...sendingState(data),notices:[]};});
     if(!state.settings.notifications)return;
-    if(notices.length===1)await this.notify(notices[0].title,notices[0].body,{});
-    else{const titles=[...new Set(notices.map(notice=>notice.title))];await this.notify(`${notices.length} notices from your quiet hours`,`${titles.slice(0,3).join('. ')}${titles.length>3?`, and ${titles.length-3} more`:''}. Open InboxPilot to see them.`,{});}
+    if(notices.length===1){const {title,body,...about}=notices[0];await this.notify(title,body,about);}
+    else{const titles=[...new Set(notices.map(notice=>notice.title))];await this.notify(`${notices.length} notices from your quiet hours`,`${titles.slice(0,3).join('. ')}${titles.length>3?`, and ${titles.length-3} more`:''}. Open InboxPilot to see them.`,{place:'automation'});}
   }
   // The accounts due for a check now. Live: every 90 seconds. Every N minutes. At fixed times: each time once a day, caught
   // up after sleep. An account part-way through a long scan carries on at the next beat.
@@ -856,7 +856,7 @@ export class Automation {
       const alert=bounceAlert({id,accountId,messageId:message.id,rfc822Id:message.messageId,subject:message.subject,from:message.from,receivedAt:message.receivedAt,contentKey:contentKey(message),createdAt:existing?.createdAt||new Date(this.now()).toISOString()},bounce,state);
       await this.store.update(data=>{if(!data.accounts.some(item=>item.id===accountId))throw new AppError('ACCOUNT_MISSING','Account was disconnected.');data.alerts=[...data.alerts.filter(item=>item.id!==id),alert].slice(-1000);});
       const returned=await this.outbox.returned(bounce,message.receivedAt);
-      if(!existing&&!bounce.delayed)await this.tell(returned?'An application was not delivered':'An email was not delivered',`${bounce.to}: ${bounce.why}.`,returned?{draftId:returned.id}:{});
+      if(!existing&&!bounce.delayed)await this.tell(returned?'An application was not delivered':'An email was not delivered',`${bounce.to}: ${bounce.why}.`,returned?{draftId:returned.id}:{place:`email-${id}`});
       return alert;
     }
     // Text written to an AI assistant is not part of the message: no model sees it.
@@ -992,7 +992,7 @@ export class Automation {
       const write=()=>this.prepareDraft(view,job,{source:sourceFor(view.recruiterEmail),settle:!drafting});
       if(drafting)drafting.push(write);else await write();
     }
-    if(!existing&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.tell('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.');
+    if(!existing&&alert.importance==='high'&&!['linked','calendar-moved'].includes(linked))await this.tell('Important email',listed?'Your details appear in an email or attachment. Open InboxPilot to review.':'A relevant email needs your attention. Open InboxPilot to review.',{place:`email-${alert.id}`});
     return alert;
   }
   // Eligibility for each post (its own criteria, or the email's where the post gives none) and a fit score with its reason.
@@ -1260,7 +1260,7 @@ export class Automation {
         }
       }
     });
-    await this.tell(moving?'Event moved':'Event cancelled',moving?'An interview, test or meeting was moved. Open InboxPilot for the new time.':'An interview, test or meeting was cancelled. Open InboxPilot for details.');
+    await this.tell(moving?'Event moved':'Event cancelled',moving?'An interview, test or meeting was moved. Open InboxPilot for the new time.':'An interview, test or meeting was cancelled. Open InboxPilot for details.',{place:`email-${alertId}`});
     return Object.keys(calendar).length&&moving?'calendar-moved':'linked';
   }
   // Your answer when a change could refer to several events: one of them, or none ('' adds it as a new event).
@@ -1321,7 +1321,7 @@ export class Automation {
       if(this.now()>=due&&this.now()<=+new Date(alert.event.end)) {
         // A test or an interview about to start is worth a notice in quiet hours too.
         const shown=inboxesOf(alert).some(id=>mayFetch(state,id));
-        await this.tell('Upcoming event',shown?'An interview, test or meeting is approaching. Open InboxPilot for details.':'An interview, test or meeting from another of your accounts is approaching. Choose All accounts in InboxPilot to see it.',{always:true});
+        await this.tell('Upcoming event',shown?'An interview, test or meeting is approaching. Open InboxPilot for details.':'An interview, test or meeting from another of your accounts is approaching. Choose All accounts in InboxPilot to see it.',{always:true,place:`email-${alert.id}`});
         await this.store.update(data=>{const current=data.alerts.find(item=>item.id===alert.id);if(current)current.reminded=true;});
       }
     }

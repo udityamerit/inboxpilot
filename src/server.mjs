@@ -315,8 +315,10 @@ const sendSessionToDesktop = secret => process.stdout.write(`session:${secret}\n
 // Words for the person, handed to the desktop app: a notice it shows as a Windows notification with InboxPilot's own name
 // and icon, and the reason InboxPilot could not start.
 const words = value => Buffer.from(String(value), 'utf8').toString('base64');
-// About an application, the notice also carries its id and whether it can still be cancelled.
-const notifyDesktop = async (title, body, { draftId = '', cancel = false } = {}) => { process.stdout.write(`notice:${words(title)}:${words(body)}${draftId ? `:${draftId}:${cancel ? 'cancel' : 'open'}` : ''}\n`); };
+// About an application, the notice also carries its id and whether it can still be cancelled. About something else it says
+// what InboxPilot shows when the notice is chosen: the update, one email, a conversation in Ask, or a page.
+export const noticeLine = (title, body, { draftId = '', cancel = false, place = '' } = {}) => `notice:${words(title)}:${words(body)}${draftId ? `:${draftId}:${cancel ? 'cancel' : 'open'}` : /^[a-z]{2,20}(?:-[0-9a-f-]{32,36})?$/.test(place) ? `:${place}` : ''}\n`;
+const notifyDesktop = async (title, body, about) => { process.stdout.write(noticeLine(title, body, about)); };
 const problemToDesktop = message => process.stdout.write(`problem:${words(message)}\n`);
 const showLink = link => process.stdout.write(`Open InboxPilot: ${link}\n(The link works once, within 2 minutes. Run the same command again for a new one.)\n`);
 
@@ -430,7 +432,7 @@ async function main() {
     destroy: async () => { await eraseFiles(folders); health.clear(); return openVault(dataDirectory); },
   });
   // Update notices follow the person's Windows notification setting. An automatic update waits while a scan or model task runs.
-  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body) : Promise.resolve(), isBusy: () => !!server?.isBusy(), ...(desktop ? { onUnderway: (underway, version) => process.stdout.write(updateLine(underway, version)) } : {}) });
+  const updates = new UpdateChecker({ notify: (title, body) => (lock.store ? lock.store.read().settings.notifications : true) ? notifyPerson(title, body, { place: 'update' }) : Promise.resolve(), isBusy: () => !!server?.isBusy(), ...(desktop ? { onUnderway: (underway, version) => process.stdout.write(updateLine(underway, version)) } : {}) });
   await lock.start();
   server = createApp({ provider: lock.data?.provider || local, automation: lock.data?.automation || null, voice: lock.data?.voice || null, updates, dataId: dataIdFor(dataDirectory), session, egress, lock, erase, health, trial });
   try { await listen(server, port); }

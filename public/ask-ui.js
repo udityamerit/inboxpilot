@@ -126,6 +126,8 @@
   window.askSpoken = () => { spoken = true; };
   window.askSource = sourceLink;
   window.askOpen = (id, only = false) => { const found = conversations.some(item => item.id === id); if (found && !only) { current = id; renderList(); renderConversation(); } return found; };
+  // Opens Ask, on one conversation when it is named.
+  window.askShow = async (id = '') => { showView('ask'); await load(); if (id) window.askOpen(id); };
   // Conversations belong to the account they were held under.
   document.addEventListener('account-chosen', () => { if (!sending) load(); });
 

@@ -6,10 +6,13 @@ const desktopHost = window.chrome?.webview || null;
 function bringAppToFront() { try { desktopHost?.postMessage('focus'); } catch { /* Not in the desktop app. */ } }
 // The desktop app says "activated" when it is opened again (from the Start menu, or the browser after sign-in).
 desktopHost?.addEventListener('message', event => {
-  if (event.data === 'activated') document.dispatchEvent(new Event('app-activated'));
-  // Opened from a notice about one application.
-  else if (/^application:[0-9a-f-]{36}$/.test(event.data)) document.dispatchEvent(new CustomEvent('open-application', { detail: event.data.slice(12) }));
+  if (event.data === 'activated') { document.dispatchEvent(new Event('app-activated')); return; }
+  // Opened from a Windows notification: about one application, or about something else InboxPilot has to show. The window
+  // may open for it, so your data has to be there first.
+  const application = /^application:([0-9a-f-]{36})$/.exec(event.data)?.[1], place = /^show:([a-z]{2,20}(?:-[0-9a-f-]{32,36})?)$/.exec(event.data)?.[1];
+  if (application || place) dataReady.then(() => document.dispatchEvent(new CustomEvent(application ? 'open-application' : 'open-place', { detail: application || place })));
 });
+const dataReady = new Promise(resolve => document.addEventListener('session-ready', resolve, { once: true }));
 let preferred = '';
 try { preferred = localStorage.getItem('ollama-mail-model') || ''; } catch { /* Private browsing may disable storage. */ }
 const tasks = { summarize: 'Summarize email', extract: 'Extract job details', draft: 'Draft a reply' };
@@ -75,15 +78,18 @@ function hideNotification() {
   notifyTimer = setTimeout(() => { box.hidden = true; box.classList.remove('leaving'); }, 180);
 }
 function scheduleNotificationHide(ms) { clearTimeout(notifyTimer); notifyTimer = setTimeout(hideNotification, ms); }
-function notify(message, error = false) {
-  const box = $('notification'), text = String(message || '');
+// `way` is a button that takes you to what the message is about: { label, go }. A message that names another page gets one
+// by itself.
+function notify(message, error = false, way = wayFrom(message)) {
+  const box = $('notification'), text = String(message || ''), button = $('notification-go');
   clearTimeout(notifyTimer);
   $('notification-text').textContent = text;
+  button.hidden = !way; if (way) { button.textContent = way.label; button.onclick = () => { hideNotification(); way.go(); }; }
   box.classList.toggle('error', error);
   box.setAttribute('aria-live', error ? 'assertive' : 'polite');
   box.classList.remove('leaving', 'shown'); box.hidden = false;
   void box.offsetWidth; box.classList.add('shown');
-  box.dataset.duration = error ? 6000 : Math.min(5000, 1500 + Math.max(0, text.length - 60) * 35);
+  box.dataset.duration = way ? 8000 : error ? 6000 : Math.min(5000, 1500 + Math.max(0, text.length - 60) * 35);
   scheduleNotificationHide(+box.dataset.duration);
 }
 // Pointing at a message keeps it open; it leaves a moment after the pointer does.
@@ -159,7 +165,44 @@ function showView(view) {
   }
   if (view === 'setup') { loadNetwork(); loadLock(); }
   $('settings-button').classList.toggle('active', ['accounts', 'workspace', 'setup', 'health'].includes(view)); openSettings(false);
+  // Every page opens at its beginning, however far down you were on the one before.
+  document.documentElement.scrollTop = 0;
   document.dispatchEvent(new CustomEvent('view-shown', { detail: view }));
+}
+// ---------- Taking you to the right part ----------
+// What you click can show its result somewhere else on the page, or on another one. These bring you there.
+const onView = view => !$(`${view}-view`).hidden;
+const inSight = part => { const { top, bottom } = part.getBoundingClientRect(); return bottom > 0 && top < innerHeight; };
+// Brings a part of the page into view, unless it stands there already. The focus goes along, so that the keyboard and a
+// screen reader continue from there.
+function bringIntoView(target) {
+  const part = typeof target === 'string' ? $(target) : target; if (!part) return;
+  for (const box of document.querySelectorAll('details')) if (box.contains(part)) box.open = true;
+  if (!part.matches('input,select,textarea,button,summary,a[href]')) part.tabIndex = -1;
+  part.focus({ preventScroll: true });
+  const { top, bottom, height } = part.getBoundingClientRect();
+  if (top >= 0 && (bottom <= innerHeight || top < innerHeight * .35)) return;
+  // At once: a slow scroll stops halfway when the page changes meanwhile.
+  part.scrollIntoView({ block: height > innerHeight * .8 ? 'start' : 'center' });
+}
+// `part` is an id, or a function that finds the part once the page is open.
+function goTo(view, part = '') { if (!onView(view)) showView(view); if (part) bringIntoView(typeof part === 'function' ? part() : part); }
+// The pages as messages name them, and the part of the page that a message means.
+const PAGE_NAMES = { 'Daily assistant': 'automation', Applications: 'applications', 'Profile & resumes': 'profile', 'Accounts & schedules': 'accounts', 'Email workspace': 'workspace', 'Model & setup': 'setup' };
+const PAGE_PARTS = {
+  automation: [[/Scan now/, 'scan-now'], [/Resume sending/, 'sending-note']],
+  profile: [[/Update matching/, 'hub-rebuild'], [/[Cc]onfirm your profile/, 'profile-confirmed'], [/[Aa]pprove/, 'resumes-list'], [/target roles/, 'hub-roles'], [/minimum/, 'hub-minfit'], [/lowest fit/, 'hub-askfit-on'], [/resume/, 'resume-drop']],
+  accounts: [[/Connect again|account’s card/, 'accounts-list'], [/[Cc]onnect/, 'connect-google'], [/model/i, 'schedule-model'], [/one source|the source/i, 'rules-recruiter'], [/Automatic/, 'rules-applications'], [/routine/i, 'routines-list']],
+  setup: [[/Data protection/, 'lock-section'], [/Network activity/, 'network-section'], [/\bkeys?\b/, 'cloud-providers'], [/Start it/, 'start-runtime'], [/[Dd]ownload|Set (?:one|it) up/, 'download-model'], [/model/i, 'model-select']],
+};
+// Words that send you to a page without naming it.
+const PAGE_WORDS = [[/\b[Cc]onfirm your profile\b/, 'Profile & resumes'], [/\b(?:Rec|C)onnect (?:a Gmail|your personal Gmail|\S+@\S+)/, 'Accounts & schedules'], [/\bChoose a model for\b/, 'Accounts & schedules']];
+const partFor = (view, text) => PAGE_PARTS[view]?.find(([words]) => words.test(text))?.[1] || '';
+// The button for a message that sends you to a page, shown on the page `here`. None when you are there and nothing on it is meant.
+function wayFrom(message, here = Object.values(PAGE_NAMES).find(onView)) {
+  const text = String(message || ''), name = /\b(?:[Uu]nder|[Ii]n|[Oo]n|[Uu]se|[Oo]pen) (Daily assistant|Applications|Profile & resumes|Accounts & schedules|Email workspace|Model & setup)\b/.exec(text)?.[1] || PAGE_WORDS.find(([words]) => words.test(text))?.[1];
+  const view = PAGE_NAMES[name], part = partFor(view, text);
+  return !view || view === here && !part ? null : { label: view === here ? 'Show it' : `Open ${name}`, go: () => goTo(view, part) };
 }
 // The settings menu behind the gear: the theme, and the pages you need less often.
 function openSettings(open) { $('settings-menu').hidden = !open; $('settings-button').setAttribute('aria-expanded', String(open)); }
@@ -319,14 +362,16 @@ async function run() {
   activeController = new AbortController(); updateControls();
   $('notification').hidden = true; clearResult();
   $('empty-result').hidden = true; $('working').hidden = false; $('cancel').hidden = false;
-  document.querySelector('.result-panel').setAttribute('aria-busy', 'true');
+  const panel = document.querySelector('.result-panel'); panel.setAttribute('aria-busy', 'true');
+  // In a narrow window the result stands below what you filled in.
+  bringIntoView(panel);
   try {
     renderResult(await api('/api/run', { task: currentTask(), model: selected, email: $('email').value, resume: $('resume').value, instruction: $('instruction').value }, activeController.signal));
-    notify(describeModel(selected).cloud ? `Ready to review. Your text was processed in the cloud by ${lastResult.model}.` : 'Ready to review. Your text was processed by the local model.');
+    notify(describeModel(selected).cloud ? `Ready to review. Your text was processed in the cloud by ${lastResult.model}.` : 'Ready to review. Your text was processed by the local model.', false, onView('workspace') && inSight(panel) ? null : { label: 'Show it', go: () => goTo('workspace', () => panel) });
   } catch (error) { notify(friendlyError(error), error.name !== 'AbortError'); $('empty-result').hidden = false; }
   finally {
     activeController = null; $('working').hidden = true; $('cancel').hidden = true;
-    document.querySelector('.result-panel').setAttribute('aria-busy', 'false'); updateControls();
+    panel.setAttribute('aria-busy', 'false'); updateControls();
   }
 }
 async function checkModel() {
@@ -374,7 +419,7 @@ async function download() {
     buffer += decoder.decode(); consume(buffer);
     if (!completed) throw new Error('Download interrupted. Select Download to resume.');
     preferred = model; $('progress').value = 100; $('progress-label').textContent = 'Installed and ready to test.';
-    notify('Model downloaded. You can choose it now.');
+    notify(/^nomic-embed-text\b/.test(model) ? 'Downloaded. Now choose Update matching under Profile & resumes.' : 'Model downloaded. You can choose it now under Model & setup.');
   } catch (error) {
     const message = error.name === 'AbortError' ? 'Download cancelled. Partial model files may remain in Ollama; downloading again can resume.' : friendlyError(error);
     $('progress-label').textContent = message; notify(message, error.name !== 'AbortError');
@@ -424,6 +469,17 @@ function countdown(at) {
   const seconds = Math.max(0, Math.round((Date.parse(at) - Date.now()) / 1000));
   return seconds >= 60 ? `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`;
 }
+// What the update is doing. A step InboxPilot takes by itself is told once, with the way to it, when the bar is out of sight.
+let updateStep;
+function tellUpdate(step) {
+  const before = updateStep; updateStep = step;
+  if (before !== undefined && step && step !== before && !inSight($('update-bar'))) notify(`${$('update-title').textContent}.`, step === 'failed', { label: 'Show it', go: showUpdate });
+}
+// Takes you to the update bar. It stands above every page. False when there is nothing to update.
+function showUpdate() {
+  if ($('update-bar').hidden) return false;
+  openSettings(false); bringIntoView('update-bar'); return true;
+}
 function renderUpdate(update) {
   updateState = update;
   const inApp = !!update?.canInstall;
@@ -438,7 +494,7 @@ function renderUpdate(update) {
   const unfinished = !active && !!update?.unfinished, version = unfinished ? update.unfinished : update?.latest;
   // Later on an update puts off that one. It does not hide that its download was cut off afterwards.
   const putOff = unfinished ? `${version} unfinished` : version;
-  if ((!update?.available && !unfinished) || (!active && !update.installError && localStorage.getItem('inboxpilot-update-later') === putOff)) { bar.hidden = true; return; }
+  if ((!update?.available && !unfinished) || (!active && !update.installError && localStorage.getItem('inboxpilot-update-later') === putOff)) { bar.hidden = true; tellUpdate(''); return; }
   const installer = inApp && (update.kind === 'installer' || unfinished), size = update.size ? ` (${megabytes(update.size)} MB)` : '';
   const kept = 'Your profile, resumes, accounts and settings are kept.';
   // Which version is open now, and when the new one is really there.
@@ -481,6 +537,7 @@ function renderUpdate(update) {
   $('update-download').href = update.downloadUrl; $('update-download').dataset.kind = update.kind || 'zip'; $('update-notes').href = update.pageUrl;
   $('update-auto-row').hidden = !installer || update.auto || update.phase === 'installing';
   bar.dataset.version = putOff; bar.hidden = false;
+  tellUpdate(update.phase === 'installing' ? 'installing' : update.installAt ? 'soon' : update.installError ? 'failed' : update.phase || 'offered');
 }
 // Asks often while something is happening, otherwise every 30 seconds. Telling the service whether this page is visible
 // lets an automatic update reopen InboxPilot in the notification area when nobody is looking at the window.
@@ -493,7 +550,7 @@ async function loadUpdate() {
 }
 document.addEventListener('visibilitychange', () => { if (token) loadUpdate(); });
 async function setAutoUpdate(on) {
-  try { renderUpdate(await api('/api/update/auto', { auto: on })); notify(on ? 'InboxPilot now downloads and installs updates by itself. It tells you before it closes to install one.' : 'Automatic updates are off. InboxPilot still tells you when an update is out.'); loadUpdate(); }
+  try { renderUpdate(await api('/api/update/auto', { auto: on })); notify(on ? 'InboxPilot now downloads and installs updates by itself. It tells you before it closes to install one.' : 'Automatic updates are off. InboxPilot still tells you when an update is out.'); await loadUpdate(); if (on) showUpdate(); }
   catch (error) { notify(friendlyError(error), true); loadUpdate(); }
 }
 $('auto-update').onchange = event => setAutoUpdate(event.target.checked);
@@ -514,8 +571,9 @@ $('check-updates').onclick = async function () {
   this.disabled = true;
   try {
     const update = await api('/api/update/check', {}); localStorage.removeItem('inboxpilot-update-later'); renderUpdate(update);
-    const how = update.canInstall && update.kind === 'installer' ? (update.auto ? 'It downloads and installs by itself.' : update.unfinished ? 'Choose Continue above.' : 'Choose Update now above.') : 'Use Download update above.';
-    notify(update.error || (update.available ? `InboxPilot ${update.latest} is available. ${how}` : `You have the latest version (${update.current}).`), !!update.error);
+    // The bar says where the update stands and has its buttons, so you are taken there.
+    const shown = showUpdate();
+    notify(update.error || (shown ? `${$('update-title').textContent}.` : `You have the latest version (${update.current}).`), !!update.error);
     loadUpdate();
   }
   catch (error) { notify(friendlyError(error), true); }

@@ -47,7 +47,7 @@
     if (busy) { wasDownloading = true; poll = setTimeout(load, 700); }
     else if (wasDownloading) {
       wasDownloading = false;
-      if (state.installed) { if (el('voice-setup').open) el('voice-setup').close(); notify('Voice is ready. Select the microphone in Ask and speak.'); }
+      if (state.installed) { if (el('voice-setup').open) el('voice-setup').close(); notify('Voice is ready. Select the microphone in Ask and speak.', false, onView('ask') ? null : { label: 'Open Ask', go: () => window.askShow() }); }
     }
   }
   const startDownload = async () => { try { state = await api('/api/voice/download', {}); render(); } catch (error) { notify(friendlyError(error), true); } };

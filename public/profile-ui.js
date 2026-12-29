@@ -224,7 +224,7 @@
 
   // ---------- The knowledge base ----------
   el('hub-rebuild').onclick = function () { perform(this, async () => { const result = await api('/api/profile/knowledge/rebuild', {}); await loadAutomation(false); notify(result.model ? 'Matching is up to date.' : 'Choose Get better matching first.'); }); };
-  el('hub-embed-model').onclick = () => { showView('setup'); el('download-model').value = 'nomic-embed-text'; notify('Select Download selected model. When it finishes, come back and choose Update matching.'); el('download-model').focus(); };
+  el('hub-embed-model').onclick = () => { el('download-model').value = 'nomic-embed-text'; notify('Select Download selected model. When it finishes, come back and choose Update matching.'); goTo('setup', 'download-model'); };
   const search = async () => {
     const root = el('hub-search-results'), result = await api('/api/profile/knowledge/search', { query: el('hub-search').value });
     root.replaceChildren(make('p', result.results.length ? 'Closest matches:' : 'Nothing found. Upload your resume first, or try other words.', 'meta'));

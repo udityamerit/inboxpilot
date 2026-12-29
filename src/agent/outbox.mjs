@@ -526,6 +526,6 @@ export class Outbox {
       state.sending = { ...sending, auto: { paused: true, code: code || 'SECURITY', reason, at: this.stamp() } };
       note(state, 'sending', `Automatic sending paused itself. ${reason}`, this.stamp());
     });
-    if (fresh) await this.tell('Automatic sending is paused', reason, { urgent: true });
+    if (fresh) await this.tell('Automatic sending is paused', reason, { urgent: true, place: 'applications' });
   }
 }
