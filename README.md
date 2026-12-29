@@ -242,7 +242,7 @@ Free quotas are small. A free OpenRouter key allows about 50 requests a day, rou
 - An automatic application waits 10 minutes (0 to 60) before it goes out, with **Cancel** and **Review first** in the app, and **Cancel** in a Windows notification.
 - **Google's own question.** Once your account uses Google's new way, Google can ask for your OK before an email goes out. InboxPilot shows Google's question and Google's answers as they are, and never answers for you. Until you answer, the application waits. If you choose one of the **Always allow** answers, Google does not ask again for 90 days, and Automatic then works without a click. InboxPilot still sends only what you approve or what your own rules allow.
 - An uncertain Gmail send is held for Sent-mail reconciliation and never blindly retried.
-- **Pause all sending** stops everything at once. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
+- **Pause all sending** stops everything at once. If you approve an application while sending is paused, InboxPilot asks whether to resume sending and send that one. **Emergency stop**, under **Model & setup → Data protection**, also signs InboxPilot out of every Gmail account.
 - Automatic sending pauses itself when Google ends the access, a send is not confirmed, the resume or draft no longer matches what was approved, more than 10 go out within an hour, or two automatic applications come back as undeliverable.
 
 ## Resumes and Overleaf

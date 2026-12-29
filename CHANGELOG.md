@@ -2,7 +2,7 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.2] - 2026-12-29
 
 ### Added
 
@@ -15,6 +15,8 @@ All notable changes to InboxPilot are documented here. The format follows [Keep 
 
 ### Fixed
 
+- **Approving an application while sending is paused no longer ends in a refusal.** InboxPilot asked "Send this application?" and then only said "Choose Resume sending first", with no such button there. The question now says that sending is paused and offers **Resume and send**, which sends that application. **Not yet** changes nothing. A list you confirm in Ask works the same way.
+- The question before sending names the resume that goes along, also when you edit an application.
 - An update whose download ended in the moment InboxPilot was being closed could still install itself and open InboxPilot again. It now waits for the next time.
 
 ## [0.11.1] - 2026-12-29

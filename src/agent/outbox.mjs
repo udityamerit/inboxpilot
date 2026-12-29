@@ -351,7 +351,7 @@ export class Outbox {
       from = draft.status;
       if (from !== (mode === 'rule' ? 'outbox' : 'review')) throw new AppError('SEND_STATE', 'This draft was sent or has an unresolved send attempt. It cannot be sent again.');
       const sending = sendingState(state);
-      if (this.stopped || sending.paused || (mode === 'rule' && sending.auto)) throw new AppError('SENDING_PAUSED', 'Sending is paused. Choose Resume sending first.');
+      if (this.stopped || sending.paused || (mode === 'rule' && sending.auto)) throw new AppError('SENDING_PAUSED', 'All sending is paused, so nothing was sent. Choose Sending is paused at the top of InboxPilot, then Resume sending, and try again.');
       if (!isPersonal(account)) throw new AppError('SEND_ACCOUNT', 'Applications are sent from your personal Gmail, never from a university or work account.');
       if (!canSend(account)) throw new AppError('SEND_SCOPE', 'Connect your personal Gmail again and allow drafts and sending.');
       const stop = blockers(draft, state);

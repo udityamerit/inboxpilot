@@ -552,7 +552,7 @@ export class Commands {
   async confirm(id, seal, by = 'on the screen') {
     const command = this.waiting(id), state = this.store.read(), sending = sendingState(state);
     if (!seal || seal !== command.seal) throw new AppError('COMMAND_LIST_CHANGED', 'The list changed. Read it again, then confirm it.');
-    if (command.what === 'send' && (sending.paused || sending.auto)) throw new AppError('SENDING_PAUSED', 'Sending is paused. Choose Resume sending first, then confirm the list.');
+    if (command.what === 'send' && (sending.paused || sending.auto)) throw new AppError('SENDING_PAUSED', sending.paused ? 'All sending is paused, so nothing was sent. Choose Sending is paused at the top of InboxPilot, then Resume sending, and confirm the list again.' : 'Automatic sending is paused, so nothing was sent. Choose Resume sending under Daily assistant, then confirm the list again.');
     await this.change(id, (item, data) => {
       item.status = 'working'; item.confirmed = { at: this.stamp(), by, seal };
       const step = item.steps.find(entry => entry.id === 'confirm'); step.state = 'done'; step.result = `You confirmed ${plural(item.list.length, listOf(item).item)}`;

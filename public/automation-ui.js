@@ -106,7 +106,7 @@ function renderSending() {
   $('sending-pause').textContent=sending.paused?'Sending is paused':'Pause all sending';$('sending-pause').classList.toggle('is-paused',!!sending.paused);
   $('applications-hint').textContent=(sending.automatic?`An application that passes all eleven checks goes out from your personal Gmail ${s.settings.undoMinutes?`after ${s.settings.undoMinutes} ${s.settings.undoMinutes===1?'minute':'minutes'}, and you can cancel it until then`:'straight away'}. The others wait here with the reason.`:'Every application waits here for you. Read it, then approve or discard it; nothing goes out by itself.')
     +(own?' One source has its own setting under Accounts & schedules.':'')+(sending.today?` Daily limit: ${sending.today} of ${s.settings.dailyCap} used.`:'')+elsewhereText();
-  const text=sending.paused?'All sending is paused. Nothing goes out, not even what you approve, until you resume.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`:'';
+  const text=sending.paused?'All sending is paused. Nothing goes out until you resume it. When you approve an application, InboxPilot asks whether to resume.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`:'';
   $('sending-note').hidden=!text;$('sending-note-text').textContent=text;
 }
 function fillAutomationForms() {
@@ -271,7 +271,7 @@ let applicationsGroup='all';
 function renderApplications() {
   const root=$('applications-list'),requests=automationState.requests||[],drafts=draftsInOrder(),sending=automationState.sending||{};
   const count=name=>name==='writing'?requests.length:drafts.filter(GROUPS[name][1]).length+(name==='all'?requests.length:0);
-  $('applications-status').textContent=sending.paused?'All sending is paused.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`
+  $('applications-status').textContent=sending.paused?'All sending is paused. When you approve an application, InboxPilot asks whether to resume it.':sending.auto?`Automatic sending is paused. ${sending.auto.reason}`
     :`${sending.automatic?'Automatic: applications that pass every check go out by themselves.':'Manual: nothing goes out until you approve it.'} Daily limit: ${sending.today||0} of ${automationState.settings.dailyCap} used.${elsewhereText()}`;
   $('applications-filter').replaceChildren(...Object.entries(GROUPS).map(([name,[label]])=>{const button=make('button',`${label} ${count(name)}`,'secondary');button.type='button';button.setAttribute('aria-pressed',String(name===applicationsGroup));button.onclick=()=>{applicationsGroup=name;root.querySelector('.draft-editor')?.remove();renderApplications();};return button;}));
   if(editing(root))return;
@@ -289,13 +289,45 @@ function requestCard(request) {
   if(actions.children.length)card.append(actions);
   return card;
 }
+// What resuming means for everything else, said before you choose it.
+function resumeText() {
+  const others=automationState.drafts.filter(draft=>draft.status==='outbox').length+(automationState.elsewhere?.going||0);
+  if(others)return `Sending then stays on, and ${others===1?'1 application that was about to go out goes':`${others} applications that were about to go out go`} out too. You can still cancel ${others===1?'it':'each one'} before that.`;
+  return automationState.sending?.automatic?'Sending then stays on, and applications that pass every check go out by themselves again.':'Sending then stays on. Your other applications still wait for your OK, as you have set it up.';
+}
+// Your yes to one application. While sending is paused, the same question offers to resume it, so that nothing is refused
+// after you approved it. `ready` gives the fingerprint of exactly what you saw. Nothing is returned when you chose Not yet.
+async function approveAndSend({id,to,resume,ready}) {
+  const goes=`goes to ${to} with ${resume||'no resume attached'}, straight away, and cannot be taken back.`;
+  let paused=!!automationState.sending?.paused;
+  while(true){
+    if(!await askUser(paused?{title:'Resume sending and send this application?',text:`All sending is paused. If you resume it now, this application ${goes} ${resumeText()}`,yes:'Resume and send',no:'Not yet'}:{title:'Send this application?',text:`It ${goes}`,yes:'Send now',no:'Not yet'}))return null;
+    const hash=await ready();
+    if(paused)await api('/api/sending/resume',{});
+    try{return await api('/api/drafts/send',{id,hash});}
+    catch(error){
+      // Sending was paused after this page last looked: ask again, with the pause in the question.
+      if(error.code==='SENDING_PAUSED'&&!paused){paused=true;continue;}
+      if(paused)await loadAutomation(false);
+      throw error;
+    }
+  }
+}
+// The same for a list you confirm in Ask. True when it can go out.
+async function resumeForList(count) {
+  const sending=automationState?.sending||{};
+  if(!sending.paused&&!sending.auto)return true;
+  const why=sending.paused?'All sending is paused.':`Automatic sending is paused. ${sending.auto.reason}`;
+  if(!await askUser({title:count===1?'Resume sending and send this application?':'Resume sending and send this list?',text:`${why} If you resume it now, ${count===1?'this application goes':'the applications on the list go'} out. ${resumeText()}`,yes:'Resume and send',no:'Not yet'}))return false;
+  await api('/api/sending/resume',{});await loadAutomation(false);return true;
+}
 // Approve & send on a card: the draft as it stands in Gmail now. One you changed there is shown first.
 async function sendFromCard(card,draft) {
   const seen=await api('/api/drafts/preview',{id:draft.id});
   if(seen.changedInGmail){notify('You changed this draft in Gmail. Read this version, then send it.');renderDraftEditor(card,seen.draft,seen.hash);return;}
   const resume=seen.draft.attachmentIds.map(id=>automationState.attachments.find(file=>file.id===id)?.name).filter(Boolean).join(', ');
-  if(!await askUser({title:'Send this application?',text:`It goes to ${seen.draft.to} with ${resume||'no resume attached'}, straight away, and cannot be taken back.`,yes:'Send now',no:'Not yet'}))return;
-  await afterSending(draft.id,await api('/api/drafts/send',{id:draft.id,hash:seen.hash}));
+  const result=await approveAndSend({id:draft.id,to:seen.draft.to,resume,ready:()=>seen.hash});
+  if(result)await afterSending(draft.id,result);
 }
 function draftCard(draft,page=false) {
   const card=make('article',undefined,`record ${draft.status}`),waiting=draft.status==='outbox',stopped=automationState.sending?.paused||automationState.sending?.auto,wait=waiting?minutesTo(draft.sendAt):0;card.dataset.id=draft.id;
@@ -350,7 +382,11 @@ function renderDraftEditor(card,draft,seen) {
   const payload=()=>({id:draft.id,to:to.value,subject:subject.value,body:body.value,attachmentIds:resume.value?[resume.value]:[]});
   editor.append(make('p','Sending uploads this message and selected resume to the recipient through the account shown above.','review-warning'));
   const unchanged=()=>to.value===draft.to&&subject.value===draft.subject&&body.value===draft.body&&resume.value===(draft.attachmentIds[0]||'')&&draft.attachmentIds.length<2;
-  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{const saved=await api('/api/drafts/update',payload());draft=saved.draft;seen=saved.hash;notify('Draft saved, here and in your Gmail.');}),action('Approve & send now',async()=>{if(!await askUser({title:'Send this application?',text:`It goes to ${to.value} straight away and cannot be taken back.`,yes:'Send now',no:'Not yet'}))return;const hash=unchanged()?seen:(await api('/api/drafts/update',payload())).hash;const result=await api('/api/drafts/send',{id:draft.id,hash});editor.remove();await afterSending(draft.id,result);},''));
+  const actions=make('div',undefined,'actions');actions.append(action('Save draft',async()=>{const saved=await api('/api/drafts/update',payload());draft=saved.draft;seen=saved.hash;notify('Draft saved, here and in your Gmail.');}),action('Approve & send now',async()=>{
+    const ready=async()=>{if(!unchanged()){const saved=await api('/api/drafts/update',payload());draft=saved.draft;seen=saved.hash;}return seen;};
+    const result=await approveAndSend({id:draft.id,to:to.value,resume:resume.value&&resume.selectedOptions[0]?.textContent,ready});
+    if(!result)return;editor.remove();await afterSending(draft.id,result);
+  },''));
   const close=make('button','Close','secondary');close.type='button';close.onclick=()=>{editor.remove();renderDrafts();};actions.append(close);
   editor.append(actions);card.append(editor);
 }

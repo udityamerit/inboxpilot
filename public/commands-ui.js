@@ -92,7 +92,7 @@
       row.append(button('Yes, change it', () => act('/api/commands/confirm', { id: command.id, seal: command.seal }, true), ''), button('Leave it as it is', () => act('/api/commands/decline', { id: command.id })));
     } else if (command.status === 'confirm') {
       // The seal says which list you saw. When anything on it changed, the service shows it again instead of sending.
-      row.append(button(calendar ? count === 1 ? 'Add it' : `Add all ${count}` : count === 1 ? 'Send it' : `Send all ${count}`, () => act('/api/commands/confirm', { id: command.id, seal: command.seal }, true), ''));
+      row.append(button(calendar ? count === 1 ? 'Add it' : `Add all ${count}` : count === 1 ? 'Send it' : `Send all ${count}`, async () => { if (calendar || await resumeForList(count)) await act('/api/commands/confirm', { id: command.id, seal: command.seal }, true); }, ''));
       row.append(button(calendar ? 'Don’t add' : 'Don’t send', () => act('/api/commands/decline', { id: command.id })));
     } else if (GOING.includes(command.status)) row.append(button('Stop', () => act('/api/commands/stop', { id: command.id })));
     else {
