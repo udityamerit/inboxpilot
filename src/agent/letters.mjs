@@ -15,7 +15,7 @@ import { AppError } from '../errors.mjs';
 import { note } from '../activity.mjs';
 import { LETTER_VERSION, STRICT, letterFacts, writeApplication } from '../application-writer.mjs';
 import { isCloudModel } from '../cloud.mjs';
-import { properSubject, readAI, titleIn } from '../letter-facts.mjs';
+import { greetedCompany, properSubject, readAI, titleIn } from '../letter-facts.mjs';
 import { companyName, roleName } from '../pipeline/names.mjs';
 import { PRIORITY } from '../pipeline/model-queue.mjs';
 import { OPEN as OPEN_COMMANDS, commandsOf } from './commands.mjs';
@@ -66,6 +66,11 @@ function forAnotherPosition(draft, alert) {
   const same = (one, two) => one.every(word => two.some(other => other === word || other === `${word}s` || word === `${other}s`));
   return before.length > 0 && now.length > 0 && !same(before, now) && !same(now, before);
 }
+// Version 0.11.7 cut a post down to one position, and with it could cut out the name of the company. A letter that greeted it was
+// then written again to another company in the same text. The one before comes back.
+const SINCE_0_11_7 = Date.parse('2026-12-29T18:57:00Z'), sameName = (one, two) => one.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === two.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const otherGreeting = (before, now) => { const [one, two] = [before, now].map(greetedCompany); return !!one && !!two && !sameName(one, two); };
+const forAnotherCompany = ({ letterVersion, earlier, body }) => letterVersion === 5 && !!earlier && !earlier.newer && +new Date(earlier.at) >= SINCE_0_11_7 && otherGreeting(earlier.body, body);
 const forAnother = text => /^The letter is (?:written to|for the position) /.test(text);
 // How far a letter is from right: a wrong company or position weighs more than anything else.
 const faults = notes => notes.length + (notes.some(forAnother) ? 100 : 0);
@@ -84,7 +89,7 @@ export function letterWork(draft, now, alert = null) {
   if (draft.unwritten) return draft.unwritten.next && +new Date(draft.unwritten.next) <= now ? 'write' : '';
   if (!draft.tailored || draft.yours || draft.editedInGmail || (draft.letterVersion || 1) >= LETTER_VERSION) return '';
   if (draft.again && +new Date(draft.again.next) > now) return '';
-  return forAnotherJob(draft, alert) || forAnotherPosition(draft, alert) ? 'back' : 'check';
+  return forAnotherJob(draft, alert) || forAnotherPosition(draft, alert) || forAnotherCompany(draft) ? 'back' : 'check';
 }
 
 export class Letters {
@@ -131,7 +136,7 @@ export class Letters {
         if (result === 'written') done.written++; else if (result === 'again') done.again++; else if (result === 'tidied') done.tidied++; else if (result === 'back') done.back++; else if (result === 'later') break;
       }
       const count = n => `${n} waiting application${n === 1 ? '' : 's'}`;
-      if (done.back) await this.engine.audit('draft', `${count(done.back)} got the earlier letter back. An earlier version had written the letter again for another job in the same email.`);
+      if (done.back) await this.engine.audit('draft', `${count(done.back)} got the earlier letter back. An earlier version had written the letter again for another job or company in the same email.`);
       if (done.tidied) await this.engine.audit('draft', `Small mistakes were put right in the letter of ${count(done.tidied)}. The letter as it was is kept with it.`);
       if (done.again) await this.engine.audit('draft', `The letter of ${count(done.again)} was written again, because it did not pass the checks InboxPilot now makes. The earlier letter is kept with it.`);
     })().catch(error => { this.engine.health?.problem('letters', 'write waiting letters', error); }).finally(() => { this.working = null; });
@@ -239,8 +244,8 @@ export class Letters {
       const address = alert && jobAddress(before, alert);
       if (!alert || address === null || (!address && alert.openings?.length)) { await seen(); return 'kept'; }
       const whole = await this.source(before, true, { must: true });
-      // 0.11.6 held it to all the rest already. What is new is only for posts with several positions.
-      if (before.letterVersion === 4 && !whole.input.position) { await seen(); return 'kept'; }
+      // 0.11.6 and 0.11.7 held it to all the rest already. What is new is only for posts with several positions.
+      if ([4, 5].includes(before.letterVersion) && !whole.input.position) { await seen(); return 'kept'; }
       const facts = letterFacts(whole.input), { alert: job, profile } = whole.input, own = !this.asked(before, whole.found);
       const proper = letter => own ? properSubject(letter, { role: job.role, company: job.company, name: profile.name }) : letter.subject;
       const judge = letter => [...new Set([...wrongCompany(letter, alert, address), ...facts.check(letter, STRICT), ...(proper(letter) === letter.subject ? [] : ['The subject does not write the job as a title.'])])], notes = judge(before);
@@ -254,7 +259,9 @@ export class Letters {
       const source = await this.source(before, false);
       const letter = await writeApplication({ provider: engine.modelFor(PRIORITY.letter), model: whole.state.settings.model, ...source.input, signal, ...(before.again ? { timeoutMs: PATIENT } : {}) });
       const left = judge({ subject: this.subject(before, source.found, letter), body: letter.body });
-      if (faults(left) >= faults(least) || left.some(forAnother)) { if (small) return await small(); await seen(notes); return 'kept'; }
+      // One that greets the right company is never replaced by one that greets another.
+      const moved = !notes.some(forAnother) && otherGreeting(before.body, letter.body);
+      if (moved || faults(left) >= faults(least) || left.some(forAnother)) { if (small) return await small(); await seen(notes); return 'kept'; }
       const stored = await this.replace(id, before, { ...letter, notes: left }, source, { keep: true });
       return stored === 'stored' ? 'again' : stored;
     } catch (error) {

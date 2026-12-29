@@ -2,6 +2,14 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.8] - 2026-12-30
+
+### Fixed
+
+- **A letter stays with the right company where one text holds posts of two companies.** 0.11.7 could cut out the line that names the company when it read one position by itself, and then write the letter again to the other company. Such a letter goes back to the one before by itself, here and in Gmail. A letter that greets the right company is no longer replaced by one that greets another.
+- A post is only cut down to one position when each position has a part of its own and no company name is lost. Otherwise the letter is written from the whole post, with the skills of its own position.
+- "Strong knowledge of Python or Java" is read as Python and Java, and a skill that only another position asks for is no longer something the letter offers to learn.
+
 ## [0.11.7] - 2026-12-30
 
 ### Changed

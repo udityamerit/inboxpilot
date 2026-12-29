@@ -3,7 +3,7 @@
 // position. The model lists the positions, and code keeps only what the post itself says. Where this finds nothing, a letter
 // is written from the whole post.
 import { aboutTheJob, readAI, requirements, shows, vocabulary } from '../letter-facts.mjs';
-import { roleName } from './names.mjs';
+import { companyFromAddress, roleName } from './names.mjs';
 
 // ---------- Titles ----------
 const NOISE = new Set(['a', 'an', 'the', 'of', 'for', 'and', 'or', 'role', 'position', 'post', 'job', 'opening', 'profile']), LEVEL = new Set(['intern', 'trainee', 'fresher', 'junior', 'senior', 'associate', 'apprentice']);
@@ -63,12 +63,15 @@ export async function readPositions(provider, model, text, { signal } = {}) {
 }
 
 // ---------- One position's part of the post ----------
+// An email address or a web page is no place where a post names its company.
+const joined = text => ` ${tokens(String(text || '').replace(/\S+@\S+|https?:\/\/\S+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b\S*/gi, ' ')).join(' ')} `, stands = (text, name) => tokens(name).length > 0 && joined(text).includes(joined(name));
 // How to apply, or something about the company: it ends the last position's part and holds for all of them.
 const FOR_ALL = /@|^(?:how to apply|to apply|apply|interested|send|share|mail|submit|note|about|perks|benefits|why join|what we offer|selection process|hiring process|important|last date|deadline|contact|regards|thanks)\b/i;
-// The post without the parts that belong to other positions: the lines from another position's heading to the next heading.
-// Titles that only stand in a list one below the other head nothing; "AI Intern: Python, SQL" is a part of its own. Unless two positions have a part of their own, the post
-// stays whole.
-export function focusOn(text, positions, own) {
+// The post without the parts that belong to other positions: the lines from another position's heading to the next heading. A
+// text can hold posts of several companies, so it stays whole unless every position has a part of its own and none of the
+// names in `keep` would go with them. Titles that only stand in a list one below the other head nothing; "AI Intern: Python,
+// SQL" is a part of its own.
+export function focusOn(text, positions, own, keep = []) {
   const lines = String(text || '').split('\n'), filled = lines.map((line, at) => line.trim() ? at : -1).filter(at => at >= 0);
   const heads = new Map();
   for (const at of filled) {
@@ -89,28 +92,43 @@ export function focusOn(text, positions, own) {
     while (end > from + 1 && !lines[end - 1].trim()) end--;
     for (let at = from; at < end; at++) owner[at] = heads.get(from).of;
   });
-  const size = item => tokens(lines.filter((_, at) => owner[at] === item).join('\n')).length - tokens(item.title).length, parted = positions.filter(item => size(item) >= 3);
-  if (parted.length < 2 || !parted.includes(own)) return { text: String(text || ''), narrowed: false };
-  return { text: lines.filter((_, at) => !owner[at] || owner[at] === own).join('\n').replace(/\n{3,}/g, '\n\n').trim(), narrowed: true };
+  const size = item => tokens(lines.filter((_, at) => owner[at] === item).join('\n')).length - tokens(item.title).length, whole = { text: String(text || ''), narrowed: false };
+  if (!positions.every(item => size(item) >= 3)) return whole;
+  const left = lines.filter((_, at) => !owner[at] || owner[at] === own).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return keep.some(name => stands(text, name) && !stands(left, name)) ? whole : { text: left, narrowed: true };
 }
 // The position that suits a person best: the one whose skills they show most of, or that names a field they look for.
 function suits(position, candidate, interests) {
   const { met, notMet } = requirements(position.skills, candidate), wanted = wordsOf(interests), named = wordsOf(position.title).filter(word => !LEVEL.has(word) && wanted.includes(word)).length;
   return (met.length ? met.length / (met.length + notMet.length) : 0) + Math.min(0.3, named * 0.15) + Math.min(met.length, 5) / 100;
 }
+// "Strong knowledge of Python or Java" asks for Python and Java.
+const LEAD = /^(?:(?:a |an |some |any )?(?:very )?(?:strong|good|basic|sound|solid|working|practical|prior|hands-on|deep|excellent|proven)(?:,? (?:and )?))*(?:programming skills|knowledge|understanding|familiarity|experience|proficiency|exposure|expertise|interest|skills?)\s+(?:of|in|with|on|to|working (?:on|with))\s+/i;
+const plainSkills = skills => [...new Set(skills.flatMap(skill => skill.replace(LEAD, '').split(/\s+or\s+|\s+&\s+|[,;]\s*/i)).map(skill => skill.replace(LEAD, '').trim()).filter(Boolean))];
+// The company a position is at. The text before an address can begin with the post of another company, whose own way to apply
+// is a form. The name at the address then counts, where it stands after that company's positions and before this one.
+function companyOf(post, company, address, own, others) {
+  const at = companyFromAddress(post, address), text = joined(post), last = name => text.lastIndexOf(joined(name)), first = (name, from) => text.indexOf(joined(name), from);
+  if (!at || !company || joined(at) === joined(company) || last(company) < 0) return company;
+  const named = first(at, last(company)); if (named < 0 || last(at) < 0 || first(at, 0) < last(company)) return company;
+  return first(own.title, named) > named && others.some(item => { const title = first(item.title, last(company)); return title > 0 && title < named; }) ? at : company;
+}
 // What a letter is written from when its post offers several positions: { title, skills, text, others, elsewhere }, where
 // `elsewhere` is what the post asks only of the others. null when the post offers one, or none of them is surely this one.
-export function ownPosition(post, { positions = [], title = '', skills = [], candidate = '', interests = '', choose = false } = {}) {
+// `post` is the whole text again, which names are checked against, and `company` the one this position is at.
+export function ownPosition(post, { positions: read = [], title = '', skills = [], candidate = '', interests = '', choose = false, company = '', address = '' } = {}) {
+  // "Intern" alone names no position.
+  const positions = read.filter(item => wordsOf(item.title).some(word => !LEVEL.has(word))).map(item => ({ ...item, skills: plainSkills(item.skills) }));
   if (positions.length < 2) return null;
   const own = title ? matchPosition(positions, title) : choose ? positions.map((item, at) => ({ item, at, worth: suits(item, candidate, interests) })).sort((a, b) => b.worth - a.worth || a.at - b.at)[0].item : null;
   if (!own) return null;
-  const { text, narrowed } = focusOn(post, positions, own), others = positions.filter(item => item !== own), key = skill => tokens(skill).map(single).join(' '), mine = new Set(own.skills.map(key));
-  const stands = skill => ` ${tokens(text).map(single).join(' ')} `.includes(` ${key(skill)} `);
+  const others = positions.filter(item => item !== own), employer = companyOf(post, company, address, own, others), { text, narrowed } = focusOn(post, positions, own, [employer, companyFromAddress(post, address)]), key = skill => tokens(skill).map(single).join(' '), mine = new Set(own.skills.map(key));
+  const inText = skill => ` ${tokens(text).map(single).join(' ')} `.includes(` ${key(skill)} `);
   // "RESTful APIs" is no other skill than "REST API".
   const known = vocabulary(own.skills.join('\n'));
-  const elsewhere = [...new Map(others.flatMap(item => item.skills).map(skill => [key(skill), skill])).entries()].filter(([name, skill]) => !mine.has(name) && !shows(known, skill) && !(narrowed && stands(skill))).map(([, skill]) => skill), foreign = new Set(elsewhere.map(key));
-  const asked = own.skills.filter(skill => !narrowed || stands(skill)), rest = skills.filter(skill => !foreign.has(key(skill)) && (!narrowed || stands(skill)));
-  return { title: own.title, skills: asked.length ? asked : rest, text, others: others.map(item => item.title), elsewhere };
+  const elsewhere = [...new Map(others.flatMap(item => item.skills).map(skill => [key(skill), skill])).entries()].filter(([name, skill]) => !mine.has(name) && !shows(known, skill) && !(narrowed && inText(skill))).map(([, skill]) => skill), foreign = new Set(elsewhere.map(key));
+  const asked = own.skills.filter(skill => !narrowed || inText(skill)), rest = skills.filter(skill => !foreign.has(key(skill)) && (!narrowed || inText(skill)));
+  return { title: own.title, skills: asked.length ? asked : rest, text, post: String(post || ''), company: employer, others: others.map(item => item.title), elsewhere };
 }
 // ---------- Is a letter about its own position? ----------
 const sentencesOf = text => String(text).replace(/\n+/g, ' ').split(/(?<=[.?!])\s+/), paragraphsOf = body => String(body || '').split('\n\n').map(part => part.trim()).filter(part => part && !/^dear\b[^\n]*$/i.test(part));
@@ -126,6 +144,8 @@ export function namesAnother(letter, own, others) {
   const has = (line, title) => line.includes(` ${tokens(title).join(' ')} `);
   return jobLines(letter).map(line => others.find(title => has(line, title) && !has(line, own))).find(Boolean) || '';
 }
+// Is a skill asked only of the other positions? A technology is also found in the text of a post that stays whole.
+export const onlyElsewhere = ({ skills, elsewhere }) => { const own = vocabulary(skills.join('\n')), other = vocabulary(elsewhere.join('\n')); return skill => shows(other, skill) && !shows(own, skill); };
 // Does a sentence say that the job is about, or would teach, what only another position asks for? Returns those skills.
 export const askedElsewhere = (sentence, { elsewhere = [] }) => /\blearn(?:ing|t)?\b/i.test(sentence) || aboutTheJob(sentence) ? elsewhere.filter(skill => shows(vocabulary(sentence), skill)) : [];
 // What is wrong with a letter for one of several positions. Your own work may name any skill; the letter must not lean on those

@@ -24,7 +24,7 @@ import { RULES_FROM, SETUP } from './mail/switch.mjs';
 import { isCloudModel, parseCloudModel } from './cloud.mjs';
 import { LETTER_VERSION, jobKind, learnStyle, letterFacts, writeApplication } from './application-writer.mjs';
 import { roleForOne, titleIn } from './letter-facts.mjs';
-import { ownPosition, readPositions, severalLikely, titleNamed } from './pipeline/positions.mjs';
+import { matchPosition, ownPosition, readPositions, severalLikely, titleNamed } from './pipeline/positions.mjs';
 import { ProfileService } from './profile/service.mjs';
 import { hubOf, validateHubForm } from './profile/hub.mjs';
 import { explainFit } from './profile/explain.mjs';
@@ -1164,14 +1164,16 @@ export class Automation {
       if(positions)await this.store.update(data=>{const alert=data.alerts.find(item=>item.id===view.id),holder=alert?.openings?.length?own(alert.openings):alert;if(holder)holder.positions=positions;});
     }
     if(!positions)return null;
-    const {profile}=state,title=view.role||(letter?roleName(titleIn(letter.subject,profile.name))||titleNamed(letter,positions):'');
-    return ownPosition(job.text,{positions,title,skills:view.skills||[],candidate:[resume?.text,profile.skills,profile.projects].join('\n'),interests:profile.interests,choose:!title});
+    const {profile}=state,said=letter?roleName(titleIn(letter.subject,profile.name))||titleNamed(letter,positions):'';
+    // A role such as "Python Developer | AI Engineer" names two of them; the letter says which one it is for.
+    const title=[view.role,said].find(name=>name&&matchPosition(positions,name))||view.role||said;
+    return ownPosition(job.text,{positions,title,skills:view.skills||[],candidate:[resume?.text,profile.skills,profile.projects].join('\n'),interests:profile.interests,choose:!title,company:view.company,address:recruiterEmail});
   }
   // Everything a letter is written from, and checked against. `letter` is the one an application has already: where a post names
   // no single role, the application stays with the position its subject names.
   async letterInput({alert:view,job:post,resume,state,all=false,...how}) {
     const {profile,settings}=state,position=await this.positionOf(view,post,resume,state,how);
-    const role=view.role||position?.title||(how.letter?roleName(titleIn(how.letter.subject,profile.name)):''),alert={...view,role,...(position?{skills:position.skills}:{})},job=position?{...post,text:position.text,...(post.originalSubject&&!view.role?{subject:[position.title,view.company].filter(Boolean).join(' at ')}:{})}:post;
+    const role=(position&&!matchPosition([position,...position.others.map(title=>({title}))],view.role)?position.title:view.role)||(how.letter?roleName(titleIn(how.letter.subject,profile.name)):''),alert={...view,role,...(position?{skills:position.skills,company:position.company}:{})},job=position?{...post,text:position.text,...(post.originalSubject&&!view.role?{subject:[position.title,view.company].filter(Boolean).join(' at ')}:{})}:post;
     // The passages of your own work closest to this job, from the knowledge base, cleaned of pay, dates and personal details.
     const evidence=all?this.profiles.ownWork(state):await this.profiles.evidence(`${alert.role||''} ${alert.company||''}\n${job.text}`,state).catch(()=>[]);
     return {profile,resumeText:resume?.text||'',job,alert,style:state.style,signature:settings.signature,evidence,position,neverClaim:hubOf(profile).neverClaim,today:new Date(this.now()).toISOString()};

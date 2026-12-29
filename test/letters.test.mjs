@@ -289,6 +289,43 @@ test('in a list of openings the positions are read inside one post, and kept wit
   assert.match(promptOf(run.asked[0]).jobEmail, /^Trainee AI \/ ML at Contoso\n/); await run.engine.draftForAlert('a1', 'jobs@fabrikam.example'); assert.equal(run.reads.length, 1, 'a post that names one role is not asked about');
 });
 
+// The text before one address can hold the post of another company, whose own way to apply is a form.
+const MIXED = `Fabrikam Robotics Lab is looking for interns.
+
+Robotics Intern
+Skills: motion planning, robot kinematics, reinforcement learning
+Apply through the form on our page.
+
+Contoso is hiring for two positions.
+
+Agentic AI Intern
+Skills: Python, LLMs, Automation
+
+AI Engineer
+Skills: Python or Java, Machine Learning, Debugging
+
+Send your resume to hr@contoso.example.`;
+const THREE = [{ title: 'Robotics Intern', skills: ['motion planning', 'robot kinematics', 'reinforcement learning'] }, { title: 'Agentic AI Intern', skills: ['Python', 'LLMs', 'Automation'] }, { title: 'AI Engineer', skills: ['Python or Java', 'Machine Learning', 'Debugging'] }];
+const AGENTIC = AI.replace('Trainee AI / ML', 'Agentic AI Intern').replace('Python and machine learning', 'Python and careful data handling'), misread = run => run.store.update(state => { Object.assign(state.alerts[0], { company: 'Fabrikam Robotics Lab', role: 'Agentic AI Intern', skills: ['Python', 'LLMs'] }); });
+const toFabrikam = body => body.replaceAll('Contoso', 'Fabrikam Robotics Lab');
+
+test('where one text holds posts of two companies, the name of the right one is never cut out, and a new letter goes to it', async () => {
+  const run = desk({ text: MIXED, positions: () => THREE, write: (_count, request) => AGENTIC.replaceAll('Contoso', promptOf(request).extractedFromJobEmail.company) }); await misread(run);
+  const draft = await run.engine.draftForAlert('a1'), prompt = promptOf(run.asked[0]);
+  assert.match(prompt.jobEmail, /Contoso is hiring/); assert.equal(prompt.extractedFromJobEmail.company, 'Contoso'); assert.deepEqual([prompt.requirementsNotMet.includes('Java'), prompt.requirementsNotMet.includes('LLMs')], [false, true]);
+  assert.match(draft.body, /^Dear Contoso Hiring Team,/); assert.deepEqual(draft.letterNotes, []);
+});
+
+test('a letter 0.11.7 moved to another company comes back, here and in Gmail; one that greets the right company is never moved', async () => {
+  const right = `${AGENTIC}\n\n${SIGN}`, wrong = toFabrikam(right), subject = `Application for Agentic AI Intern - ${NAME}`, moved = { tailored: true, letterVersion: 5, company: 'Fabrikam Robotics Lab', role: 'Agentic AI Intern', subject, body: wrong, earlier: { subject, body: right, notes: [], writer: 'local', signedWith: '', at: '2026-12-29T19:01:13.291Z' } };
+  const run = desk({ text: MIXED, positions: () => THREE, write: () => toFabrikam(AGENTIC), drafts: [{ id: 'moved', ...moved }, { id: 'mine', ...moved, yours: true }, { id: 'before', ...moved, earlier: { ...moved.earlier, at: '2026-12-29T17:00:00Z' } }] }); await misread(run);
+  for (const id of ['moved', 'mine', 'before']) await run.engine.outbox.place(id); await run.beat();
+  assert.equal(run.draft('moved').body, right); assert.match((await run.inGmail('moved')).body, /^Dear Contoso Hiring Team,/); assert.equal(run.draft('moved').letterVersion, LETTER_VERSION); assert.equal(run.asked.length, 0); assert.equal(run.draft('mine').body, wrong); assert.equal(run.draft('before').body, wrong, 'what an earlier version put right stays');
+  // Also when the letter has another point, and InboxPilot cannot tell that the post is Contoso's.
+  const weak = right.replace('My resume is attached.', 'I recently graduated. My resume is attached.'), other = desk({ text: MIXED.replace('Contoso is hiring for two positions.\n\n', '').replace('LLMs, Automation', 'LLMs, Automation\nYou join Contoso.'), positions: () => THREE, write: () => toFabrikam(AGENTIC), drafts: [{ id: 'd', ...moved, letterVersion: 4, body: weak, earlier: undefined }] }); await misread(other);
+  await other.engine.outbox.place('d'); await other.beat(); assert.equal(other.asked.length, 1); assert.match(other.draft().body, /^Dear Contoso Hiring Team,/); assert.equal(other.box.sent.length, 0);
+});
+
 test('positions: only what the post says is kept, titles are told apart, and a post that cannot be parted stays whole', () => {
   assert.deepEqual(groundPositions([{ title: 'Trainee AI / ML', skills: ['Python', 'Kubernetes'] }, { title: 'Chef', skills: ['Python'] }, { title: 'trainee ai/ml', skills: [] }], TRAINEES), [{ title: 'Trainee AI / ML', skills: ['Python'] }]); assert.equal(groundPositions('none', TRAINEES), null);
   assert.equal(matchPosition(POSITIONS, 'AI/ML Trainee').title, 'Trainee AI / ML'); assert.equal(matchPosition([{ title: 'Python Developer' }, { title: 'AI Engineer' }], 'Python Developer | AI Engineer'), null); assert.equal(matchPosition(POSITIONS, 'Accountant'), null);
@@ -298,6 +335,9 @@ test('positions: only what the post says is kept, titles are told apart, and a p
   assert.equal(ownPosition(TRAINEES, { positions: POSITIONS.slice(0, 1), choose: true }), null); assert.equal(ownPosition(TRAINEES, { positions: POSITIONS }), null, 'never guessed unless asked to choose');
   const short = 'Roles: AI Intern, Web Intern\n\nAI Intern: Python, pandas, statistics.\nWeb Intern: HTML5, React.js.\n\nMail hr@contoso.example', two = [{ title: 'AI Intern', skills: ['Python', 'pandas'] }, { title: 'Web Intern', skills: ['HTML5', 'React.js'] }];
   assert.equal(ownPosition(short, { positions: two, title: 'AI Interns' }).text, 'Roles: AI Intern, Web Intern\n\nAI Intern: Python, pandas, statistics.\n\nMail hr@contoso.example');
+  const mixed = { positions: [{ title: 'Intern', skills: ['welding'] }, ...THREE], title: 'Agentic AI Intern', company: 'Fabrikam Robotics Lab', address: 'hr@contoso.example' }, agentic = ownPosition(MIXED, mixed);
+  assert.deepEqual([agentic.company, agentic.others], ['Contoso', ['Robotics Intern', 'AI Engineer']], '"Intern" alone names no position'); assert.deepEqual(agentic.elsewhere.slice(3), ['Java', 'Machine Learning', 'Debugging']); assert.equal(ownPosition(MIXED, { ...mixed, title: 'Robotics Intern' }).company, 'Fabrikam Robotics Lab');
+  assert.deepEqual(ownPosition(TRAINEES, { positions: [{ title: 'Trainee AI / ML', skills: ['Strong knowledge of Python', 'Good hands-on experience with LLMs & RAG'] }, POSITIONS[1]], title: 'Trainee AI / ML' }).skills, ['Python', 'LLMs']);
   const position = ownPosition(TRAINEES, { positions: POSITIONS, title: 'Trainee AI / ML' }), say = body => positionNotes({ subject: '', body }, position).join(' ');
   assert.equal(say(AI), ''); assert.match(say(LEANS), /what another position in this post asks for: Node\.js, Express\.js/); assert.match(say(AI.replace('Trainee AI / ML', 'Trainee - Full Stack')), /is for the position Trainee - Full Stack/);
   assert.equal(say(AI.replace('Tracker is a Flask app', 'Tracker is a React.js app')), '', 'your own work may name any skill');

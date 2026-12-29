@@ -2,10 +2,10 @@ import { AppError } from './errors.mjs';
 import { cleanResumeText } from './profile-extract.mjs';
 import { shortLinks, signOff, signatureProblem, splitSignature } from './signature.mjs';
 import { GRADUATED, HAS_LINK, LACKS, SLOGAN_NAME, aboutTheJob, addLinks, borrowedClaims, copiedRun, entriesOf, kindsIn, knownAlready, misplaced, polish, properSubject, readAI, repeatedRun, requirements, roleForOne, shows, smallMistakes, standsWithout, strangeNames, studying, vocabulary, workFor, wrongGreeting } from './letter-facts.mjs';
-import { askedElsewhere, positionNotes } from './pipeline/positions.mjs';
+import { askedElsewhere, onlyElsewhere, positionNotes } from './pipeline/positions.mjs';
 
 // Raised when letters are held to more than before: waiting letters are then read once more (agent/letters.mjs).
-export const LETTER_VERSION = 5;
+export const LETTER_VERSION = 6;
 
 // Gmail's plain-text part hard-wraps lines; rebuild paragraphs and inline "<url>" links.
 export function unwrap(text) {
@@ -195,14 +195,14 @@ export function checkLetter(letter, { sources, examples, jobText, candidate = nu
   if (LACKS.test(main)) notes.push('The letter says what you have not done. Name it as something you would be learning, or leave it out.');
   if (SLOGAN_NAME.test(main)) notes.push('The letter takes a slogan such as “We’re Hiring” for the name of the company.');
   if (strict) {
-    const { met, notMet } = requirements(namedSkills(jobText, jobSkills), candidate || ''), named = [...met, ...notMet], said = vocabulary(main, { tools: true }), used = named.filter(skill => shows(said, skill));
+    const { met, notMet } = requirements(ownSkills(jobText, jobSkills, position), candidate || ''), named = [...met, ...notMet], said = vocabulary(main, { tools: true }), used = named.filter(skill => shows(said, skill));
     if (named.length > 2 && used.length < 2) notes.push(`The letter says too little about this job. Name what the role asks for, such as ${named.slice(0, 4).join(', ')}.`);
     const elsewhere = misplaced(main, entries, met), names = [...new Set(elsewhere.map(item => item.name))];
     if (names.length) notes.push(`Your resume does not say this of ${names.slice(0, 2).join(' and ')}: ${[...new Set(elsewhere.flatMap(item => item.skills))].slice(0, 5).join(', ')}. Name a skill only with the work that shows it.`);
     const strange = strangeNames(main, sources), copied = copiedRun(main, resume);
     if (strange.length) notes.push(`Check the spelling of these names; your resume and the job email do not have them: ${strange.slice(0, 4).join(', ')}.`);
     if (copied) notes.push(`The letter copies your resume word for word: “${copied}”. Say it in your own words, with fewer details.`);
-    const stranger = wrongGreeting(main, company, jobText);
+    const stranger = wrongGreeting(main, company, position?.post || jobText);
     if (stranger) notes.push(`The letter is written to ${stranger}, but this job is at ${company}.`);
     if (position) notes.push(...positionNotes({ subject: letter.subject, body: main }, position));
     notes.push(...smallMistakes(main, { jobText }));
@@ -224,6 +224,9 @@ const asksForLinks = jobText => /\b(?:projects?|github|portfolio|work|code)\s+(?
 // A post whose skills were hardly read is known by the kinds of tools and work it names.
 const namedSkills = (jobText, skills) => [...(Array.isArray(skills) && skills.length > 2 ? [] : kindsIn(jobText)), ...JOB_TERMS.filter(term => termPattern(term, '').test(jobText)), ...(Array.isArray(skills) ? skills : []).map(skill => readAI(String(skill || '').trim())).filter(skill => skill.length > 1 && skill.split(/\s+/).length <= 4 && !SOFT_SKILL.test(skill))];
 
+// Those of one position, where the post offers several.
+const ownSkills = (jobText, skills, position) => { const named = namedSkills(jobText, skills); return position ? named.filter(skill => !onlyElsewhere(position)(skill)) : named; };
+
 // What a letter may draw on and what it is checked against: your resume, profile, closest work and signature, and the job.
 // `position` is the job's own position where its post offers several (pipeline/positions.mjs).
 export function letterFacts({ profile, resumeText = '', job, alert, style = {}, signature = '', evidence = [], neverClaim = [], position = null, today = new Date().toISOString() }) {
@@ -237,9 +240,9 @@ export function letterFacts({ profile, resumeText = '', job, alert, style = {}, 
   // Each job and project of the resume, with what the profile adds about it.
   const more = [String(profile.projects || ''), ...evidence].flatMap(text => String(text).split('\n')), entries = entriesOf(resumeBody).map(entry => ({ ...entry, text: [entry.text, ...more.filter(line => entry.named.test(line))].join('\n') }));
   const candidate = [resume, ...resumeLinks, profile.name, profile.email, profile.skills, profile.projects, profile.interests, ...evidence, full, sign].join('\n'), ends = { signature: own, name: profile.name };
-  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, company: String(alert.company || ''), position, ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
+  const check = (letter, rest = {}) => { const notes = checkLetter(letter, { sources: `${candidate}\n${jobText}\n${readAI(position?.post || '')}`, examples, jobText, candidate, jobSkills: alert.skills, neverClaim, today, entries, resume, company: String(alert.company || ''), position, ...rest }), problem = signatureProblem(letter.body, ends); return problem ? [...notes, problem] : notes; };
   // Sentences that claim what the job asks for and your own material does not show are left out, when the letter stands without them.
-  const known = vocabulary(candidate, { tools: true }), asked = vocabulary(jobText), asks = requirements(namedSkills(jobText, alert.skills), candidate);
+  const known = vocabulary(candidate, { tools: true }), asked = vocabulary(jobText), asks = requirements(ownSkills(jobText, alert.skills, position), candidate);
   const claimsTooMuch = sentence => LACKS.test(sentence) || (/\bbe learning\b/i.test(sentence) && knownAlready(sentence, candidate, alert.company).length > 0) || (!/\blearn(?:ing|t)?\b/i.test(sentence) && !aboutTheJob(sentence) && (borrowedClaims(sentence, known, asked, { done: true }).length > 0 || asks.notMet.some(skill => shows(vocabulary(sentence), skill))));
   // The greeting and the first sentence, which names the role, always stay.
   const elsewhere = body => new Set(misplaced(body, entries, asks.met).map(item => item.sentence.trim()));
