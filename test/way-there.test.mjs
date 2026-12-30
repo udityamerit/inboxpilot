@@ -121,3 +121,20 @@ test('the line for the desktop app says what a notification is about, and nothin
   assert.deepEqual(parts({ draftId: 'd1', cancel: true, place: 'update' }), ['d1', 'cancel']);
   assert.deepEqual(parts({ place: 'a:b\n' }), []);
 });
+
+test('when GitHub allows no more requests, your click still counts: the projects are read by themselves later', async () => {
+  const again = Date.now() + 20 * 60000, limit = { error: { code: 'GITHUB_LIMIT', message: 'x', again } }, found = { source: { name: 'x' }, notes: [], sections: [], changes: [{ id: '1', kind: 'add', label: 'Projects', field: 'skills', proposed: 'x' }] };
+  let answer = limit; const timers = [], tab = await browser();
+  tab.page.setTimeout = (run, ms) => { timers.push({ run, ms }); return timers.length; };
+  const asked = []; tab.page.fetch = async path => { asked.push(path); return { ok: !answer.error, status: answer.error ? 429 : 200, json: async () => answer }; };
+  for (const file of ['app.js', 'automation-ui.js', 'profile-ui.js']) await tab.run(file);
+  tab.page.loadAutomation = async () => {}; tab.element('profile-view').hidden = true; tab.element('hub-github').value = 'asha-synthetic';
+  const reads = () => asked.filter(path => path === '/api/profile/import/github').length, wait = () => timers.filter(timer => timer.ms > 60000).at(-1), text = () => tab.element('notification-text').textContent;
+  tab.element('hub-github-read').onclick.call(tab.element('hub-github-read')); await pause();
+  assert.equal(reads(), 1); assert.match(text(), /InboxPilot reads your projects by itself then/); assert.ok(Math.abs(wait().ms - 20 * 60000) < 10000);
+  // Still used up when the time has come: it waits again, without another message.
+  tab.element('notification-text').textContent = ''; answer = { error: { ...limit.error, again: Date.now() + 40 * 60000 } }; const first = wait(); first.run(); await pause();
+  assert.equal(reads(), 2); assert.notEqual(wait(), first); assert.equal(text(), '');
+  answer = found; wait().run(); await pause();
+  assert.equal(reads(), 3); assert.match(text(), /Your projects from GitHub are here/); assert.equal(tab.element('notification-go').textContent, 'Open Profile & resumes'); assert.equal(tab.element('hub-review-panel').hidden, false);
+});

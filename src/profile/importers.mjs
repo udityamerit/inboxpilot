@@ -438,13 +438,12 @@ export function htmlToMarkdown(html) {
 
 // ---------- GitHub and a portfolio page ----------
 export const GITHUB_USER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+// `again` is when GitHub allows reads again, so that InboxPilot can wait for it by itself.
+const githubLimit = again => Object.assign(new AppError('GITHUB_LIMIT', `GitHub allows 60 reads an hour from one internet connection, and they are used up.${again ? ` Try again after ${new Date(again).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ' Try again in an hour.'}`, 429), again ? { again } : {});
 async function githubJson(fetchImpl, path) {
   const response = await fetchImpl(`https://api.github.com${path}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'InboxPilot', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20000), redirect: 'error' });
   if (response.status === 404) return null;
-  if (response.status === 403 || response.status === 429) {
-    const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
-    throw new AppError('GITHUB_LIMIT', `GitHub allows 60 reads an hour from one internet connection, and they are used up.${reset ? ` Try again after ${new Date(reset).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ' Try again in an hour.'}`, 429);
-  }
+  if (response.status === 403 || response.status === 429) throw githubLimit(Number(response.headers.get('x-ratelimit-reset')) * 1000 || 0);
   if (!response.ok) throw new AppError('GITHUB_ERROR', 'GitHub could not be read right now. Try again later.', 502);
   return response.json();
 }

@@ -219,7 +219,27 @@
   }, false); };
 
   // Pressing the button is what lets InboxPilot open GitHub or your page, once.
-  el('hub-github-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/github', { username: el('hub-github').value.trim(), consent: true })); }); };
+  // GitHub allows a set number of requests an hour for one internet connection. When they are used up your click still counts:
+  // InboxPilot waits, and reads your projects by itself as soon as it may.
+  let githubWait = 0;
+  async function readGitHub(username, clicked = true) {
+    clearTimeout(githubWait);
+    let found;
+    try { found = await api('/api/profile/import/github', { username, consent: true }); }
+    catch (error) {
+      if (!error.again) throw error;
+      // A list you are choosing from stays until you are done with it.
+      const later = () => { if (review) githubWait = setTimeout(later, 60000); else readGitHub(username, false).catch(problem => { if (problem.status === 423) githubWait = setTimeout(later, 60000); else notify(friendlyError(problem), true); }); };
+      githubWait = setTimeout(later, Math.max(0, error.again - Date.now()) + 5000);
+      const time = new Date(error.again).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (clicked) notify(`GitHub allows no more requests from your internet connection until ${time}. InboxPilot reads your projects by itself then, if you leave it open.`, false, null);
+      return;
+    }
+    if (clicked || !el('profile-view').hidden) { showReview(found); return; }
+    review = found; renderReview();
+    notify('Your projects from GitHub are here. Choose the ones to use.', false, { label: 'Open Profile & resumes', go: () => { showView('profile'); el('hub-review-panel').scrollIntoView({ block: 'start' }); } });
+  }
+  el('hub-github-read').onclick = function () { perform(this, () => readGitHub(el('hub-github').value.trim())); };
   el('hub-portfolio-read').onclick = function () { perform(this, async () => { showReview(await api('/api/profile/import/portfolio', { url: el('hub-portfolio').value.trim(), consent: true })); }); };
 
   // ---------- The knowledge base ----------

@@ -275,7 +275,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (!(error instanceof AppError)) console.error(`Unexpected error on ${String(req.url || '').split('?')[0]}:`, error);
       const message = plainMessage(error instanceof AppError ? error.message : '');
       if (error instanceof AppError && message !== error.message) console.error(`Not shown to you as written: ${error.message}`);
-      json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message } });
+      json(error instanceof AppError ? error.status : 500, { error: { code: error.code || 'INTERNAL_ERROR', message, ...(error instanceof AppError && error.again > 0 ? { again: error.again } : {}) } });
     }
   });
   server.session = session;

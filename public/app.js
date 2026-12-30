@@ -124,7 +124,7 @@ async function api(endpoint, body, signal) {
   const result = await response.json();
   if (response.status === 401 && result.error?.code === 'UNAUTHORIZED') forgetSession();
   if (response.status === 423) showLockScreen();
-  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'InboxPilot could not do that. Try again.'), { status: response.status, code: result.error?.code || '' });
+  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'InboxPilot could not do that. Try again.'), { status: response.status, code: result.error?.code || '', again: result.error?.again || 0 });
   return result;
 }
 // The session secret that lets this page use InboxPilot's local service. The desktop app gives it to its own window

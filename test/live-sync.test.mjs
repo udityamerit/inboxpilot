@@ -6,6 +6,8 @@ import { SCOPES } from '../src/google.mjs';
 import { GmailRest } from '../src/mail/gmail-rest.mjs';
 import { ModelQueue, PRIORITY } from '../src/pipeline/model-queue.mjs';
 import { contentKey } from '../src/pipeline/copies.mjs';
+import { unreachable } from '../src/errors.mjs';
+import { HealthLog } from '../src/health.mjs';
 
 const start = Date.parse('2026-12-06T02:00:00Z');
 const analysis = { category: 'general', importance: 'normal', summary: 'An email.', company: '', role: '', recruiterEmail: '', skills: [], resumeSuggestions: [] };
@@ -121,4 +123,43 @@ test('Gmail history: new inbox messages and the next mark; an expired mark gives
   assert.match(urls[1], /history\?startHistoryId=100&historyTypes=messageAdded&labelId=INBOX/);
   assert.match(urls[2], /pageToken=p2/);
   assert.equal(await gmail.changes('x', '1'), null);
+});
+
+// The PC loses its connection: `down` is what a request ends with meanwhile.
+function lineTo(f) {
+  const line = { down: null }, changes = f.gmail.changes, list = f.gmail.listMessages, log = new HealthLog({ version: '1.0.0' });
+  f.gmail.changes = async (...args) => { if (line.down) throw line.down(); return changes(...args); };
+  f.gmail.listMessages = async (...args) => { if (line.down) throw line.down(); return list(...args); };
+  f.engine.health = log;
+  // The clock of the app: a look every 30 seconds.
+  const pass = async minutes => { for (let step = 0; step < minutes * 2; step++) { f.advance(30000); await f.engine.tick(); } };
+  const record = () => { const { problems, outside } = log.publicState(); return { problems: problems.map(item => [item.code, item.count]), outside: outside.map(item => [item.code, item.count]) }; };
+  return { line, pass, record, errors: () => f.store.read().audit.filter(entry => entry.type === 'scan-error').length };
+}
+const noWay = () => unreachable('GOOGLE_OFFLINE', 'Google did not answer.', new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' }) }));
+const noAnswer = () => unreachable('GOOGLE_OFFLINE', 'Google did not answer.', new DOMException('timed out', 'TimeoutError'));
+
+test('a PC that is offline for 40 minutes is one event outside InboxPilot, and mail is read within two minutes after', async () => {
+  const messages = { p1: [mail('m1', 'First', 'a@acme.example')], u1: [] }, f = setup({ messages, history: { p1: { 'h-p1-1': { ids: ['m2'], cursor: 'h-p1-2' } } } }), { line, pass, record, errors } = lineTo(f);
+  await f.engine.tick(); assert.equal(f.store.read().accounts[0].historyId, 'h-p1-1');
+  line.down = noWay; await pass(40);
+  assert.deepEqual(record(), { problems: [], outside: [['NO_CONNECTION', 1]] }, 'one break is one event, however often InboxPilot tried');
+  assert.equal(errors(), 2, 'one line in the activity for each account');
+  assert.match(f.store.read().accounts[0].lastError, /Google did not answer/);
+  messages.p1.push(mail('m2', 'Second', 'b@acme.example')); line.down = null; await pass(2);
+  assert.ok(f.store.read().alerts.some(alert => alert.messageId === 'm2')); assert.equal(f.store.read().accounts[0].lastError, '');
+  // The next break is a second event.
+  await pass(15); line.down = noWay; await pass(10); assert.deepEqual(record().outside, [['NO_CONNECTION', 2]]);
+});
+
+test('a connection that breaks off for a moment is tried again and is no problem', async () => {
+  const f = setup({ messages: { p1: [], u1: [] } }), { line, pass, record } = lineTo(f);
+  await f.engine.tick(); await pass(1); line.down = noAnswer; await pass(0.5); line.down = null; await pass(5);
+  assert.deepEqual(record(), { problems: [], outside: [] }); assert.equal(f.store.read().accounts[0].lastError, '');
+});
+
+test('Google giving no answer for long, while the PC is online, stays a problem to look at', async () => {
+  const f = setup({ messages: { p1: [], u1: [] } }), { line, pass, record } = lineTo(f);
+  await f.engine.tick(); line.down = noAnswer; await pass(30);
+  assert.deepEqual(record(), { problems: [['GOOGLE_OFFLINE', 1]], outside: [] });
 });

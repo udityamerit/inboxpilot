@@ -2,6 +2,15 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.10] - 2026-12-30
+
+### Fixed
+
+- **App health shows what goes wrong now, not what was solved long ago.** The page listed every problem since the record began, once for each version, so one solved problem could stand there six times. It now starts with the version you use. Problems of earlier versions are folded away below, each kind once, with the version that solved it and what is different since. One that comes back is shown as a problem again. The health report still holds every entry.
+- **A PC without internet is no longer a fault of InboxPilot.** While the connection was away, each new try was noted as a problem. Now a break is one event, named under **Outside InboxPilot**. A break of less than a minute is not noted. Google giving no answer while the PC is online still counts as a problem.
+- **Your mail is read sooner after the connection is back**: about a minute later instead of up to five.
+- **Read my GitHub finishes by itself.** When GitHub allows no more requests for the hour, InboxPilot says until when, waits, and then reads your projects without another click, as long as it is open.
+
 ## [0.11.9] - 2026-12-30
 
 ### Fixed

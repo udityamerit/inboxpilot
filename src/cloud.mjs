@@ -1,4 +1,4 @@
-import { AppError } from './errors.mjs';
+import { AppError, unreachable } from './errors.mjs';
 
 // Free hosted models, used only after the person saves a key and agrees to send text to that service.
 export const CLOUD_PROVIDERS = {
@@ -103,7 +103,7 @@ export class CloudProvider {
     try { response = await this.fetch(provider.baseUrl + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined, signal: combined }); }
     catch (error) {
       if (signal?.aborted) throw error;
-      throw Object.assign(new AppError('CLOUD_NETWORK', `${provider.label} did not respond. Check your internet connection.`, 503), { retryable: true });
+      throw Object.assign(unreachable('CLOUD_NETWORK', `${provider.label} did not respond. Check your internet connection.`, error), { retryable: true });
     }
     const value = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -124,7 +124,7 @@ export class CloudProvider {
     for (const [key, value] of [['model', 'whisper-large-v3'], ['language', 'en'], ['response_format', 'json'], ['temperature', '0'], ['prompt', hints]]) form.set(key, value);
     let response;
     try { response = await this.fetch(CLOUD_PROVIDERS.groq.baseUrl + '/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]) }); }
-    catch (error) { if (signal?.aborted) throw error; throw new AppError('CLOUD_NETWORK', 'Groq did not respond. Check your internet connection, or choose This PC under Voice.', 503); }
+    catch (error) { if (signal?.aborted) throw error; throw unreachable('CLOUD_NETWORK', 'Groq did not respond. Check your internet connection, or choose This PC under Voice.', error); }
     if (!response.ok) throw new AppError('CLOUD_HTTP', response.status === 401 || response.status === 403 ? 'Groq did not accept your key. Check it in Model & setup.' : response.status === 429 ? 'Your free Groq limit is used up for now. Try again later, or choose This PC under Voice.' : 'Groq could not read your recording just now. Try again, or type your question.', 502);
     const value = await response.json().catch(() => null);
     if (typeof value?.text !== 'string') throw new AppError('CLOUD_HTTP', 'Groq could not read your recording just now. Try again, or type your question.', 502);

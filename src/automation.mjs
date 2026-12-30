@@ -45,6 +45,9 @@ const str = { type:'string' }, arr = { type:'array',items:str };
 // Failures that would repeat for every email in the scan.
 // Live sync asks Gmail for new mail this often (plan 6.2: every 1 to 2 minutes).
 const LIVE_EVERY = 90000;
+// Without a connection to Google the next try comes this soon, so that your mail is read shortly after it is back. A break is
+// one event, however often it is tried meanwhile, and App health hears of it only when it outlasts the first new try.
+const AWAY_RETRY = 60000, AWAY_LASTS = 45000, AWAY_GAP = 600000;
 const RENEW_RETRY = 120000;   // applications Gmail did not take are brought up to date again after this
 // What was read from mail is looked over this often for what is past your limit (retention.mjs). Your writing style is
 // learned again a few days before its limit, while the account it came from is connected.
@@ -519,7 +522,7 @@ function styleFor(state) {
 const forPage = draft => draft.google ? { ...draft, google: { message: draft.google.message, title: draft.google.title, options: draft.google.options, until: draft.google.until } } : draft;
 export class Automation {
   // `google` signs accounts in and adds calendar events; `mail` (a MailGateway) reads and sends Gmail.
-  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({health:()=>this.health,store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.models=new ModelQueue(); this.requests=new Requests({health:()=>this.health,store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); this.commands=new Commands(this); this.letters=new Letters(this); this.routines=new Routines({store,commands:this.commands,outbox:this.outbox,now,ready:state=>readyToSend(state,state.settings,'a routine may send for you')}); }
+  constructor({store,google,mail,provider,cloud=null,notify=async()=>{},now=()=>Date.now(),security=()=>null}) { Object.assign(this,{store,google,mail,provider,cloud,notify,now}); this.outbox=new Outbox({health:()=>this.health,store,mail,now,security,tell:(...notice)=>this.tell(...notice),recheck:draft=>this.recheckLetter(draft)}); this.running=false; this.timer=null; this.modelBusy=false; this.away=new Map(); this.models=new ModelQueue(); this.requests=new Requests({health:()=>this.health,store,now,write:(id,recruiter)=>this.draftForAlert(id,recruiter),may:(state,request)=>{const alert=state.alerts.find(item=>item.id===request.alertId);return !alert||inboxesOf(alert).some(id=>mayFetch(state,id));},ready:state=>{if(!state.profile.confirmed)throw new AppError('PROFILE_REQUIRED','Confirm your profile first.');}}); this.profiles=new ProfileService({store,provider,generator:()=>this.modelFor(PRIORITY.ask),now}); this.commands=new Commands(this); this.letters=new Letters(this); this.routines=new Routines({store,commands:this.commands,outbox:this.outbox,now,ready:state=>readyToSend(state,state.settings,'a routine may send for you')}); }
   // The model provider for one kind of work, whose calls wait their turn in the one model queue.
   modelFor(priority) { return queuedProvider(this.provider,this.models,priority); }
   // The brief: each email with its priority group, in the order it is shown.
@@ -654,6 +657,7 @@ export class Automation {
         try{found=typeof this.mail.changes==='function'?await this.mail.changes(account.id,account.historyId):null;}
         catch(error){if(error.code!=='MAIL_UNSUPPORTED'){await this.accountError(account.id,error);continue;}}
         if(found) {
+          this.away.delete(account.id);
           const processed=this.store.read().processed,fresh=found.ids.filter(id=>!processed[`${account.id}:${id}`]);
           if(!fresh.length&&!(account.retry||[]).length){await this.store.update(data=>{const current=data.accounts.find(item=>item.id===account.id);if(current){current.historyId=found.cursor;current.lastCheck=new Date(this.now()).toISOString();current.lastError='';current.retryAfter=0;}});continue;}
           work.push({accountId:account.id,ids:fresh,cursor:found.cursor,slots});continue;
@@ -668,10 +672,20 @@ export class Automation {
     const done=new Set(results.filter(result=>!result.error).map(result=>result.accountId));
     await this.store.update(data=>{for(const item of work)if(done.has(item.accountId))for(const key of item.slots)data.slots[key]=true;const cutoff=new Date(this.now()-7*86400000).toISOString().slice(0,10);for(const key of Object.keys(data.slots))if(key.split('|')[1]<cutoff)delete data.slots[key];});
   }
+  // What this failure is to the break in the connection it belongs to: its first one for the account, or the one that shows
+  // that the break lasts, told once for all accounts.
+  breakOf(accountId) {
+    const now=this.now(),known=this.away.get(accountId),going=!!known&&now-known.last<AWAY_GAP,item=going?known:{since:now,told:false};
+    item.last=now;this.away.set(accountId,item);
+    const lasts=now-item.since>=AWAY_LASTS&&![...this.away.values()].some(other=>other.told&&now-other.last<AWAY_GAP);
+    if(lasts)item.told=true;
+    return {first:!going,lasts};
+  }
   async accountError(accountId,error) {
-    this.health?.problem('scan','scan',error);
-    await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+(SETUP.has(error.code)||error.code===ASKED?60:5)*60000;if(error.code==='AUTH_REVOKED')account.enabled=false;}});
-    await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.',accountId);
+    const away=error.code==='GOOGLE_OFFLINE'?this.breakOf(accountId):null;
+    if(!away||away.lasts)this.health?.problem('scan','scan',error);
+    await this.store.update(state=>{const account=state.accounts.find(item=>item.id===accountId);if(account){account.lastError=error.message;account.retryAfter=this.now()+(away?AWAY_RETRY:(SETUP.has(error.code)||error.code===ASKED?60:5)*60000);if(error.code==='AUTH_REVOKED')account.enabled=false;}});
+    if(!away||away.first)await this.audit('scan-error',error instanceof AppError?error.message:'Scanning failed; retry scheduled.',accountId);
     // Without the personal account nothing can be sent, so Automatic waits for you too.
     const state=this.store.read();if(error.code==='AUTH_REVOKED'&&isPersonal(state.accounts.find(item=>item.id===accountId))&&anyAutomatic(state.settings))await this.outbox.selfPause('AUTH_REVOKED');
   }
@@ -716,7 +730,7 @@ export class Automation {
       if((state.knowledge||[]).length)this.profiles.rebuild({refresh:false}).catch(()=>{});
       const plans=[],results=[],asked=new Map();
       for(const item of work) {
-        try{plans.push(await this.collect(item));}
+        try{plans.push(await this.collect(item));this.away.delete(item.accountId);}
         catch(error){if(work.length===1||!ACCOUNT_ERRORS.includes(error.code))throw error;results.push({accountId:item.accountId,error});await this.accountError(item.accountId,error);}
       }
       const mode=state.settings.scanMode==='all'?'all':'important';

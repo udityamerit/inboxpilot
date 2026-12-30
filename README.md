@@ -71,7 +71,7 @@ You decide how much happens on its own: calendar events and emails need permissi
 | **Any model you like** | Works with every installed Ollama text model (Qwen, Gemma, Llama, Mistral and others), or with free cloud models that fall back automatically when one fails. |
 | **Live or scheduled scans** | Live by default; or every few minutes, or at the times you choose with catch-up after sleep. |
 | **Email workspace** | Paste any email to summarize it, extract job details or draft a reply on demand. |
-| **App health** | Live charts of the processor, memory and graphics chip that InboxPilot and its AI model use, how long things take and what went wrong. Saves the recent log as a ZIP on your PC, to share yourself. It holds nothing about you or your mail. |
+| **App health** | Live charts of the processor, memory and graphics chip that InboxPilot and its AI model use, how long things take and what goes wrong in the version you use. Solved problems of earlier versions, and what lay outside InboxPilot such as a lost internet connection, are folded away below. Saves the recent log as a ZIP on your PC, to share yourself. It holds nothing about you or your mail. |
 | **Light and dark** | Light, dark or the same as Windows. |
 
 ## How it works

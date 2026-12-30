@@ -293,6 +293,8 @@ test('GitHub import needs consent, reads only public repositories, and offers th
   await assert.rejects(readGitHub('bad name!', { fetchImpl }), /GitHub username/);
   await assert.rejects(readGitHub('nobody-here', { fetchImpl: async () => new Response('{}', { status: 404 }) }), /no user named nobody-here/);
   await assert.rejects(readGitHub('asha-synthetic', { fetchImpl: async () => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) }), /60 reads an hour from one internet connection/);
+  const limit = await readGitHub('asha-synthetic', { fetchImpl: async () => new Response('{}', { status: 403, headers: { 'x-ratelimit-reset': '1800000000' } }) }).catch(error => error);
+  assert.deepEqual([limit.code, limit.again], ['GITHUB_LIMIT', 1800000000000], 'when it works again is known, so that InboxPilot can wait for it');
 });
 
 test('one GitHub README that cannot be read does not stop the import', async () => {

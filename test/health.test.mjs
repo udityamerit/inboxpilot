@@ -7,12 +7,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
-import { AppError } from '../src/errors.mjs';
+import { AppError, unreachable } from '../src/errors.mjs';
 import { HealthLog, areaOf, cleanSettings, usageOf } from '../src/health.mjs';
 import { Metrics } from '../src/metrics.mjs';
 import { Session } from '../src/security/session.mjs';
 import { createApp } from '../src/server.mjs';
 import { world } from '../eval/commands/world.mjs';
+import { browser } from './page-stand-in.mjs';
 
 const SECRETS = ['asha.verma', 'Asha', 'Verma', 'contoso', 'fabrikam', 'gsk_0123456789abcdef', '1//refresh-token', 'GOCSPX-secret', 'C:\\Users\\asha', '/home/asha', 'Which tests do I have', 'hunter2', 'My Secret Model', 'univ.test', '90000 00000'];
 const clean = (text, where) => { for (const secret of SECRETS) assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), `${where} holds “${secret}”`); assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.\w+/, `${where} holds an address`); };
@@ -85,6 +86,42 @@ test('each problem that was ever reported from a PC says in plain words what hap
   assert.ok(!lookFirst.some(line => /READ_CONFIRMATION|before it shows some emails|GitHub/.test(line)), 'a question of Google\'s or a used-up limit is not a fault');
 });
 
+// What a user saw on 30 December 2026: 15 kinds of problems, of which none was left in the version in use.
+test('solved problems of earlier versions no longer look like problems of now, and one that comes back does', () => {
+  let now = Date.parse('2026-12-29T04:00:00Z'); const log = new HealthLog({ version: '0.10.0', now: () => now });
+  const old = [['0.10.0', 'profile', '/api/profile/import/github', 'GITHUB_LIMIT'], ['0.10.0', 'profile', '/api/profile/import/portfolio', 'PORTFOLIO_EMPTY'], ['0.11.0', 'letters', '/api/drafts/preview', 'ATTACHMENT_MISSING'], ['0.11.1', 'profile', '/api/profile/import/github', 'GITHUB_LIMIT'], ['0.11.1', 'sending', '/api/drafts/send', 'SENDING_PAUSED'], ['0.11.2', 'scan', 'scan', 'GOOGLE_OFFLINE'], ...['0.11.2', '0.11.4', '0.11.5', '0.11.6', '0.11.7', '0.11.8'].map(version => [version, 'google', 'new way message', 'MAIL_CONFIRMATION'])];
+  for (const [version, area, action, code] of old) { now += 60000; log.version = version; log.problem(area, action, new AppError(code, 'x')); }
+  for (const item of log.data.problems) if (item.code === 'GITHUB_LIMIT') item.weight = 'failure';   // as older versions noted it
+  log.version = '0.11.10'; const state = log.publicState();
+  assert.deepEqual([state.problems, state.outside, state.version], [[], [], '0.11.10']);
+  assert.deepEqual(state.earlier.map(item => [item.code, item.count, item.solved]).sort(), [['ATTACHMENT_MISSING', 1, '0.11.1'], ['GITHUB_LIMIT', 2, '0.11.10'], ['GOOGLE_OFFLINE', 1, '0.11.10'], ['MAIL_CONFIRMATION', 6, '0.11.9'], ['PORTFOLIO_EMPTY', 1, '0.10.3']]);
+  assert.ok(state.earlier.every(item => item.fix)); assert.equal(log.report().lookFirst.length, 1); assert.match(log.report().lookFirst[0], /^Solved, and not seen since: /);
+  // Nothing is thrown away: the report still holds every entry.
+  assert.equal(log.report().problems.length, old.length);
+  now += 60000; log.problem('letters', '/api/drafts/preview', new AppError('ATTACHMENT_MISSING', 'x'));
+  const again = log.publicState(); assert.deepEqual(again.problems.map(item => [item.code, item.solved]), [['ATTACHMENT_MISSING', '']]); assert.ok(!again.earlier.some(item => item.code === 'ATTACHMENT_MISSING'));
+  // Seen in a version that should have been free of it: not called solved later either.
+  log.version = '0.12.0'; assert.equal(log.publicState().earlier.find(item => item.code === 'ATTACHMENT_MISSING').solved, '');
+});
+test('a PC without internet and a used-up limit stand apart from what InboxPilot did wrong', () => {
+  const log = new HealthLog({ version: '1.0.0' }), lost = code => new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code }) });
+  log.problem('scan', '/api/scan', unreachable('GOOGLE_OFFLINE', 'x', lost('ENOTFOUND'))); log.problem('ask', '/api/ask', unreachable('CLOUD_NETWORK', 'x', lost('ENETUNREACH'))); log.problem('profile', '/api/profile/import/github', new AppError('GITHUB_LIMIT', 'x'));
+  log.problem('scan', 'scan', unreachable('GOOGLE_OFFLINE', 'x', lost('ECONNRESET')));
+  const { problems, outside, failures } = log.publicState(); assert.deepEqual(problems.map(item => item.code), ['GOOGLE_OFFLINE']); assert.equal(failures, 1);
+  assert.deepEqual(outside.map(item => item.code).sort(), ['GITHUB_LIMIT', 'NO_CONNECTION', 'NO_CONNECTION']);
+  assert.ok(!log.report().lookFirst.some(line => /internet connection|GitHub/.test(line)));
+});
+test('the page says that nothing went wrong now, and folds away what is solved', async () => {
+  const at = '2026-12-29T09:54:12.033Z', solved = { id: 'a', areaName: 'Google accounts', code: 'MAIL_CONFIRMATION', why: 'Why.', count: 9, last: at, weight: 'failure', solved: '0.11.9', fix: 'Fixed.' };
+  const show = async state => {
+    const tab = await browser(path => path === '/api/health' ? { since: at, version: '0.11.10', problems: [], outside: [], earlier: [], times: {}, ...state } : {}); for (const file of ['app.js', 'health-ui.js']) await tab.run(file);
+    let folded = []; tab.element('health-past').replaceChildren = (...parts) => { folded = parts; }; tab.page.document.dispatchEvent({ type: 'view-shown', detail: 'health' }); await new Promise(resolve => setTimeout(resolve, 10));
+    return [tab.element('health-summary').textContent, folded.length];
+  };
+  assert.deepEqual(await show({ earlier: [solved] }), ['Nothing went wrong in the version you use now, 0.11.10.', 1]);
+  assert.deepEqual(await show({}), ['Nothing went wrong in the version you use now, 0.11.10.', 0]);
+  assert.deepEqual(await show({ problems: [{ ...solved, solved: '', fix: '' }], outside: [solved], earlier: [solved] }), ['1 kind of problem in the version you use now, 0.11.10, the most important first.', 2]);
+});
 test('many reports become one list, the problem most people have first', async () => {
   const { asText, readReports } = await import('../scripts/read-health-reports.mjs'), folder = await mkdtemp(join(tmpdir(), 'inboxpilot-reports-'));
   try {

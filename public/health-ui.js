@@ -66,9 +66,20 @@
     try { renderRecord(await api('/api/health')); } catch (error) { el('health-summary').textContent = friendlyError(error); }
   }
   function renderRecord(state) {
-    const { problems } = state, since = new Date(state.since).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }), real = problems.filter(item => item.weight !== 'guidance');
-    el('health-summary').textContent = real.length ? `${real.length} ${real.length === 1 ? 'kind of problem' : 'kinds of problems'} since ${since}, the most important first.` : `Nothing went wrong since ${since}.`;
-    el('health-problems').replaceChildren(...real.slice(0, 12).map(item => { const card = node('article', undefined, 'record'); card.append(node('span', item.areaName, 'badge'), node('h3', item.why), node('p', `${item.count === 1 ? 'Once' : `${item.count} times`}, last on ${new Date(item.last).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Code for the developer: ${item.code}`, 'meta')); return card; }));
+    // What goes wrong now stands first. What an earlier version had, and what lay outside InboxPilot, is folded away below.
+    const { outside, earlier } = state, real = state.problems.filter(item => item.weight !== 'guidance'), kinds = list => `${list.length} ${list.length === 1 ? 'kind of problem' : 'kinds of problems'}`, solved = earlier.filter(item => item.solved).length;
+    const cards = list => list.slice(0, 12).map(item => {
+      const card = node('article', undefined, 'record');
+      card.append(node('span', item.areaName, 'badge')); if (item.solved) card.append(node('span', `Solved in ${item.solved}`, 'badge'));
+      card.append(node('h3', item.why)); if (item.fix) card.append(node('p', item.fix));
+      card.append(node('p', `${item.count === 1 ? 'Once' : `${item.count} times`}, last on ${new Date(item.last).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Code for the developer: ${item.code}`, 'meta')); return card;
+    });
+    const folded = (title, list) => { if (!list.length) return []; const box = node('details', undefined, 'card-more'), records = node('div', undefined, 'record-list'); records.append(...cards(list)); box.append(node('summary', title), records); return [box]; };
+    el('health-summary').textContent = real.length ? `${kinds(real)} in the version you use now, ${state.version}, the most important first.` : `Nothing went wrong in the version you use now, ${state.version}.`;
+    el('health-problems').replaceChildren(...cards(real));
+    el('health-past').replaceChildren(
+      ...folded(`Outside InboxPilot, such as a lost internet connection (${outside.length})`, outside),
+      ...folded(`In earlier versions: ${kinds(earlier)}, ${solved === earlier.length ? earlier.length === 1 ? 'solved' : 'all solved' : solved ? `${solved} solved, the rest not seen in this version` : 'not seen in this version'}`, earlier));
     const times = Object.values(state.times);
     if (!times.length) { el('health-times').replaceChildren(node('p', 'Nothing was measured yet. The times appear after your next scan or question.', 'empty-note')); return; }
     const table = node('table', undefined, 'ask-table'), head = node('tr'), body = node('tbody'), wrap = node('div', undefined, 'ask-table-wrap'); for (const column of ['Task', 'Usually', 'Slow ones']) head.append(node('th', column)); table.append(node('thead')); table.tHead.append(head);

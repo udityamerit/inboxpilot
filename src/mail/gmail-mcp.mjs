@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { AppError } from '../errors.mjs';
+import { AppError, unreachable } from '../errors.mjs';
 import { address, bare, bestText, draftText } from '../mail.mjs';
 import { clientOf } from '../oauth-clients.mjs';
 import { MailGateway } from './gateway.mjs';
@@ -81,7 +81,7 @@ export class McpClient {
     this.spend(costOf(params.name));
     let response;
     try { response = await this.fetch(this.endpoint, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params: { ...params, _meta: this.meta() } }), signal: AbortSignal.timeout(TIMEOUT), redirect: 'error' }); }
-    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', 503); }
+    catch (error) { if (error instanceof AppError) throw error; throw unreachable('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', error); }
     if (response.status === 401 && retryAuth) { await response.body?.cancel?.(); this.expired(); return this.rpc(method, params, false); }
     const body = await readBody(response), fail = error => { if (error.day) this.empty(); throw error; };
     if (body?.error) {

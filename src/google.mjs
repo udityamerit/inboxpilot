@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
-import { AppError } from './errors.mjs';
+import { AppError, unreachable } from './errors.mjs';
 import { hash } from './mail.mjs';
 import { listText, note } from './activity.mjs';
 import { clientOf, sameProject, validClient } from './oauth-clients.mjs';
@@ -45,7 +45,7 @@ export class GoogleClient {
   async tokenRequest(body) {
     let response;
     try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
-    catch { throw new AppError('GOOGLE_OFFLINE', 'Cannot reach Google. The app will retry when online.', 503); }
+    catch (error) { if (error instanceof AppError) throw error; throw unreachable('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', error); }
     const value = await response.json().catch(() => ({}));
     if (!response.ok) {
       // Google's error code/description (e.g. invalid_client, redirect_uri_mismatch) contains no secrets and is needed to fix setup.
@@ -78,7 +78,7 @@ export class GoogleClient {
   async request(accountId, url, { method = 'GET', body, retryAuth = true, allowedStatuses = [] } = {}) {
     let response;
     try { response = await this.fetch(url, { method, headers: { Authorization: `Bearer ${await this.accessToken(accountId)}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' }); }
-    catch (error) { if (error instanceof AppError) throw error; throw new AppError('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', 503); }
+    catch (error) { if (error instanceof AppError) throw error; throw unreachable('GOOGLE_OFFLINE', 'Google did not answer. Check your internet connection; InboxPilot tries again by itself.', error); }
     if (response.status === 401 && retryAuth) {
       this.access.delete(accountId);
       return this.request(accountId, url, { method, body, retryAuth: false, allowedStatuses });

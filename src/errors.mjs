@@ -13,3 +13,7 @@ export class AppError extends Error {
     this.status = status;
   }
 }
+
+// A service gave no answer at all. `cause` keeps why, so that App health can tell a PC without internet from a service that
+// is down.
+export const unreachable = (code, message, error) => Object.assign(new AppError(code, message, 503), { cause: error?.cause || error });
