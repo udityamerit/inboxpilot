@@ -7,7 +7,6 @@ import { canDraft } from './agent/routing.mjs';
 import { scoped } from './agent/scope.mjs';
 import { setStartup } from './windows.mjs';
 import { randomUUID } from 'node:crypto';
-import { extractProfile } from './profile-extract.mjs';
 import { CLOUD_PROVIDERS, TOP_MODELS, isCloudModel, parseCloudModel } from './cloud.mjs';
 import { note } from './activity.mjs';
 import { queueRevoke } from './background.mjs';
@@ -37,7 +36,6 @@ export async function automationApi(path,input,engine) {
   if(path==='/api/profile/fit-rules')return {rules:fitRules(store.read().profile)};
   // The profile hub: imports, the merge review, the knowledge base and the structured fields.
   if(path==='/api/profile/import')return engine.profiles.importFile(input);
-  if(path==='/api/profile/import/resume')return engine.profiles.importFile(resumeFile(store,input.id));
   if(path==='/api/profile/resume'){const file=input.id?resumeFile(store,input.id):input,{kind,...filled}=await engine.profiles.fillFromResume(file);return {...filled,resume:await engine.keepResume(file,kind)};}
   if(path==='/api/profile/resume/progress')return {step:engine.profiles.filling?.step||''};
   if(path==='/api/profile/import/github')return engine.profiles.importGitHub(input);
@@ -162,12 +160,6 @@ export async function automationApi(path,input,engine) {
   }
   if(path==='/api/resumes/file') {
     const file=store.read().attachments.find(file=>file.id===input.id);if(!file)throw new AppError('FILE_MISSING','Resume not found.');return {name:file.name,data:file.data,mimeType:file.mimeType};
-  }
-  if(path==='/api/profile/extract') {
-    const state=store.read(),file=state.attachments.find(file=>file.id===input.id);if(!file)throw new AppError('FILE_MISSING','Upload a resume first.');
-    // The scanning model chosen in Settings has passed the model check; the header pick may be a tiny or vision model.
-    const model=state.settings.model||input.model;if(!model)throw new AppError('MODEL_REQUIRED','Choose a model in Accounts & schedules first.');
-    return {...await extractProfile({provider:engine.provider,model,resume:file.text}),requiresConfirmation:true};
   }
   if(path==='/api/resumes/suggest') {
     const state=store.read(),file=state.attachments.find(file=>file.id===input.resumeId),alert=state.alerts.find(alert=>alert.id===input.alertId);

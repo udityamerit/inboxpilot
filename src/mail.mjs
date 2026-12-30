@@ -105,15 +105,6 @@ export function calendarEvent(ics, now = Date.now()) {
   return { start, end, uid: fields.UID || '', title: (fields.SUMMARY || 'Interview').replace(/\\[,;nN]/g, ' ').slice(0,200), source: 'calendar invitation' };
 }
 
-export function explicitTextEvent(text, now = Date.now()) {
-  // Conservative deterministic fallback: exactly two explicit ISO timestamps with offsets.
-  const times = [...text.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})\b/g)].map(m => m[0]);
-  if (times.length !== 2 || !/interview|meeting|call/i.test(text)) return null;
-  const start = new Date(times[0]), end = new Date(times[1]);
-  if (!Number.isFinite(+start) || !Number.isFinite(+end) || +start <= now || +end <= +start || +end - +start > 86400000) return null;
-  return { start: start.toISOString(), end: end.toISOString(), uid: '', title: 'Interview / meeting', source: 'explicit timestamps in email' };
-}
-
 export function safeLinks(text) {
   return [...new Set((text.match(/https:\/\/[^\s<>"']+/g) || []).map(link => link.replace(/[).,;]+$/, '')))].filter(link => {
     try { const url = new URL(link); return !url.username && !url.password && /^(?:meet\.google\.com|(?:[a-z0-9-]+\.)?zoom\.us|teams\.microsoft\.com|teams\.live\.com)$/.test(url.hostname); } catch { return false; }

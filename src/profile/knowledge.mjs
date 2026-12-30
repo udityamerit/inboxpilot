@@ -125,7 +125,6 @@ export class Knowledge {
       return { model, vector };
     } catch { return null; }
   }
-  async documentVectors(texts) { const model = await this.embeddingModel(); if (!model) return null; try { return { model, vectors: await this.vectors(texts, 'doc', model) }; } catch { return null; } }
 
   // The passages closest to a query. `meaning` is the cosine similarity when vectors exist; `words` is the weighted
   // share of the query's words the passage contains, which also works without a model.

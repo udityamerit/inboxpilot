@@ -89,22 +89,3 @@ export function latexResume(profile, orderedSkills, projects, originalText='') {
   if(originalText.includes('\\begin{document}'))return originalText.replace('\\begin{document}','\\begin{document}'+highlight);
   return `\\documentclass[11pt]{article}\n\\usepackage[margin=0.8in]{geometry}\n\\usepackage[T1]{fontenc}\n\\begin{document}\n\\begin{center}\\LARGE ${texEscape(profile.name)}\\\\\\normalsize ${texEscape(profile.email)}\\end{center}\n${highlight}\n\\section*{Original resume details}\n${originalText.split(/\n+/).map(texEscape).join('\n\n')}\n\\end{document}\n`;
 }
-export async function createResumePdf(profile, skills, projects) {
-  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
-  const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  let page = doc.addPage([595,842]), y = 790;
-  function line(text, size=11, heading=false) {
-    // The built-in Latin font cannot represent every script; fail visibly rather than corrupt names.
-    const words = String(text).split(/\s+/); let current = '';
-    for (const word of [...words,'']) {
-      const next = current ? current+' '+word : word;
-      if ((word === '' || font.widthOfTextAtSize(next,size) > 485) && current) {
-        if (y < 60) { page=doc.addPage([595,842]); y=790; }
-        page.drawText(current,{ x:55,y,size,font:heading?bold:font,color:rgb(.09,.22,.29) }); y-=size+7; current=word;
-      } else current=next;
-    }
-  }
-  try { line(profile.name,22,true); line(profile.email); y-=18; line('Skills',14,true); line(skills.join(', ')); y-=18; line('Projects',14,true); for (const p of projects.split('\n')) { line(p); y-=5; } }
-  catch { throw new AppError('PDF_FONT','Some letters in your text cannot be shown in this PDF. Export the LaTeX file instead, make the PDF in Overleaf and upload it here.'); }
-  return Buffer.from(await doc.save());
-}

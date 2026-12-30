@@ -218,8 +218,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
       if (automation && (url.pathname==='/api/automation/state'&&req.method==='GET'))return json(200,{...automation.publicState(),profileHub:automation.profiles?await automation.profiles.publicState():null});
       if (automation && req.method==='POST' && /^\/api\/(profile|oauth|accounts|settings|startup|scan|resumes|overleaf|drafts|calendar|alerts|filtered|ask|ats|commands|routines|cloud|style|sending)(?:\/|$)/.test(url.pathname)) {
         const input=await readJson(req,['/api/resumes/upload','/api/profile/import','/api/profile/resume','/api/ats/check'].includes(url.pathname)?12*1024**2:40000);
-        if((busy||automation.running)&&['/api/scan','/api/profile/extract'].includes(url.pathname))throw busyError();
-        const usesModel=url.pathname==='/api/profile/extract';if(usesModel){busy=true;automation.modelBusy=true;}
+        if((busy||automation.running)&&url.pathname==='/api/scan')throw busyError();
         active++;
         try {
           const from=Date.now(),result=await automationApi(url.pathname,input,automation);
@@ -227,7 +226,7 @@ export function createApp({ provider = new OllamaProvider(), automation = null, 
           // Emergency stop also locks your data, as soon as this answer and a scan's current step are finished.
           if(url.pathname==='/api/sending/stop')result.locking=lockSoon();
           return json(200,result);
-        }finally{active--;if(usesModel){busy=false;automation.modelBusy=false;}}
+        }finally{active--;}
       }
       if (req.method === 'POST' && url.pathname === '/api/runtime/start') return json(200, await provider.start());
       if (req.method === 'POST' && ['/api/run', '/api/download', '/api/model/check'].includes(url.pathname)) {

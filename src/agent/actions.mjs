@@ -5,7 +5,7 @@
 // Each action has a kind. `look` only reads. `prepare` changes something you can undo, and nothing leaves your PC except
 // drafts in your own Gmail. `send` leaves your PC: you confirm one exact list first. `stop` works at once.
 import { AppError } from '../errors.mjs';
-import { ALL, inboxesOf, mayFetch, scoped } from './scope.mjs';
+import { ALL, scoped } from './scope.mjs';
 import { active } from '../pipeline/link.mjs';
 import { checkChanges, settingOf } from './settings.mjs';
 
@@ -162,5 +162,3 @@ export function checkPlan(steps, state, controls = null) {
 }
 // A setting that lets InboxPilot do more without asking, or one the model only guessed, is shown before it is changed.
 export const asksFirst = (step, state, controls = null) => step.action === 'change_setting' && (step.args.check === true || checkChanges(step.args.changes, state, controls).some(change => change.why && !change.same));
-// Whether an account's mail may be used now, for something a command started earlier.
-export const reachable = (state, alert) => inboxesOf(alert).some(id => mayFetch(state, id));

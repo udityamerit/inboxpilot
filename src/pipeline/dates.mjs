@@ -23,10 +23,20 @@ const DATE_PATTERNS = [
   // 07/12/2026, 7.12.2026, 07-12-26: day first, as in India and most of the world, unless the first number cannot be a day's month partner
   { re: /\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b/g, parts: m => { let [day, month] = [+m[1], +m[2]]; if (month > 12 && day <= 12) [day, month] = [month, day]; return { day, month, year: m[3].length === 2 ? 2000 + +m[3] : +m[3] }; } },
 ];
-const RELATIVE = /\b(day after tomorrow|tomorrow|today|tonight|(?:(?:this|next|coming|on)\s+)(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?|Sun)(?:day)?)\b/gi;
+const DAY_NAME = '(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?|Sun)(?:day)?';
+const RELATIVE = new RegExp(`\\b(day after tomorrow|tomorrow|today|tonight|(?:(?:this|next|coming|on)\\s+)${DAY_NAME})\\b`, 'gi');
+const BARE_DAY = new RegExp(`\\b${DAY_NAME}\\b`, 'gi');
 // 10:00 AM, 10 am, 10.30 a.m., 14:00, 14:00 hrs, noon. Minutes need two digits, so "CGPA 7.0" is not a time.
 const TIME = /\b(?:(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)(?![a-z])|([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*(?:hrs|hours|h)\b)?|(noon|midday|midnight))/gi;
 const ISO = /\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g;
+
+// Days offered as a choice, with the time after each day ("Friday 2 pm or Saturday 11 am") or before it ("2 pm Friday or
+// 11 am Saturday"). SPAN is a time or a range of times.
+const ONE_TIME = `(?:${TIME.source})(?:\\s*${ZONE})?`, SPAN = `(?:(?:at|from|between|around)\\s+|@\\s*)?${ONE_TIME}(?:\\s*(?:-|–|—|to|till|until|and)\\s*${ONE_TIME})?`;
+const JOIN = '(?:,?\\s*\\b(?<word>or|and)\\b(?:\\s+(?:else|alternatively|maybe|possibly|perhaps)\\b)?|(?<mark>[,/&]))', AFTER_DAY = `(?:\\s+(?:morning|afternoon|evening|night))?\\s*[,:(–—-]?\\s*(?<time>${SPAN})\\)?`;
+const DAY_THEN_TIME = new RegExp(`^(?:${AFTER_DAY})?\\s*${JOIN}\\s*$`, 'i'), TIME_THEN_DAY = new RegExp(`^\\s*${JOIN}\\s*(?<time>${SPAN})\\s*,?\\s*$`, 'i');
+const OWN_TIME = new RegExp(`^${AFTER_DAY}`, 'i'), TIME_BEFORE = new RegExp(`(?<![\\d:.])${SPAN}\\s*,?\\s*$`, 'i');
+const NO_CHOICE = new RegExp(`\\b${DAY_NAME}\\s*(?:-|–|—|to|till|until|through|thru)\\s*$|\\b(?:every|each|instead of|rather than|except|not)\\s+$`, 'i');
 
 const CHANGE = /\b(?:postponed|rescheduled|re-scheduled|preponed|deferred|moved|shifted|changed|revised|pushed)\b/i;
 const MOVED = /\b(?:postponed|rescheduled|re-scheduled|preponed|deferred|change in schedule|schedule change|revised (?:schedule|date|time|timings?))\b|\b(?:moved|shifted|changed|pushed)\s+to\b/i;
@@ -79,6 +89,63 @@ function clock(match) {
 }
 const in24 = ({ hour, minute, meridiem }) => ({ hour: meridiem === 'pm' ? (hour % 12) + 12 : meridiem === 'am' ? hour % 12 : hour, minute });
 
+const weekdayOf = date => new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
+
+// The days a text offers as a choice. "on Friday 2 pm or Saturday 11 am" says "on" only once, and emails are full of
+// weekdays that announce nothing ("Monday to Friday, 9 AM to 6 PM"). So a weekday by itself counts only when "or", "and"
+// or a comma ties it to another day and it has a time. Returns the weekdays to add; days already found learn their time.
+function offeredDays(source, dates, times, sent) {
+  // "4 December, Friday" and "tomorrow (Friday)" name one day twice.
+  const named = index => dates.some(day => !day.weekday && day.end <= index && /^\s*[,(–—-]?\s*$/.test(source.slice(day.end, index)));
+  const bare = [...source.matchAll(BARE_DAY)].filter(m => !dates.some(day => m.index < day.end && day.index < m.index + m[0].length) && !named(m.index))
+    .map(m => ({ index: m.index, end: m.index + m[0].length, weekday: true, bare: true, target: WEEKDAYS.indexOf(m[0].slice(0, 3).toLowerCase()) }));
+  // A text with this many days offers no choice, and comparing them all could take long.
+  if (bare.length > 60 || dates.length + bare.length > 200) return [];
+  const days = [...dates, ...bare].sort((a, b) => a.index - b.index), added = [];
+  const linkOf = (a, b) => {
+    const gap = source.slice(a.end, b.index), after = gap.length <= 90 && gap.match(DAY_THEN_TIME), before = !after && gap.length <= 90 && gap.match(TIME_THEN_DAY), found = after || before;
+    return found ? { timeFirst: !!before, timed: !!found.groups.time, or: /^or$/i.test(found.groups.word || '') || found.groups.mark === '/', word: !!found.groups.word } : null;
+  };
+  const timeIn = (from, to) => times.find(time => time.index >= from && time.end <= to);
+  const timeBefore = day => { const from = Math.max(0, day.index - 60), found = source.slice(from, day.index).match(TIME_BEFORE); return found ? timeIn(from + found.index, day.index) : undefined; };
+  for (let at = 0; at < days.length;) {
+    let chain = [days[at]], links = [];
+    for (let link; days[at + chain.length] && (link = linkOf(chain.at(-1), days[at + chain.length])) && (!links.length || link.timeFirst === links[0].timeFirst);) { chain.push(days[at + chain.length]); links.push(link); }
+    // The last day of one chain may begin the next.
+    at += Math.max(1, chain.length - 1);
+    // Only a clear choice may begin with a weekday by itself, and neither a range of days, a day that is ruled out nor a deadline is one.
+    const leads = () => {
+      const start = links[0].timeFirst ? timeBefore(chain[0])?.index ?? chain[0].index : chain[0].index, before = source.slice(Math.max(0, start - 60), start);
+      return links.some(link => link.or && link.word) && !NO_CHOICE.test(before) && !DEADLINE.test(before);
+    };
+    while (chain.length > 1 && chain[0].bare && !leads()) { chain = chain.slice(1); links = links.slice(1); }
+    if (chain.length < 2) continue;
+    const either = links.some(link => link.or), first = timeBefore(chain[0]), own = chain.map(day => OWN_TIME.test(source.slice(day.end, day.end + 60))), last = own.lastIndexOf(true);
+    let kept;
+    if (links[0].timeFirst) {
+      if (!first) continue;
+      chain.forEach((day, index) => { day.time = index ? timeIn(chain[index - 1].end, day.index) : first; });
+      kept = chain;
+    } else if (either && last < 0 && first) {
+      chain.forEach(day => { day.time = first; });
+      kept = chain;
+    } else {
+      // "Friday or Saturday at 11 am": a day without a time of its own takes the one that follows.
+      if (either) chain.forEach((day, index) => { if (!own[index] && index < last) day.listed = true; });
+      kept = chain.filter((day, index) => !day.bare || (own[index] ? either || links[index - 1]?.timed : either && index < last));
+    }
+    if (kept.length < 2 && chain[0].bare) continue;
+    // The first weekday is the next one; each day after it follows in the calendar.
+    kept.forEach((day, index) => {
+      if (!day.bare || day.date) return;
+      const from = index ? kept[index - 1].date : sent, ahead = (day.target - weekdayOf(from) + 7) % 7;
+      const date = addDays(from, index ? ahead : ahead || 7);
+      Object.assign(day, { date, relative: true, lead: links[0].timeFirst && first ? first.index : chain[0].index }); added.push(day);
+    });
+  }
+  return added;
+}
+
 // Every date and time the text gives, with where it stands: an event, a deadline or the old time of a changed event.
 // `sentAt` is when the email was sent (for the year and words such as "tomorrow"); `timeZone` is the person's own.
 export function findDates(text, { sentAt = Date.now(), timeZone = 'Asia/Kolkata' } = {}) {
@@ -125,17 +192,18 @@ export function findDates(text, { sentAt = Date.now(), timeZone = 'Asia/Kolkata'
     else if (word === 'tomorrow') date = addDays(sent, 1);
     else if (word === 'day after tomorrow') date = addDays(sent, 2);
     else { const target = WEEKDAYS.indexOf(word.split(/\s+/).pop().slice(0, 3)); const ahead = (target - sent.weekday + 7) % 7 || 7; date = addDays(sent, /^next\b/.test(word) && ahead < 7 ? ahead + 7 : ahead); }
-    dates.push({ index: m.index, end: m.index + m[0].length, date: { year: date.year, month: date.month, day: date.day }, relative: true });
+    dates.push({ index: m.index, end: m.index + m[0].length, date: { year: date.year, month: date.month, day: date.day }, relative: true, weekday: !/^(?:to|day)/.test(word) });
   }
-  dates.sort((a, b) => a.index - b.index);
   const times = [...source.matchAll(TIME)].filter(m => !covered(m.index) && !dates.some(item => m.index >= item.index && m.index < item.end)).map(m => ({ index: m.index, end: m.index + m[0].length, clock: clock(m) })).filter(item => item.clock);
+  dates.push(...offeredDays(source, dates, times, sent));
+  dates.sort((a, b) => a.index - b.index);
 
   // Each date takes the time or range that follows it in the same sentence ("on 7 Dec from 10 AM to 11 AM"), or the one just
   // before it ("at 2 PM on 7 Dec").
   dates.forEach((date, index) => {
     const lineEnd = (() => { const stop = source.slice(date.end).search(/[\n]|[.!?](?:\s|$)(?!\d)/); return stop < 0 ? source.length : date.end + stop; })();
     const limit = Math.min(lineEnd, dates[index + 1]?.index ?? source.length);
-    let first = times.find(time => time.index >= date.end && time.index < limit && time.index - date.end <= 60);
+    let first = date.time || times.find(time => time.index >= date.end && time.index < limit && time.index - date.end <= 60);
     const following = dates[index + 1];
     if (!first && date.listed && following) first = times.find(time => time.index >= following.end && time.index - following.end <= 60 && !/[\n]/.test(source.slice(following.end, time.index)));
     if (!first) first = [...times].reverse().find(time => time.end <= date.index && date.index - time.end <= 25 && !dates.some(other => other !== date && other.index >= time.end && other.index < date.index) && !/[.!?\n]/.test(source.slice(time.end, date.index)));
@@ -155,15 +223,16 @@ export function findDates(text, { sentAt = Date.now(), timeZone = 'Asia/Kolkata'
       start = toUtc({ ...date.date, ...a }, zone);
       if (second) { const b = in24(second.clock); end = toUtc({ ...date.date, ...b }, zone); if (end <= start) end = null; }
     }
-    found.push({ index: date.index, quoteEnd: (second || first || date).end + (zoneText ? zoneText[0].replace(/[\s.,;]+$/, '').length : 0), start, end, dateOnly: !first, date: date.date, zone: typeof zone === 'number' ? zone : null });
+    found.push({ index: date.index, quoteEnd: (second || first || date).end + (zoneText ? zoneText[0].replace(/[\s.,;]+$/, '').length : 0), start, end, dateOnly: !first, date: date.date, zone: typeof zone === 'number' ? zone : null, lead: date.lead });
   });
   // A time with no date of its own after "today" or "tomorrow" was already paired above; times alone are left out.
 
   found.sort((a, b) => a.index - b.index);
-  return found.map(item => {
+  return found.map(({ lead, ...item }) => {
     const sentenceStart = Math.max(source.lastIndexOf('\n', item.index - 1), ...['. ', '! ', '? '].map(stop => { const at = source.lastIndexOf(stop, item.index - 1); return at < 0 ? -1 : at + 1; })) + 1;
     const sentenceEnd = (() => { const stop = source.slice(item.quoteEnd).search(/\n|[.!?](?:\s|$)/); return stop < 0 ? source.length : item.quoteEnd + stop; })();
-    const before = source.slice(sentenceStart, item.index), sentence = source.slice(sentenceStart, sentenceEnd);
+    // A day offered as a choice is what the first day of that choice is: an event, a deadline or an old time.
+    const before = source.slice(sentenceStart, Math.max(sentenceStart, lead ?? item.index)), sentence = source.slice(sentenceStart, sentenceEnd);
     const role = DEADLINE.test(before) ? 'deadline'
       : (CHANGE.test(sentence) || CANCEL.test(sentence)) && PREVIOUS.test(before) && !NEW_TIME.test(before) ? 'previous'
       : 'event';

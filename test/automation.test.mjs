@@ -505,6 +505,14 @@ test('dates in the email become the event, a deadline is kept, and a past time i
   assert.equal(alert.deadline.quote,'5 December 2026');
   assert.equal(f.calls.calendar,now<Date.parse('2026-12-07T04:30:00Z')?1:0);
 });
+test('an interview offered on one of two weekdays shows both times and puts neither on the calendar',async()=>{
+  const f=fixture();f.store.data.settings.calendar=true;
+  f.google.message=async()=>({...structuredClone(message),subject:'Interview for Python Developer at Acme',text:'We would like to invite you to a technical interview on Friday 2 pm or Saturday 11 am.'});
+  await f.engine.scan('a1');
+  const [alert]=f.store.read().alerts;
+  assert.equal(alert.event,null);assert.deepEqual(alert.timeOptions.map(option=>option.start),['2026-12-11T08:30:00.000Z','2026-12-12T05:30:00.000Z']);
+  assert.equal(f.calls.calendar,0);assert.equal(alert.calendarStatus,'not-added');
+});
 test('a reschedule moves the earlier event and its calendar entry, without adding a second one',async()=>{
   const f=fixture();f.store.data.settings.calendar=true;
   const first={...message,id:'e1',subject:'Interview for Python Developer at Acme',text:'We would like to invite you to a technical interview on 9 December 2026 from 10:00 AM IST to 11:00 AM IST.',receivedAt:new Date(now-3600000).toISOString()};

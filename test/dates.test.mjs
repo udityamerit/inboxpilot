@@ -109,3 +109,70 @@ test('two days for one round is a choice, and a selection round is an event', ()
   assert.equal(round.kind, 'round');
   assert.equal(round.start, '2026-12-09T03:00:00.000Z');
 });
+
+// The email was sent on Tuesday 1 December 2026: Friday is the 4th, Saturday the 5th, Monday the 7th.
+const starts = text => { const found = event(text); return found?.status === 'unclear' ? found.options.map(option => option.start) : found?.start ? `only ${found.start}` : found; };
+const FRIDAY_2PM = '2026-12-04T08:30:00.000Z', SATURDAY_11AM = '2026-12-05T05:30:00.000Z', FRIDAY_11AM = '2026-12-04T05:30:00.000Z';
+
+test('two weekdays offered as a choice are both found, however they are written', () => {
+  for (const text of [
+    'Your interview can be on Friday 2 pm or Saturday 11 am.',
+    'We can offer an interview either Friday 2 pm or Saturday 11 am.',
+    'Interview slots: Friday, 2:00 PM or Saturday, 11:00 AM.',
+    'Your interview is on Friday at 2 pm IST, or Saturday at 11 am IST.',
+    'Interview on Friday from 2 pm to 3 pm or Saturday from 11 am to 12 pm.',
+    'Interview: Fri 2 pm or Sat 11 am, as you like.',
+    'Your interview can be on Friday 2 pm or\nSaturday 11 am.',
+    'Your interview is on Friday 2 pm and Saturday 11 am.',
+    'Your interview can be on Friday 2 pm or on Saturday 11 am.',
+    'Your interview can be either Friday 2 pm or this Saturday 11 am.',
+    'Your interview can be on 4 December 2 pm or Saturday 11 am.',
+    // The time may also stand before its day.
+    'Your interview can be at 2 pm on Friday or 11 am on Saturday.',
+    'Your interview can be at 2 pm on Friday or 11 am Saturday.',
+    'We can offer an interview at 2 pm Friday or 11 am Saturday.',
+  ]) assert.deepEqual(starts(text), [FRIDAY_2PM, SATURDAY_11AM], text);
+});
+
+test('days that share one time are a choice too', () => {
+  for (const text of [
+    'Your interview can be on Friday or Saturday at 11 am.',
+    'Your interview can be either Friday or Saturday at 11 am.',
+    'Your interview can be at 11 am on Friday or Saturday.',
+    'Your interview can be on 4 December or 5 December at 11 am.',
+  ]) assert.deepEqual(starts(text), [FRIDAY_11AM, SATURDAY_11AM], text);
+  assert.deepEqual(starts('Your interview can be on Friday, Saturday or Monday at 11 am.'), [FRIDAY_11AM, SATURDAY_11AM, '2026-12-07T05:30:00.000Z']);
+});
+
+test('the days of a choice follow each other in the calendar', () => {
+  // "next Friday" is the 11th, so the Saturday after it is the 12th.
+  assert.deepEqual(starts('Your interview can be next Friday 2 pm or Saturday 11 am.'), ['2026-12-11T08:30:00.000Z', '2026-12-12T05:30:00.000Z']);
+  assert.deepEqual(starts('Your interview can be on Monday 2 pm or Friday 11 am.'), ['2026-12-07T08:30:00.000Z', '2026-12-11T05:30:00.000Z']);
+  assert.deepEqual(starts('Your interview can be on Friday 2 pm or Friday 4 pm.'), [FRIDAY_2PM, '2026-12-04T10:30:00.000Z']);
+  assert.deepEqual(starts('Your interview can be tomorrow 2 pm or Friday 11 am.'), ['2026-12-02T08:30:00.000Z', FRIDAY_11AM]);
+});
+
+test('weekdays that offer nothing change nothing', () => {
+  const clear = { start: '2026-12-07T04:30:00.000Z' }, interview = 'Your interview is on 7 December 2026 at 10 AM.';
+  for (const rest of [
+    'Office hours: Monday to Friday, 9 AM to 6 PM.', 'Call us Monday to Friday 9 AM - 6 PM or Saturday 10 AM - 2 PM.', 'We are open Mon-Fri 9 AM to 6 PM, or Sat 10 AM to 1 PM.',
+    'Classes run every Friday 2 pm or Saturday 11 am.', 'Monday 9 AM to 6 PM and Saturday 10 AM to 2 PM.', 'Reply by Friday 5 pm or Saturday 11 am at the latest.',
+    'Send your papers by 5 pm Friday or 11 am Saturday.', 'We answer on Mondays or Fridays.', 'Bring your ID on Friday or Saturday.',
+  ]) assert.equal(event(`${interview}\n${rest}`)?.start, clear.start, rest);
+  // A weekday that only names the date beside it is not a second day.
+  assert.equal(starts('Your interview is on 4 December, Friday, at 2 pm.'), `only ${FRIDAY_2PM}`);
+  assert.equal(starts('Your interview is tomorrow, Wednesday, at 2 pm.'), 'only 2026-12-02T08:30:00.000Z');
+  assert.equal(starts('Your interview is on Friday 2 pm.'), `only ${FRIDAY_2PM}`);
+  assert.equal(starts('Your interview is on Friday 2 pm and Saturday is a holiday.'), `only ${FRIDAY_2PM}`);
+  assert.equal(starts('Working days are Monday to Friday, 9 AM to 6 PM. An interview will follow.'), null);
+  assert.equal(starts('Instead of Friday 2 pm or Saturday 11 am, your interview is on Monday 3 pm.'), 'only 2026-12-07T09:30:00.000Z');
+  // A deadline stays a deadline.
+  assert.equal(deadlineFromText({ text: 'Apply before 4 December 5 pm or Saturday 11 am.' }, options).at, '2026-12-04T11:30:00.000Z');
+  assert.equal(event('Take the online test before 4 December 5 pm or Saturday 11 am.'), null);
+});
+
+test('a text full of weekdays is read quickly', () => {
+  const started = performance.now();
+  assert.equal(event(`Interview: ${'Friday 2 pm or Saturday 11 am, '.repeat(4000)}`), null);
+  assert.ok(performance.now() - started < 2000);
+});

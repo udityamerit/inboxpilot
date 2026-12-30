@@ -2,6 +2,16 @@
 
 All notable changes to InboxPilot are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **An interview offered on one of two weekdays shows both.** From "on Friday 2 pm or Saturday 11 am" InboxPilot took only the Friday and could put it on your calendar. The card now names both times and asks you to check the email, and nothing goes on the calendar. This also works for "Friday or Saturday at 11 am" and for a time that stands before its day. Office hours, weekly classes and deadlines are still not taken for an interview.
+
+### Removed
+
+- Four functions and two internal addresses of the app that nothing used any more. Nothing you see or use changes.
+
 ## [0.11.10] - 2026-12-30
 
 ### Fixed
