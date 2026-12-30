@@ -54,6 +54,28 @@ test('on a narrow screen a menu button opens every link', async () => {
   assert.doesNotMatch(style, /nav a[^{,]*\{ display: none/, 'no link is left out of the menu');
 });
 
+test('the demo video plays on the page, and its parts and links lead to a moment in it', async () => {
+  const html = await page();
+  const [, file, poster] = html.match(/<video id="demo-video" src="([^"]+)" poster="([^"]+)"[^>]* controls preload="none"/);
+  assert.match(html, /media-src 'self'/, 'the content security policy blocks the video');
+  assert.ok(existsSync(join(site, poster)), `missing site/${poster}`);
+  const video = await readFile(join(site, file));
+  assert.ok(video.indexOf('moov') < video.indexOf('mdat'), 'the video starts only after all of it has loaded');
+  // The length is in the mvhd box: its time scale and duration follow the version, the flags and two dates.
+  const header = video.indexOf('mvhd') + 4, length = video.readUInt32BE(header + 16) / video.readUInt32BE(header + 12);
+  const parts = [...html.matchAll(/data-at="([\d.]+)">[^<]+ <small>(\d+):(\d\d)<\/small>/g)];
+  assert.ok(parts.length >= 5);
+  let before = -1;
+  for (const [, at, minutes, seconds] of parts) {
+    assert.equal(Math.floor(at), minutes * 60 + Number(seconds), 'the time shown is the time it goes to');
+    assert.ok(Number(at) > before && Number(at) < length, `${at} is in order and within the video`);
+    before = Number(at);
+  }
+  const moments = parts.map(part => part[1]), links = [...html.matchAll(/href="#demo" data-demo="([\d.]+)"/g)];
+  assert.ok(links.length >= 2);
+  for (const [, at] of links) assert.ok(moments.includes(at), `a link goes to ${at}, where no part begins`);
+});
+
 test('the deployed page is tied to its own styles and script, so a browser never mixes two versions', async () => {
   const html = await page(), workflow = await readFile(join(root, '.github', 'workflows', 'pages.yml'), 'utf8');
   const loaded = [...html.matchAll(/<(?:link rel="stylesheet" href|script src)="([^"]+)"/g)].map(match => match[1]);

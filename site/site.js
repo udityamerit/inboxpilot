@@ -108,8 +108,44 @@ function playIntro() {
   show(0);
 }
 
+// The demo video. It is loaded only when someone plays it. A part next to it, or a link with data-demo elsewhere on the
+// page, starts it at that moment, and the part being played is marked.
+function playDemo() {
+  const player = $('demo-player'), video = $('demo-video'), cover = $('demo-play'), parts = $('demo-parts');
+  const steps = [...parts.querySelectorAll('[data-at]')];
+  const start = at => {
+    // Before the video has loaded there is no moment to go to yet.
+    if (video.readyState) video.currentTime = at;
+    else video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
+    video.play().catch(() => { video.controls = true; cover.hidden = true; });
+  };
+  const mark = () => {
+    const current = steps.findLast(step => Number(step.dataset.at) <= video.currentTime + .05);
+    for (const step of steps) if (step === current) step.setAttribute('aria-current', 'true'); else step.removeAttribute('aria-current');
+  };
+  video.addEventListener('play', () => {
+    const focused = document.activeElement === cover;
+    video.controls = true;
+    cover.hidden = true;
+    if (focused) video.focus({ preventScroll: true });
+    mark();
+  });
+  video.addEventListener('timeupdate', () => { if (cover.hidden) mark(); });
+  cover.addEventListener('click', () => start(0));
+  for (const step of steps) step.addEventListener('click', () => {
+    start(Number(step.dataset.at));
+    // On a narrow screen the parts are below the video.
+    player.scrollIntoView({ block: 'nearest' });
+  });
+  for (const link of document.querySelectorAll('a[data-demo]')) link.addEventListener('click', () => start(Number(link.dataset.demo)));
+  video.controls = false;
+  cover.hidden = false;
+  parts.hidden = false;
+}
+
 if (!/Windows/i.test(navigator.userAgent)) $('platform-note').hidden = false;
 watchOpenButton();
 playIntro();
+playDemo();
 showLatestRelease();
 if ('popover' in HTMLElement.prototype) closeMenu();
